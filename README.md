@@ -100,6 +100,20 @@ Copy the brief in [AI team workflow](docs/AI_TEAM_WORKFLOW.md) into your agent i
 - UE Live Coding can patch eligible code. Module/UCLASS shape changes or first-time plugin setup may require restarting the editor. JSON catalog refresh is a data reload and is not a C++ hot reload.
 - Game UI and external Blender/Painter launch behavior have not been visually verified in the user's active desktop session.
 
+## Blender & Substance 3D Painter Bridge
+
+This repository bundles open-source DCC bridge plugins under `Integrations/`:
+
+- `Integrations/Blender/substance_painter_export.py`: One-click **Send to Painter** (`Ctrl+Alt+Shift+E`), **Pull from Painter** (`Ctrl+Alt+Shift+I`), and viewport **Drag & Drop** for `.spp` / PBR textures.
+- `Integrations/Blender/uv_seam_autobake.py`: **Seam Re-Unwrap & Auto-Bake** (`Ctrl+Alt+Shift+U`) to re-unwrap after editing seams and auto-rebake linked PNG textures with 1-step `Ctrl+Z` Undo.
+- `Integrations/SubstancePainter/blender_live_link.py`: Live Link + **File > Export to Blender (Add Object)** inside Substance 3D Painter.
+
+To install and enable all DCC bridges automatically:
+
+```powershell
+.\Tools\install_dcc_bridges.ps1
+```
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

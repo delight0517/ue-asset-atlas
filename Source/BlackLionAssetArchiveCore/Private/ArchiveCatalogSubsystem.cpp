@@ -201,6 +201,45 @@ bool UArchiveCatalogSubsystem::OpenLinkedFile(const FString& Id, const FString& 
 	return true;
 }
 
+bool UArchiveCatalogSubsystem::OpenInSubstancePainter(const FString& Id, const FString& FilePath, FString& OutError) const
+{
+	const FBLArchiveEntry* Entry = FindEntry(Id);
+	if (!Entry || !Entry->Files.ContainsByPredicate([&FilePath](const FBLArchiveFileLink& Link) { return Link.Path == FilePath; }))
+	{
+		OutError = TEXT("The file is not a link registered for this archive item.");
+		return false;
+	}
+	FString FullPath;
+	if (!IsAllowedPath(FilePath, FullPath) || !FPaths::FileExists(FullPath))
+	{
+		OutError = TEXT("The registered path is missing or outside the archive's allowed local roots.");
+		return false;
+	}
+
+	const FString Ext = FPaths::GetExtension(FullPath, true).ToLower();
+	if (Ext == TEXT(".spp"))
+	{
+		FPlatformProcess::LaunchFileInDefaultExternalApplication(*FullPath);
+		return true;
+	}
+
+	const FString PainterExe = TEXT("C:/Program Files/Adobe/Adobe Substance 3D Painter/Adobe Substance 3D Painter.exe");
+	if (!FPaths::FileExists(PainterExe))
+	{
+		OutError = TEXT("Adobe Substance 3D Painter.exe was not found at the default install path.");
+		return false;
+	}
+
+	const FString Args = FString::Printf(TEXT("--mesh \"%s\""), *FullPath);
+	const FProcHandle Proc = FPlatformProcess::CreateProc(*PainterExe, *Args, true, false, false, nullptr, 0, nullptr, nullptr);
+	if (!Proc.IsValid())
+	{
+		OutError = TEXT("Failed to launch Adobe Substance 3D Painter.");
+		return false;
+	}
+	return true;
+}
+
 bool UArchiveCatalogSubsystem::IsRegisteredPreviewImage(const FString& Id, const FString& FilePath) const
 {
 	const FBLArchiveEntry* Entry = FindEntry(Id);

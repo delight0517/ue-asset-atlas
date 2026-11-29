@@ -473,6 +473,12 @@ void UArchivePanelWidget::SelectAsset(const FString& Id)
 		for (const FBLArchiveFileLink& Link : Entry->Files)
 		{
 			MakeButton(WidgetTree, FileList, Link.Label, FSimpleDelegate::CreateLambda([this, Id, Path=Link.Path]() { OpenFile(Id, Path); }));
+			const FString LowerPath = Link.Path.ToLower();
+			if (LowerPath.EndsWith(TEXT(".fbx")) || LowerPath.EndsWith(TEXT(".obj")) || LowerPath.EndsWith(TEXT(".glb")) || LowerPath.EndsWith(TEXT(".spp")))
+			{
+				const FString PainterLabel = FString::Printf(TEXT("[Substance Painter] %s"), *Link.Label);
+				MakeButton(WidgetTree, FileList, PainterLabel, FSimpleDelegate::CreateLambda([this, Id, Path=Link.Path]() { OpenInPainter(Id, Path); }));
+			}
 		}
 	}
 	if (TodoList)
@@ -500,5 +506,15 @@ void UArchivePanelWidget::OpenFile(const FString& Id, const FString& Path)
 	{
 		FString Error;
 		if (!Catalog->OpenLinkedFile(Id, Path, Error) && SelectedStatus) SelectedStatus->SetText(FText::FromString(Error));
+	}
+}
+
+void UArchivePanelWidget::OpenInPainter(const FString& Id, const FString& Path)
+{
+	UGameInstance* GI = GetGameInstance();
+	if (UArchiveCatalogSubsystem* Catalog = GI ? GI->GetSubsystem<UArchiveCatalogSubsystem>() : nullptr)
+	{
+		FString Error;
+		if (!Catalog->OpenInSubstancePainter(Id, Path, Error) && SelectedStatus) SelectedStatus->SetText(FText::FromString(Error));
 	}
 }

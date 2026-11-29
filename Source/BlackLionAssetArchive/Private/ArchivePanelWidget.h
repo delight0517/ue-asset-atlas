@@ -27,6 +27,7 @@ private:
 	void SelectFolder(const FString& FolderId);
 	void SelectAsset(const FString& Id);
 	void OpenFile(const FString& Id, const FString& Path);
+	void OpenInPainter(const FString& Id, const FString& Path);
 	TWeakObjectPtr<AArchiveShowroomActor> Showroom;
 	UVerticalBox* AssetList = nullptr;
 	UVerticalBox* FolderList = nullptr;

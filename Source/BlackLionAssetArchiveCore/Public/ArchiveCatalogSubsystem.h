@@ -18,6 +18,7 @@ public:
 	bool ReloadCatalog(FString& OutError);
 	const FBLArchiveEntry* FindEntry(const FString& Id) const;
 	bool OpenLinkedFile(const FString& Id, const FString& FilePath, FString& OutError) const;
+	bool OpenInSubstancePainter(const FString& Id, const FString& FilePath, FString& OutError) const;
 	bool IsRegisteredPreviewImage(const FString& Id, const FString& FilePath) const;
 	bool SaveProjectCollection(const FString& CollectionProjectId, const TArray<FString>& AssetIds, FString& OutError) const;
 	bool LoadProjectCollection(const FString& CollectionProjectId, TArray<FString>& OutAssetIds, FString& OutError) const;
