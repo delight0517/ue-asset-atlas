@@ -28,7 +28,8 @@ foreach ($ver in $Versions) {
     New-Item -ItemType Directory -Force -Path $addonDir | Out-Null
     Copy-Item -Force (Join-Path $BlenderSrc 'substance_painter_export.py') (Join-Path $addonDir 'substance_painter_export.py')
     Copy-Item -Force (Join-Path $BlenderSrc 'uv_seam_autobake.py') (Join-Path $addonDir 'uv_seam_autobake.py')
-    Write-Output "[Blender $ver] Installed substance_painter_export.py & uv_seam_autobake.py -> $addonDir"
+    Copy-Item -Force (Join-Path $BlenderSrc 'texture_group_outline.py') (Join-Path $addonDir 'texture_group_outline.py')
+    Write-Output "[Blender $ver] Installed substance_painter_export.py, uv_seam_autobake.py & texture_group_outline.py -> $addonDir"
 }
 
 # 2. Install Substance 3D Painter Live Link plugin
@@ -41,7 +42,7 @@ Write-Output "[Substance Painter] Installed blender_live_link.py -> $PainterPlug
 if (-not $SkipEnable) {
     $BlenderExe = 'C:\Program Files\Blender Foundation\Blender 5.0\blender.exe'
     if (Test-Path $BlenderExe) {
-        & $BlenderExe -b --python-expr "import bpy, addon_utils; addon_utils.enable('substance_painter_export', default_set=True, persistent=True); addon_utils.enable('uv_seam_autobake', default_set=True, persistent=True); bpy.ops.wm.save_userpref(); print('BLENDER_ADDONS_ENABLED_OK')"
+        & $BlenderExe -b --python-expr "import bpy, addon_utils; addon_utils.enable('substance_painter_export', default_set=True, persistent=True); addon_utils.enable('uv_seam_autobake', default_set=True, persistent=True); addon_utils.enable('texture_group_outline', default_set=True, persistent=True); bpy.ops.wm.save_userpref(); print('BLENDER_ADDONS_ENABLED_OK')"
     }
 }
 
