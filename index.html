@@ -19,7 +19,7 @@
       <span>ASSET<span class="brand-light">ATLAS</span></span>
     </a>
     <nav class="main-nav" aria-label="Main navigation">
-      <a href="#how">How it works</a><a href="#ai">AI workflow</a><a href="#setup">Setup</a><a href="#limits">Compatibility</a>
+      <a href="#tutorial">사용법 튜토리얼</a><a href="#how">How it works</a><a href="#ai">AI workflow</a><a href="#setup">Setup</a><a href="#limits">Compatibility</a>
     </nav>
     <a class="nav-cta" href="https://github.com/delight0517/ue-asset-atlas" target="_blank" rel="noreferrer">View open source <span aria-hidden="true">↗</span></a>
   </header>
@@ -30,7 +30,7 @@
         <div class="eyebrow"><span class="status-dot"></span> UNREAL ASSET ARCHIVE · OPEN SOURCE</div>
         <h1>Shared 3D work.<br><span>One place to find it.</span></h1>
         <p class="hero-lede">A lightweight Unreal archive that keeps models, source files, materials, and next steps connected—without scattering copies across projects.</p>
-        <div class="hero-actions"><a class="button button-primary" href="#setup">Set up your archive <span aria-hidden="true">→</span></a><a class="button button-quiet" href="#how">Explore the workflow <span aria-hidden="true">↓</span></a></div>
+        <div class="hero-actions"><a class="button button-primary" href="#tutorial">📖 사용법 튜토리얼 보기 <span aria-hidden="true">↓</span></a><a class="button button-quiet" href="#setup">Set up your archive <span aria-hidden="true">→</span></a></div>
         <div class="hero-facts"><span><b>UE 5.8</b> current target</span><span><b>Local first</b> project data</span><span><b>MIT</b> source license</span></div>
       </div>
       <div class="hero-demo" aria-label="Interactive 3D preview of a shared asset archive">
@@ -48,6 +48,44 @@
     </section>
 
     <section class="trust-row shell" aria-label="Core principles"><div><span class="trust-symbol">01</span><strong>One shared plugin</strong><small>Reuse content across linked UE projects</small></div><div><span class="trust-symbol">02</span><strong>Separate project catalogs</strong><small>IDs, TODOs, and collections stay scoped</small></div><div><span class="trust-symbol">03</span><strong>AI-ready handoff</strong><small>Small manifests. Deterministic local sync.</small></div></section>
+
+    <section id="tutorial" class="section shell setup-section">
+      <div class="section-heading">
+        <div><div class="eyebrow">BLENDER ↔ SUBSTANCE PAINTER · 쉬운 4단계</div><h2>따라하기만 하면 되는<br>사용법 튜토리얼.</h2></div>
+        <p>복잡한 설정 없이, 블렌더에서 모델 선택 → 섭페 색칠 → 블렌더로 바로 가져오기 → Seam/UV 자동 재정렬까지 4단계로 끝납니다.</p>
+      </div>
+      <div class="setup-grid">
+        <article class="setup-step">
+          <span>01</span>
+          <h3>최초 1회 플러그인 연결</h3>
+          <p>아래 버튼을 한 번만 누르면 블렌더(Export/Import/Seam)와 섭페 Live Link 플러그인이 자동 설치·활성화됩니다.</p>
+          <button id="install-dcc-btn" class="button button-primary" type="button" style="margin-top:10px;width:100%;">🔌 원클릭 플러그인 자동 연결</button>
+          <small id="install-dcc-status" style="display:block;margin-top:8px;opacity:0.9;"></small>
+        </article>
+        <article class="setup-step">
+          <span>02</span>
+          <h3>블렌더 → 섭페로 보내기</h3>
+          <p>블렌더에서 원하는 3D 오브젝트를 클릭한 뒤 <b>N 키 &gt; Seam &amp; Painter</b> 탭의 <b>Send to Painter</b>를 누르거나 단축키를 누르세요. (File &gt; Export에도 버튼이 있습니다)</p>
+          <code>단축키: Ctrl + Alt + Shift + E</code>
+        </article>
+        <article class="setup-step">
+          <span>03</span>
+          <h3>섭페 → 블렌더로 바로 적용</h3>
+          <p>섭페에서 색칠 후 <b>File &gt; Export to Blender (Add Object)</b>를 누르면 원래 블렌더 씬에 <b>&lt;이름&gt;_SP</b> 오브젝트로 자동 추가됩니다. 또는 내보낸 PNG/.spp를 블렌더 화면에 <b>드래그 앤 드롭</b>하세요.</p>
+          <code>단축키: Ctrl + Alt + Shift + I</code>
+        </article>
+        <article class="setup-step">
+          <span>04</span>
+          <h3>Seam 수정 &amp; 텍스처 자동 맞춤</h3>
+          <p>블렌더 <b>Tab (Edit Mode)</b>에서 Seam을 추가·병합한 뒤 <b>Re-Unwrap &amp; Auto-Bake</b>를 누르면 기존 텍스처가 새 UV에 맞춰 자동 리베이킹됩니다. 마음에 안 들면 <b>Ctrl+Z</b>로 한 번에 되돌립니다.</p>
+          <code>단축키: Ctrl + Alt + Shift + U (취소: Ctrl+Z)</code>
+        </article>
+      </div>
+      <div class="setup-callout">
+        <span class="callout-symbol">★</span>
+        <p><b>팁:</b> 블렌더에서 <b>N 키</b>를 누르면 우측에 <b>Seam &amp; Painter</b> 탭이 열립니다. 모든 버튼과 단축키 안내가 한곳에 모여 있어 메뉴를 찾아다닐 필요가 없습니다.</p>
+      </div>
+    </section>
 
     <section id="how" class="section shell">
       <div class="section-heading"><div><div class="eyebrow">A CLEAR PATH FROM SOURCE TO SCENE</div><h2>Every asset keeps<br>its context.</h2></div><p>Browse a preview, see what needs attention, and jump back to the Blender or Painter source. The archive tracks the work; your project remains the source of truth.</p></div>
@@ -93,5 +131,35 @@
     <section class="final-cta shell"><div class="cta-orbit" aria-hidden="true"><span></span><i></i><b></b></div><div class="eyebrow">OPEN SOURCE · MIT</div><h2>Make the next handoff<br><span>easy to pick up.</span></h2><p>Use the sample manifest, adapt the AI team contract, and keep every asset tied to its real project and source.</p><div class="hero-actions centered"><a class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas" target="_blank" rel="noreferrer">Get the source <span aria-hidden="true">↗</span></a><a class="button button-quiet" href="https://github.com/delight0517/ue-asset-atlas/blob/main/LICENSE" target="_blank" rel="noreferrer">Read the MIT license</a></div></section>
   </main>
   <footer class="footer shell"><a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>ASSET<span class="brand-light">ATLAS</span></span></a><span>Unreal Engine 5.8 · Open source under MIT</span><a href="https://github.com/delight0517/ue-asset-atlas" target="_blank" rel="noreferrer">GitHub ↗</a></footer>
+  <script>
+    (function () {
+      const btn = document.getElementById("install-dcc-btn");
+      const status = document.getElementById("install-dcc-status");
+      if (!btn || !status) return;
+      btn.addEventListener("click", async () => {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.install_dcc_bridges) {
+          btn.disabled = true;
+          btn.textContent = "⏳ 플러그인 연결 중...";
+          status.textContent = "";
+          try {
+            const res = await window.pywebview.api.install_dcc_bridges();
+            status.textContent = (res && res.ok ? "✅ " : "❌ ") + (res && res.message ? res.message : "완료");
+          } catch (err) {
+            status.textContent = "❌ 오류: " + err;
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "🔌 원클릭 플러그인 자동 연결";
+          }
+        } else {
+          try {
+            await navigator.clipboard.writeText(".\\Tools\\install_dcc_bridges.ps1");
+            status.textContent = "📋 데스크톱 앱 밖에서는 PowerShell 명령어가 복사됩니다: .\\Tools\\install_dcc_bridges.ps1";
+          } catch (_) {
+            status.textContent = "PowerShell에서 .\\Tools\\install_dcc_bridges.ps1 를 실행하세요.";
+          }
+        }
+      });
+    })();
+  </script>
 </body>
 </html>
