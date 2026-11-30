@@ -1,0 +1,51 @@
+name: Build & Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to update (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            RustApp/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('RustApp/Cargo.lock', 'RustApp/Cargo.toml') }}
+
+      - name: Build & Package Installer
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } elseif ("${{ github.ref_name }}" -like "v*") { "${{ github.ref_name }}" } else { "v1.0.0" }
+          .\Tools\release_installer.ps1 -Tag $tag -SkipUpload
+          $dist = Get-ChildItem "$env:TEMP\ue_atlas_dist_*" | Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path "$PWD\release_dist" | Out-Null
+          Copy-Item -Force "$($dist.FullName)\*" "$PWD\release_dist\"
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || (startsWith(github.ref_name, 'v') && github.ref_name) || 'v1.0.0' }}
+          files: release_dist/*

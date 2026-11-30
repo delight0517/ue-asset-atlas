@@ -99,7 +99,7 @@ fn spawn_unreal_ocean(state: &Arc<Mutex<AppState>>, quality: &str) -> (bool, Str
 
     let mut cmd = Command::new(ue_exe);
     cmd.arg(&uproject)
-        .args(["-game", "-windowed", "-nosplash"])
+        .args(["/BlackLionAssetArchive/Maps/L_BlackLion_AssetArchive", "-game", "-windowed", "-nosplash"])
         .current_dir(guard.repo_root.join("UnrealHost"));
     if quality == "High" {
         cmd.args(["-ResX=1920", "-ResY=1080", "-dx12"]);
@@ -116,14 +116,22 @@ fn spawn_unreal_ocean(state: &Arc<Mutex<AppState>>, quality: &str) -> (bool, Str
     }
 }
 
-fn run_install_plugins(repo_root: &Path) -> (bool, String) {
+fn run_install_plugins(repo_root: &Path, plugins_csv: &str) -> (bool, String) {
     let script = repo_root.join("Tools").join("install_dcc_bridges.ps1");
     if !script.is_file() {
         return (false, "install_dcc_bridges.ps1 파일을 찾을 수 없습니다.".to_string());
     }
-    match Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script)
+    let clean_plugins: String = plugins_csv
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == ',')
+        .collect();
+    let mut cmd = Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script);
+    if !clean_plugins.is_empty() {
+        cmd.args(["-Plugins", &clean_plugins]);
+    }
+    match cmd
         .current_dir(repo_root)
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(Stdio::piped())
@@ -132,7 +140,11 @@ fn run_install_plugins(repo_root: &Path) -> (bool, String) {
     {
         Ok(out) if out.status.success() => (
             true,
-            "Blender & Substance Painter 플러그인 연결 완료! (섭페에서 Python > Plugins > blender_live_link 1회 체크)".to_string(),
+            if clean_plugins.is_empty() || clean_plugins == "all" {
+                "전체 Blender & Substance Painter 플러그인 설치·활성화 완료!".to_string()
+            } else {
+                format!("선택한 플러그인 설치·활성화 완료: {clean_plugins}")
+            },
         ),
         Ok(out) => {
             let err = String::from_utf8_lossy(&out.stderr);
@@ -142,12 +154,38 @@ fn run_install_plugins(repo_root: &Path) -> (bool, String) {
     }
 }
 
-fn check_github_update() -> String {
+const UPDATE_TERM_SECS: u64 = 6 * 3600;
+
+fn update_cache_path() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    base.join("UEAssetAtlas").join("update_cache.json")
+}
+
+fn check_github_update(force: bool) -> String {
+    let cache = update_cache_path();
+    if !force {
+        if let Ok(meta) = fs::metadata(&cache) {
+            if let Ok(modified) = meta.modified() {
+                if let Ok(elapsed) = modified.elapsed() {
+                    if elapsed.as_secs() < UPDATE_TERM_SECS {
+                        if let Ok(cached) = fs::read_to_string(&cache) {
+                            if cached.trim().starts_with('{') {
+                                return cached.trim().to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let ps = format!(
         "$r = Invoke-RestMethod -Uri '{GITHUB_LATEST_API}' -Headers @{{'User-Agent'='UEAssetAtlas'}} -TimeoutSec 8; \
          $tag = ($r.tag_name -replace '^v',''); \
          $zip = ($r.assets | Where-Object {{ $_.name -like '*.zip' }} | Select-Object -First 1 -ExpandProperty browser_download_url); \
-         @{{ok=$true; current='{APP_VERSION}'; latest=$tag; has_update=($tag -ne '{APP_VERSION}' -and $tag -ne ''); download_url=$zip; release_url=$r.html_url}} | ConvertTo-Json -Compress"
+         @{{ok=$true; current='{APP_VERSION}'; latest=$tag; has_update=($tag -ne '{APP_VERSION}' -and $tag -ne ''); download_url=$zip; release_url=$r.html_url; cached=$false}} | ConvertTo-Json -Compress"
     );
     match Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
         .args(["-NoProfile", "-Command", &ps])
@@ -157,6 +195,10 @@ fn check_github_update() -> String {
         Ok(out) if out.status.success() => {
             let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if txt.starts_with('{') {
+                if let Some(parent) = cache.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::write(&cache, &txt);
                 return txt;
             }
             format!("{{\"ok\":false,\"current\":\"{APP_VERSION}\",\"has_update\":false}}")
@@ -185,11 +227,20 @@ fn url_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn apply_github_update(download_url: &str) -> (bool, String) {
+fn pending_plugin_review_path() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    base.join("UEAssetAtlas").join("pending_plugin_review.json")
+}
+
+fn apply_github_update(download_url: &str, plugin_mode: &str) -> (bool, String) {
     let decoded = url_decode(download_url);
     if !decoded.starts_with("https://github.com/delight0517/ue-asset-atlas/") {
         return (false, "허용되지 않은 업데이트 URL입니다.".to_string());
     }
+    let selective = plugin_mode == "selective";
+    let inst_args = if selective { "-SkipDccAutoEnable" } else { "" };
     let ps = format!(
         "$zip = Join-Path $env:TEMP 'UE-Asset-Atlas-Update.zip'; \
          $ext = Join-Path $env:TEMP 'UE-Asset-Atlas-Update'; \
@@ -197,34 +248,240 @@ fn apply_github_update(download_url: &str) -> (bool, String) {
          Invoke-WebRequest -Uri '{decoded}' -OutFile $zip -UseBasicParsing; \
          Expand-Archive -Path $zip -DestinationPath $ext -Force; \
          $inst = Join-Path $ext 'Installer\\Install-UEAssetAtlas.ps1'; \
-         if (Test-Path $inst) {{ & $inst }}; \
-         Remove-Item -Force $zip -EA SilentlyContinue"
+         if (Test-Path $inst) {{ & $inst {inst_args} }}; \
+         Remove-Item -Force $zip -EA SilentlyContinue; \
+         $newExe = Join-Path $env:LOCALAPPDATA 'UEAssetAtlas\\App\\ue_asset_atlas.exe'; \
+         if (Test-Path $newExe) {{ Start-Process -FilePath $newExe -WorkingDirectory (Split-Path -Parent $newExe) }}"
     );
     match Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
     {
-        Ok(out) if out.status.success() => (true, "최신 버전 업데이트 설치 완료! 앱을 다시 열어주세요.".to_string()),
+        Ok(out) if out.status.success() => {
+            let marker = pending_plugin_review_path();
+            if selective {
+                if let Some(p) = marker.parent() {
+                    let _ = fs::create_dir_all(p);
+                }
+                let _ = fs::write(&marker, "{\"pending\":true,\"mode\":\"selective\"}");
+                (true, "업데이트 완료! 새 창에서 원하는 플러그인을 선택해 ON 하세요.".to_string())
+            } else {
+                let _ = fs::remove_file(&marker);
+                (true, "최신 버전 + 전체 플러그인 자동 ON 완료! 새 버전이 열립니다.".to_string())
+            }
+        }
         Ok(out) => (false, format!("업데이트 실패: {}", String::from_utf8_lossy(&out.stderr).trim())),
         Err(e) => (false, format!("업데이트 오류: {e}")),
     }
 }
 
+fn query_param(query: &str, key: &str) -> String {
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                return url_decode(v);
+            }
+        }
+    }
+    String::new()
+}
+
+fn sanitize_arg(val: &str) -> String {
+    val.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ',' | '.' | ':'))
+        .collect()
+}
+
+fn run_blender_profile_script(repo_root: &Path, args: &[&str]) -> String {
+    let script = repo_root.join("Tools").join("blender_profile_bundle.ps1");
+    if !script.is_file() {
+        return "{\"ok\":false,\"message\":\"blender_profile_bundle.ps1 파일을 찾지 못했습니다.\"}".to_string();
+    }
+    let ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    let mut cmd = Command::new(ps_exe);
+    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .args(args);
+    match cmd
+        .current_dir(repo_root)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if txt.starts_with('{') {
+                txt
+            } else {
+                format!("{{\"ok\":false,\"message\":\"{}\"}}", json_escape(&txt))
+            }
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if stdout.starts_with('{') {
+                return stdout;
+            }
+            let detail = if !err.is_empty() { err } else { stdout };
+            format!("{{\"ok\":false,\"message\":\"{}\"}}", json_escape(&detail))
+        }
+        Err(e) => format!("{{\"ok\":false,\"message\":\"실행 실패: {}\"}}", json_escape(&e.to_string())),
+    }
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+    let mut raw = Vec::with_capacity(8192);
+    let mut chunk = [0u8; 8192];
+    let header_end;
+    loop {
+        let n = stream.read(&mut chunk).ok()?;
+        if n == 0 {
+            return None;
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end = pos + 4;
+            break;
+        }
+        if raw.len() > 65536 {
+            return None;
+        }
+    }
+    let headers_str = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+    let mut content_len: usize = 0;
+    for line in headers_str.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse::<usize>().unwrap_or(0).min(134_217_728);
+            }
+        }
+    }
+    let mut body = raw[header_end..].to_vec();
+    while body.len() < content_len {
+        let to_read = (content_len - body.len()).min(65536);
+        let mut bbuf = vec![0u8; to_read];
+        let n = stream.read(&mut bbuf).ok()?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&bbuf[..n]);
+    }
+    body.truncate(content_len);
+    Some((headers_str, body))
+}
+
 fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
-    let mut buf = [0u8; 8192];
-    let n = match stream.read(&mut buf) {
-        Ok(n) if n > 0 => n,
-        _ => return,
+    let (req, req_body) = match read_http_request(&mut stream) {
+        Some(v) => v,
+        None => return,
     };
-    let req = String::from_utf8_lossy(&buf[..n]);
     let first_line = req.lines().next().unwrap_or("");
     let raw_target = first_line.split_whitespace().nth(1).unwrap_or("/");
     let (path_only, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
 
+    if path_only == "/__api/blender_profile/scan" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let ver = sanitize_arg(&query_param(query, "version"));
+        let body = if ver.is_empty() {
+            run_blender_profile_script(&root, &["-Action", "scan"])
+        } else {
+            run_blender_profile_script(&root, &["-Action", "scan", "-Version", &ver])
+        };
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/blender_profile/ai_analyze" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let ver = sanitize_arg(&query_param(query, "version"));
+        let items = sanitize_arg(&query_param(query, "items"));
+        let mut args = vec!["-Action", "ai_analyze"];
+        if !ver.is_empty() {
+            args.push("-Version");
+            args.push(&ver);
+        }
+        if !items.is_empty() {
+            args.push("-Items");
+            args.push(&items);
+        }
+        let body = run_blender_profile_script(&root, &args);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/blender_profile/export" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let ver = sanitize_arg(&query_param(query, "version"));
+        let items = sanitize_arg(&query_param(query, "items"));
+        let cfg = query_param(query, "config") != "false";
+        let cfg_flag = if cfg { "true" } else { "false" };
+        let mut args = vec!["-Action", "export", "-IncludeConfig", cfg_flag];
+        if !ver.is_empty() {
+            args.push("-Version");
+            args.push(&ver);
+        }
+        if !items.is_empty() {
+            args.push("-Items");
+            args.push(&items);
+        }
+        let body = run_blender_profile_script(&root, &args);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/blender_profile/import" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let ver = sanitize_arg(&query_param(query, "version"));
+        let cfg = query_param(query, "config") != "false";
+        let cfg_flag = if cfg { "true" } else { "false" };
+        let mut temp_zip: Option<PathBuf> = None;
+        let bundle_path = if !req_body.is_empty() {
+            let p = std::env::temp_dir().join(format!(
+                "ue_atlas_bimp_{}.zip",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)
+            ));
+            if let Err(e) = fs::write(&p, &req_body) {
+                let msg = format!("{{\"ok\":false,\"message\":\"임시 번들 저장 실패: {}\"}}", json_escape(&e.to_string()));
+                write_http(&mut stream, "200 OK", "application/json; charset=utf-8", msg.as_bytes());
+                return;
+            }
+            temp_zip = Some(p.clone());
+            p.to_string_lossy().into_owned()
+        } else {
+            query_param(query, "path")
+        };
+        let mut args = vec!["-Action", "import", "-BundlePath", &bundle_path, "-IncludeConfig", cfg_flag];
+        if !ver.is_empty() {
+            args.push("-Version");
+            args.push(&ver);
+        }
+        let body = run_blender_profile_script(&root, &args);
+        if let Some(p) = temp_zip {
+            let _ = fs::remove_file(p);
+        }
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/blender_profile/open_folder" {
+        let ps = "$docs = [Environment]::GetFolderPath('MyDocuments'); if (-not $docs) { $docs = Join-Path $env:USERPROFILE 'Documents' }; $dir = Join-Path $docs 'UEAssetAtlas\\BlenderBundles'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; Start-Process explorer.exe $dir";
+        let _ = Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+            .args(["-NoProfile", "-Command", ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", b"{\"ok\":true}");
+        return;
+    }
+
     if path_only == "/__api/install_plugins" {
         let root = state.lock().unwrap().repo_root.clone();
-        let (ok, msg) = run_install_plugins(&root);
+        let plugins_q = query.strip_prefix("plugins=").unwrap_or("");
+        let (ok, msg) = run_install_plugins(&root, plugins_q);
         let body = format!("{{\"ok\":{ok},\"message\":\"{}\"}}", json_escape(&msg));
         write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
         return;
@@ -239,15 +496,30 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
     }
 
     if path_only == "/__api/check_update" {
-        let body = check_github_update();
+        let force = query.contains("force=1") || query.contains("force=true");
+        let body = check_github_update(force);
         write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
         return;
     }
 
     if path_only == "/__api/apply_update" {
-        let url = query.strip_prefix("url=").unwrap_or("");
-        let (ok, msg) = apply_github_update(url);
+        let url = query_param(query, "url");
+        let mode = query_param(query, "plugin_mode");
+        let (ok, msg) = apply_github_update(&url, &mode);
         let body = format!("{{\"ok\":{ok},\"message\":\"{}\"}}", json_escape(&msg));
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/pending_plugin_review" {
+        let marker = pending_plugin_review_path();
+        if query.contains("clear=1") {
+            let _ = fs::remove_file(&marker);
+            write_http(&mut stream, "200 OK", "application/json; charset=utf-8", b"{\"pending\":false}");
+            return;
+        }
+        let pending = marker.is_file();
+        let body = format!("{{\"pending\":{pending}}}");
         write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
         return;
     }
@@ -284,12 +556,8 @@ fn main() {
         }
     });
 
-    // Wait briefly for server ready, and auto-launch Unreal 5.8 Ocean unified with this app
+    // Wait briefly for server ready (Unreal Ocean launches on-demand via UI button)
     thread::sleep(Duration::from_millis(120));
-    let ocean_state = Arc::clone(&state);
-    thread::spawn(move || {
-        let _ = spawn_unreal_ocean(&ocean_state, "Low");
-    });
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
