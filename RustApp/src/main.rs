@@ -478,6 +478,52 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
         return;
     }
 
+    if path_only == "/__api/assistant_chat" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let script = root.join("Tools").join("atlas_ai_router.ps1");
+        if !script.is_file() {
+            write_http(&mut stream, "200 OK", "application/json; charset=utf-8", "{\"ok\":false,\"router\":\"error\",\"reply\":\"atlas_ai_router.ps1 파일을 찾지 못했습니다.\"}".as_bytes());
+            return;
+        }
+        let tmp_req = std::env::temp_dir().join(format!(
+            "ue_atlas_chat_{}.json",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        if let Err(e) = fs::write(&tmp_req, &req_body) {
+            let msg = format!("{{\"ok\":false,\"router\":\"error\",\"reply\":\"요청 저장 실패: {}\"}}", json_escape(&e.to_string()));
+            write_http(&mut stream, "200 OK", "application/json; charset=utf-8", msg.as_bytes());
+            return;
+        }
+        let req_str = tmp_req.to_string_lossy().into_owned();
+        let ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+        let out = Command::new(ps_exe)
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .args(["-RequestFile", &req_str])
+            .current_dir(&root)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output();
+        let _ = fs::remove_file(&tmp_req);
+        let body = match out {
+            Ok(o) if o.status.success() => {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                if s.starts_with('{') { s } else { format!("{{\"ok\":false,\"router\":\"error\",\"reply\":\"{}\"}}", json_escape(&s)) }
+            }
+            Ok(o) => {
+                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                format!("{{\"ok\":false,\"router\":\"error\",\"reply\":\"{}\"}}", json_escape(&err))
+            }
+            Err(e) => format!("{{\"ok\":false,\"router\":\"error\",\"reply\":\"{}\"}}", json_escape(&e.to_string())),
+        };
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
     if path_only == "/__api/install_plugins" {
         let root = state.lock().unwrap().repo_root.clone();
         let plugins_q = query.strip_prefix("plugins=").unwrap_or("");
