@@ -476,7 +476,121 @@
         });
       }
       if (isLocalApp) { scanBlenderProfile(); }
+
+      // Floating AI Assistant + Auto Router Widget
+      const chatFab = document.getElementById("atlas-chat-fab");
+      const chatBox = document.getElementById("atlas-chat-box");
+      const chatClose = document.getElementById("atlas-chat-close");
+      const chatMsgs = document.getElementById("atlas-chat-msgs");
+      const chatInput = document.getElementById("atlas-chat-input");
+      const chatSend = document.getElementById("atlas-chat-send");
+      const chatMode = document.getElementById("atlas-chat-mode");
+      const chatKey = document.getElementById("atlas-chat-key");
+
+      if (chatKey) {
+        chatKey.value = localStorage.getItem("atlas_openrouter_key") || "";
+        chatKey.addEventListener("change", () => localStorage.setItem("atlas_openrouter_key", chatKey.value.trim()));
+      }
+      if (chatMode) {
+        const savedMode = localStorage.getItem("atlas_router_mode");
+        if (savedMode) chatMode.value = savedMode;
+        chatMode.addEventListener("change", () => localStorage.setItem("atlas_router_mode", chatMode.value));
+      }
+
+      function appendChatMsg(role, text, badge) {
+        if (!chatMsgs) return;
+        const div = document.createElement("div");
+        div.style.cssText = role === "user"
+          ? "align-self:flex-end;max-width:85%;padding:8px 11px;border-radius:10px;background:#d4884e;color:#181512;font-weight:500;white-space:pre-wrap;"
+          : "align-self:flex-start;max-width:90%;padding:8px 11px;border-radius:10px;background:rgba(255,255,255,0.07);color:#f5efe6;border:1px solid rgba(212,136,78,0.25);white-space:pre-wrap;";
+        div.textContent = text;
+        if (badge) {
+          const b = document.createElement("div");
+          b.style.cssText = "margin-top:4px;font-size:10.5px;opacity:0.65;";
+          b.textContent = "Router: " + badge;
+          div.appendChild(b);
+        }
+        chatMsgs.appendChild(div);
+        chatMsgs.scrollTop = chatMsgs.scrollHeight;
+      }
+
+      async function sendAtlasChat(textOverride) {
+        const q = (textOverride !== undefined ? textOverride : (chatInput ? chatInput.value : "")).trim();
+        if (!q) return;
+        if (chatInput && textOverride === undefined) chatInput.value = "";
+        appendChatMsg("user", q);
+        if (!isLocalApp) {
+          appendChatMsg("ai", "웹 브라우저에서는 로컬 앱을 설치·실행하면 전용 AI Auto Router와 채팅 어시스턴트가 동작합니다.", "web-preview");
+          return;
+        }
+        if (chatSend) { chatSend.disabled = true; chatSend.textContent = "⏳"; }
+        try {
+          const r = await fetch("/__api/assistant_chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+            body: JSON.stringify({
+              message: q,
+              mode: chatMode ? chatMode.value : "auto",
+              api_key: chatKey ? chatKey.value.trim() : ""
+            })
+          });
+          const d = await r.json();
+          appendChatMsg("ai", (d && d.reply) ? d.reply : "응답을 받지 못했습니다.", d && d.router ? d.router : "auto");
+        } catch (err) {
+          appendChatMsg("ai", "오류: " + err, "error");
+        } finally {
+          if (chatSend) { chatSend.disabled = false; chatSend.textContent = "전송"; }
+        }
+      }
+
+      if (chatFab && chatBox) {
+        chatFab.addEventListener("click", () => {
+          chatBox.hidden = !chatBox.hidden;
+          if (!chatBox.hidden && chatInput) chatInput.focus();
+        });
+      }
+      if (chatClose && chatBox) chatClose.addEventListener("click", () => { chatBox.hidden = true; });
+      if (chatSend) chatSend.addEventListener("click", () => sendAtlasChat());
+      if (chatInput) {
+        chatInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendAtlasChat(); }
+        });
+      }
+      document.querySelectorAll(".atlas-chip").forEach(chip => {
+        chip.addEventListener("click", () => sendAtlasChat(chip.dataset.q || chip.textContent));
+      });
     })();
   </script>
+
+  <style>#atlas-chat-box[hidden]{display:none!important;}</style>
+  <button id="atlas-chat-fab" type="button" style="position:fixed;right:20px;bottom:20px;z-index:9999;padding:12px 18px;border-radius:999px;background:#d4884e;color:#181512;font-weight:700;border:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);cursor:pointer;font-size:14px;">💬 Atlas AI 도우미</button>
+  <section id="atlas-chat-box" hidden aria-label="UE Asset Atlas AI Assistant" style="position:fixed;right:20px;bottom:76px;z-index:9999;width:390px;max-width:calc(100vw - 32px);height:500px;max-height:calc(100vh - 100px);display:flex;flex-direction:column;border-radius:14px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.5);box-shadow:0 16px 40px rgba(0,0,0,0.65);overflow:hidden;font-size:13px;">
+    <header style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(212,136,78,0.14);border-bottom:1px solid rgba(212,136,78,0.28);">
+      <strong>🤖 UE Asset Atlas AI 도우미</strong>
+      <button id="atlas-chat-close" type="button" style="background:none;border:none;color:#f5efe6;cursor:pointer;font-size:16px;">✕</button>
+    </header>
+    <div style="display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.02);">
+      <select id="atlas-chat-mode" style="flex:1;padding:5px 8px;border-radius:6px;background:#241f1a;color:#f5efe6;border:1px solid rgba(212,136,78,0.35);font-size:12px;">
+        <option value="auto">Auto Router (권장)</option>
+        <option value="ollama">Ollama 로컬 AI</option>
+        <option value="openrouter">OpenRouter Auto</option>
+        <option value="offline">오프라인 매뉴얼 (0토큰)</option>
+      </select>
+      <input id="atlas-chat-key" type="password" placeholder="OpenRouter Key (선택)" style="width:140px;padding:5px 8px;border-radius:6px;background:#241f1a;color:#f5efe6;border:1px solid rgba(212,136,78,0.35);font-size:12px;">
+    </div>
+    <div style="display:flex;gap:4px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid rgba(255,255,255,0.06);">
+      <button class="atlas-chip" type="button" data-q="4키 구멍 선택 어떻게 써?" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.18);color:#f5efe6;border:1px solid rgba(212,136,78,0.35);cursor:pointer;">4키 구멍 선택</button>
+      <button class="atlas-chip" type="button" data-q="UV에서 선택한 점 3D에서 지우는 법과 면 색상 강조 알려줘" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.18);color:#f5efe6;border:1px solid rgba(212,136,78,0.35);cursor:pointer;">UV 점 정리/색상 강조</button>
+      <button class="atlas-chip" type="button" data-q="블렌더 플러그인 다른 PC로 옮기는 법" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.18);color:#f5efe6;border:1px solid rgba(212,136,78,0.35);cursor:pointer;">플러그인 Export/적용</button>
+      <button class="atlas-chip" type="button" data-q="단축키 전부 알려줘" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.18);color:#f5efe6;border:1px solid rgba(212,136,78,0.35);cursor:pointer;">단축키 요약</button>
+    </div>
+    <div id="atlas-chat-msgs" style="flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;">
+      <div style="align-self:flex-start;max-width:90%;padding:8px 11px;border-radius:10px;background:rgba(255,255,255,0.07);color:#f5efe6;border:1px solid rgba(212,136,78,0.25);">안녕하세요! <b>UE Asset Atlas AI 도우미</b>입니다. 앱 사용법, 단축키, UV/Seam, 블렌더 플러그인 내보내기 등 무엇이든 물어보세요.</div>
+    </div>
+    <div style="display:flex;gap:6px;padding:8px 10px;border-top:1px solid rgba(212,136,78,0.25);background:#1f1b17;">
+      <input id="atlas-chat-input" type="text" placeholder="사용법을 물어보세요..." style="flex:1;padding:8px 10px;border-radius:8px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.35);font-size:13px;">
+      <button id="atlas-chat-send" type="button" style="padding:8px 14px;border-radius:8px;background:#d4884e;color:#181512;font-weight:700;border:none;cursor:pointer;">전송</button>
+    </div>
+  </section>
 </body>
 </html>

@@ -17,6 +17,7 @@ from bpy.props import BoolProperty, EnumProperty
 
 _last_signature = None
 _draw_handle = None
+_uv_draw_handle = None
 _highlight_timer_running = False
 
 CHANNEL_KEYWORDS = {
@@ -302,53 +303,117 @@ class UV_OT_delete_3d_from_uv(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _collect_uv_selected_face_tris(context):
-    """Return world-space triangle coordinates for faces selected in UV Editor (or 3D Edit Mode)."""
+def _collect_uv_3d_highlight_data(context):
+    """Collect 30% unselected / 100% selected face tris and yellow adjacent boundary edges/verts for both 3D & UV Editor."""
     obj = getattr(context, "active_object", None)
     if obj is None or obj.type != "MESH" or obj.mode != "EDIT":
-        return []
+        return None
 
     bm = bmesh.from_edit_mesh(obj.data)
     bm.faces.ensure_lookup_table()
+    bm.edges.ensure_lookup_table()
+    bm.verts.ensure_lookup_table()
     uv_layer = bm.loops.layers.uv.active
     sync_on = getattr(context.tool_settings, "use_uv_select_sync", False)
     uv_mode = getattr(context.tool_settings, "uv_select_mode", "VERTEX")
 
-    selected_faces = []
-    if sync_on:
-        for f in bm.faces:
-            if not f.hide and f.select:
-                selected_faces.append(f)
-    else:
-        for f in bm.faces:
-            if f.hide or not f.select:
-                continue
-            loops = f.loops
-            if not loops:
-                continue
+    selected_faces = set()
+    all_faces = []
+    for f in bm.faces:
+        if f.hide:
+            continue
+        all_faces.append(f)
+        if sync_on:
+            if f.select:
+                selected_faces.add(f)
+        elif f.select and f.loops:
             if uv_mode in ("FACE", "ISLAND"):
-                hit = all(_is_loop_uv_selected(l, uv_layer, uv_mode) for l in loops)
+                hit = all(_is_loop_uv_selected(l, uv_layer, uv_mode) for l in f.loops)
             else:
-                hit = any(_is_loop_uv_selected(l, uv_layer, uv_mode) for l in loops)
+                hit = any(_is_loop_uv_selected(l, uv_layer, uv_mode) for l in f.loops)
             if hit:
-                selected_faces.append(f)
+                selected_faces.add(f)
 
-    if not selected_faces:
-        return []
+    if not all_faces:
+        return None
 
     mat = obj.matrix_world
-    tris = []
-    for f in selected_faces:
+    unsel_3d_tris, sel_3d_tris = [], []
+    all_uv_tris, sel_uv_tris = [], []
+
+    for f in all_faces:
         verts = f.verts
+        loops = f.loops
         if len(verts) < 3:
             continue
-        offset = f.normal * 0.0008
+        is_sel = f in selected_faces
+        offset = f.normal * (0.0012 if is_sel else 0.0004)
         v0 = mat @ (verts[0].co + offset)
+        target_3d = sel_3d_tris if is_sel else unsel_3d_tris
         for i in range(1, len(verts) - 1):
-            tris.append(v0)
-            tris.append(mat @ (verts[i].co + offset))
-            tris.append(mat @ (verts[i + 1].co + offset))
-    return tris
+            target_3d.append(v0)
+            target_3d.append(mat @ (verts[i].co + offset))
+            target_3d.append(mat @ (verts[i + 1].co + offset))
+
+        if uv_layer is not None and (sync_on or f.select):
+            uv0 = loops[0][uv_layer].uv
+            u0 = (uv0.x, uv0.y)
+            target_uv = sel_uv_tris if is_sel else all_uv_tris
+            for i in range(1, len(loops) - 1):
+                u1 = loops[i][uv_layer].uv
+                u2 = loops[i + 1][uv_layer].uv
+                target_uv.append(u0)
+                target_uv.append((u1.x, u1.y))
+                target_uv.append((u2.x, u2.y))
+
+    # Yellow adjacent boundary edges & vertices (edges of selected faces touching unselected faces)
+    adj_3d_lines, adj_3d_pts = [], []
+    adj_uv_lines, adj_uv_pts = [], []
+    if selected_faces:
+        adj_verts = set()
+        adj_edges = set()
+        for f in selected_faces:
+            for e in f.edges:
+                if any((lf is not f and not lf.hide and lf not in selected_faces) for lf in e.link_faces):
+                    adj_edges.add(e)
+                    adj_verts.add(e.verts[0])
+                    adj_verts.add(e.verts[1])
+
+        for e in adj_edges:
+            n_avg = (e.verts[0].normal + e.verts[1].normal)
+            if n_avg.length > 1e-6:
+                n_avg.normalize()
+            off = n_avg * 0.0018
+            adj_3d_lines.append(mat @ (e.verts[0].co + off))
+            adj_3d_lines.append(mat @ (e.verts[1].co + off))
+
+        for v in adj_verts:
+            adj_3d_pts.append(mat @ (v.co + v.normal * 0.0024))
+
+        if uv_layer is not None:
+            uv_pt_set = set()
+            for f in selected_faces:
+                for l in f.loops:
+                    if l.edge in adj_edges:
+                        u_a = l[uv_layer].uv
+                        u_b = l.link_loop_next[uv_layer].uv
+                        adj_uv_lines.append((u_a.x, u_a.y))
+                        adj_uv_lines.append((u_b.x, u_b.y))
+                    if l.vert in adj_verts:
+                        u_v = l[uv_layer].uv
+                        uv_pt_set.add((round(u_v.x, 5), round(u_v.y, 5)))
+            adj_uv_pts = list(uv_pt_set)
+
+    return {
+        "unsel_3d_tris": unsel_3d_tris,
+        "sel_3d_tris": sel_3d_tris,
+        "adj_3d_lines": adj_3d_lines,
+        "adj_3d_pts": adj_3d_pts,
+        "all_uv_tris": all_uv_tris,
+        "sel_uv_tris": sel_uv_tris,
+        "adj_uv_lines": adj_uv_lines,
+        "adj_uv_pts": adj_uv_pts,
+    }
 
 
 def _draw_uv_3d_face_highlight():
@@ -356,19 +421,70 @@ def _draw_uv_3d_face_highlight():
     scene = getattr(context, "scene", None)
     if scene is None or not getattr(scene, "uv_3d_face_highlight", False):
         return
-    tris = _collect_uv_selected_face_tris(context)
-    if not tris:
+    data = _collect_uv_3d_highlight_data(context)
+    if not data:
         return
 
     shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-    batch = batch_for_shader(shader, "TRIS", {"pos": tris})
     gpu.state.blend_set("ALPHA")
     gpu.state.depth_test_set("LESS_EQUAL")
     shader.bind()
-    shader.uniform_float("color", (0.10, 0.85, 1.0, 0.55))
-    batch.draw(shader)
-    gpu.state.depth_test_set("NONE")
-    gpu.state.blend_set("NONE")
+    try:
+        if data["unsel_3d_tris"]:
+            shader.uniform_float("color", (0.15, 0.22, 0.30, 0.30))
+            batch_for_shader(shader, "TRIS", {"pos": data["unsel_3d_tris"]}).draw(shader)
+        if data["sel_3d_tris"]:
+            shader.uniform_float("color", (0.22, 0.92, 1.0, 0.92))
+            batch_for_shader(shader, "TRIS", {"pos": data["sel_3d_tris"]}).draw(shader)
+        if data["adj_3d_lines"]:
+            gpu.state.line_width_set(3.0)
+            shader.uniform_float("color", (1.0, 0.90, 0.05, 1.0))
+            batch_for_shader(shader, "LINES", {"pos": data["adj_3d_lines"]}).draw(shader)
+        if data["adj_3d_pts"]:
+            gpu.state.point_size_set(10.0)
+            shader.uniform_float("color", (1.0, 0.92, 0.05, 1.0))
+            batch_for_shader(shader, "POINTS", {"pos": data["adj_3d_pts"]}).draw(shader)
+    finally:
+        gpu.state.point_size_set(1.0)
+        gpu.state.line_width_set(1.0)
+        gpu.state.depth_test_set("NONE")
+        gpu.state.blend_set("NONE")
+
+
+def _draw_uv_editor_highlight():
+    context = bpy.context
+    scene = getattr(context, "scene", None)
+    if scene is None or not getattr(scene, "uv_3d_face_highlight", False):
+        return
+    space = getattr(context, "space_data", None)
+    if space is not None and getattr(space, "type", "") == "IMAGE_EDITOR" and getattr(space, "mode", "UV") != "UV":
+        return
+    data = _collect_uv_3d_highlight_data(context)
+    if not data:
+        return
+
+    shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+    gpu.state.blend_set("ALPHA")
+    shader.bind()
+    try:
+        if data["all_uv_tris"]:
+            shader.uniform_float("color", (0.45, 0.65, 0.85, 0.30))
+            batch_for_shader(shader, "TRIS", {"pos": data["all_uv_tris"]}).draw(shader)
+        if data["sel_uv_tris"]:
+            shader.uniform_float("color", (1.0, 0.97, 0.82, 0.95))
+            batch_for_shader(shader, "TRIS", {"pos": data["sel_uv_tris"]}).draw(shader)
+        if data["adj_uv_lines"]:
+            gpu.state.line_width_set(2.5)
+            shader.uniform_float("color", (1.0, 0.90, 0.05, 1.0))
+            batch_for_shader(shader, "LINES", {"pos": data["adj_uv_lines"]}).draw(shader)
+        if data["adj_uv_pts"]:
+            gpu.state.point_size_set(8.0)
+            shader.uniform_float("color", (1.0, 0.92, 0.05, 1.0))
+            batch_for_shader(shader, "POINTS", {"pos": data["adj_uv_pts"]}).draw(shader)
+    finally:
+        gpu.state.point_size_set(1.0)
+        gpu.state.line_width_set(1.0)
+        gpu.state.blend_set("NONE")
 
 
 def _tag_view3d_redraw():
@@ -379,7 +495,7 @@ def _tag_view3d_redraw():
         if not win.screen:
             continue
         for area in win.screen.areas:
-            if area.type == "VIEW_3D":
+            if area.type in ("VIEW_3D", "IMAGE_EDITOR"):
                 area.tag_redraw()
 
 
@@ -433,18 +549,22 @@ _CLASSES = (
 
 
 def register():
-    global _draw_handle
+    global _draw_handle, _uv_draw_handle
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.uv_3d_face_highlight = BoolProperty(
         name="UV-3D Face Color Highlight",
         default=False,
         update=_on_highlight_toggled,
-        description="UV Editor에서 선택한 면을 실제 3D Edit Mode에서도 선명한 색상으로 실시간 강조 표시합니다",
+        description="UV Editor에서 전체 면은 30% 불투명도로, 선택 면은 100% 명도로 표시하고 접면 선·점을 노란색으로 3D 모델과 UV에 함께 강조합니다",
     )
     if not bpy.app.background and _draw_handle is None:
         _draw_handle = bpy.types.SpaceView3D.draw_handler_add(
             _draw_uv_3d_face_highlight, (), "WINDOW", "POST_VIEW"
+        )
+    if not bpy.app.background and _uv_draw_handle is None:
+        _uv_draw_handle = bpy.types.SpaceImageEditor.draw_handler_add(
+            _draw_uv_editor_highlight, (), "WINDOW", "POST_VIEW"
         )
     bpy.types.Scene.auto_uv_texture_preview = BoolProperty(
         name="Auto UV Texture Preview",
@@ -473,11 +593,14 @@ def register():
 
 
 def unregister():
-    global _draw_handle, _highlight_timer_running
+    global _draw_handle, _uv_draw_handle, _highlight_timer_running
     _highlight_timer_running = False
     if _draw_handle is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, "WINDOW")
         _draw_handle = None
+    if _uv_draw_handle is not None:
+        bpy.types.SpaceImageEditor.draw_handler_remove(_uv_draw_handle, "WINDOW")
+        _uv_draw_handle = None
     bpy.types.IMAGE_HT_header.remove(_draw_uv_header_toggle)
     if hasattr(bpy.types.Scene, "uv_3d_face_highlight"):
         del bpy.types.Scene.uv_3d_face_highlight
