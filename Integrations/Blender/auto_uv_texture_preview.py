@@ -111,25 +111,30 @@ def sync_uv_editors_to_active(scene=None, force: bool = False):
     sig = (obj.name, mat_name, mode)
     if not force and sig == _last_signature:
         return
-    _last_signature = sig
-
-    img = _pick_object_texture(obj, mode)
-    if img is None:
-        return
 
     wm = getattr(context, "window_manager", None)
     if wm is None:
         return
-    for win in wm.windows:
-        screen = win.screen
-        if not screen:
-            continue
-        for area in screen.areas:
-            if area.type == "IMAGE_EDITOR":
-                for space in area.spaces:
-                    if space.type == "IMAGE_EDITOR" and space.image != img:
-                        space.image = img
-                area.tag_redraw()
+    uv_areas = [
+        area
+        for win in wm.windows
+        if win.screen
+        for area in win.screen.areas
+        if area.type == "IMAGE_EDITOR"
+    ]
+    if not uv_areas:
+        return
+
+    _last_signature = sig
+    img = _pick_object_texture(obj, mode)
+    if img is None:
+        return
+
+    for area in uv_areas:
+        for space in area.spaces:
+            if space.type == "IMAGE_EDITOR" and space.image != img:
+                space.image = img
+        area.tag_redraw()
 
 
 def _on_mode_changed(self, context):
