@@ -212,7 +212,7 @@
         autoUpdToggle.checked = localStorage.getItem("atlas_auto_update") === "1";
         autoUpdToggle.addEventListener("change", () => {
           localStorage.setItem("atlas_auto_update", autoUpdToggle.checked ? "1" : "0");
-          if (autoUpdToggle.checked) runUpdateCheck(false);
+          if (autoUpdToggle.checked) runUpdateCheck(true);
         });
       }
       if (isLocalApp) {
@@ -293,6 +293,7 @@
       const appUpd = document.getElementById("apply-update-btn");
       const verBadge = document.getElementById("app-version-badge");
       let latestZipUrl = "https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-v1.0.0-Windows.zip";
+      let latestAssetTs = "";
       let autoUpdatingNow = false;
       async function triggerApplyUpdate(isAuto) {
         if (!appUpd || autoUpdatingNow) return;
@@ -302,7 +303,7 @@
         appUpd.textContent = isAuto ? "⏳ 자동 업데이트 설치 중..." : "⏳ 다운로드 & 설치 중...";
         try {
           const pMode = updPluginMode ? updPluginMode.value : "selective";
-          const r = await fetch("/__api/apply_update?url=" + encodeURIComponent(latestZipUrl) + "&plugin_mode=" + encodeURIComponent(pMode));
+          const r = await fetch("/__api/apply_update?url=" + encodeURIComponent(latestZipUrl) + "&plugin_mode=" + encodeURIComponent(pMode) + "&ts=" + encodeURIComponent(latestAssetTs));
           const d = await r.json();
           appUpd.textContent = (d && d.ok ? "✅ " : "❌ ") + (d && d.message ? d.message : "완료");
         } catch (err) {
@@ -320,15 +321,17 @@
           if (d && d.ok) {
             if (verBadge && d.current) verBadge.textContent = `v${d.current}`;
             if (d.download_url) latestZipUrl = d.download_url;
+            if (d.latest_ts) latestAssetTs = d.latest_ts;
             if (d.has_update && d.download_url) {
               chkUpd.textContent = `✨ 새 버전 v${d.latest}`;
               if (appUpd) {
                 appUpd.hidden = false;
                 appUpd.textContent = `⬇️ v${d.latest} 바로 업데이트`;
               }
-              const lastAutoTag = localStorage.getItem("atlas_last_auto_tag") || "";
-              if (autoUpdToggle && autoUpdToggle.checked && lastAutoTag !== d.latest) {
-                localStorage.setItem("atlas_last_auto_tag", d.latest);
+              const autoKey = `${d.latest || ""}@${d.latest_ts || ""}`;
+              const lastAutoKey = localStorage.getItem("atlas_last_auto_key") || "";
+              if (autoUpdToggle && autoUpdToggle.checked && lastAutoKey !== autoKey) {
+                localStorage.setItem("atlas_last_auto_key", autoKey);
                 triggerApplyUpdate(true);
               }
             } else {
