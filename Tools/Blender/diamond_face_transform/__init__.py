@@ -228,6 +228,7 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
     _init_corners = None
     _corners = None
     _snapshot_corners = None
+    _cage_history = None
     _active_handle = "TOP"
     _sub_mode = "IDLE"
     _axis_lock = None
@@ -432,6 +433,7 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
         self._vert_indices = [v.index for v in verts]
         self._orig_coords = [v.co.copy() for v in verts]
         self._init_basis_from_orig(context)
+        self._cage_history = []
         self._active_handle = "TOP"
         self._sub_mode = "IDLE"
         self._axis_lock = None
@@ -534,6 +536,8 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
                 (self._sub_mode == "DRAG" and event.type == "LEFTMOUSE" and event.value == "RELEASE")
                 or (self._sub_mode != "DRAG" and event.type in {"LEFTMOUSE", "RET", "NUMPAD_ENTER"} and event.value == "PRESS")
             ):
+                if self._cage_history is not None and self._snapshot_corners is not None:
+                    self._cage_history.append(dict(self._snapshot_corners))
                 self._sub_mode = "IDLE"
                 self._axis_lock = None
                 self._num_buf = ""
@@ -586,6 +590,15 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             self._sync_mesh_and_overlay(context, final_update=False)
             self._update_header(context)
             self._safe_redraw(context)
+            return {"RUNNING_MODAL"}
+
+        if event.type == "Z" and event.ctrl and event.value == "PRESS":
+            if self._cage_history:
+                self._corners = self._cage_history.pop()
+                self._sync_mesh_and_overlay(context, final_update=True)
+                self._update_header(context)
+                self._safe_redraw(context)
+                self.report({"INFO"}, f"Cage Undo ({len(self._cage_history)} step(s) left)")
             return {"RUNNING_MODAL"}
 
         if event.type in {"X", "Y", "Z", "V"} and event.value == "PRESS":
