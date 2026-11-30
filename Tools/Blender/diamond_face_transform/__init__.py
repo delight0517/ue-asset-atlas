@@ -1,26 +1,38 @@
 bl_info = {
-    "name": "UE Asset Atlas Diamond Warp (Ctrl+T Box)",
+    "name": "UE Asset Atlas Diamond Warp (Ctrl+T Cage)",
     "author": "UE Asset Atlas",
-    "version": (2, 0, 0),
+    "version": (3, 0, 0),
     "blender": (4, 0, 0),
     "location": "View3D > Sidebar > Asset Atlas / Ctrl+Alt+Shift+T",
-    "description": "Photoshop Ctrl+T / Bevel-style top & bottom edge skew/taper along X, Y, Z, or View plane",
+    "description": "Photoshop Ctrl+T 4-edge/corner cage in Edit Mode with click-drag and G/S/R + axis/numeric control",
     "category": "Mesh",
 }
 
+import math
 import bpy
 import bmesh
 from bpy.props import EnumProperty, FloatProperty
+from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_location_3d
 from mathutils import Vector
 
 _draw_handle = None
-_modal_box_state = None
+_cage_state = None
 _cached_shader = None
 addon_keymaps = []
 
+HANDLE_MAP = {
+    "TOP": ("TL", "TR"),
+    "BOTTOM": ("BL", "BR"),
+    "LEFT": ("BL", "TL"),
+    "RIGHT": ("BR", "TR"),
+    "TL": ("TL",),
+    "TR": ("TR",),
+    "BL": ("BL",),
+    "BR": ("BR",),
+}
+
 
 def _get_basis_axes(context, obj, basis: str) -> tuple[Vector, Vector, Vector]:
-    """Return orthonormal (u, v, w) axes in object local space."""
     if basis == "X":
         return Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0)), Vector((1.0, 0.0, 0.0))
     if basis == "Y":
@@ -28,7 +40,6 @@ def _get_basis_axes(context, obj, basis: str) -> tuple[Vector, Vector, Vector]:
     if basis == "Z":
         return Vector((1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0))
 
-    # VIEW basis: project View3D right/up into object local space
     rv3d = getattr(context, "region_data", None)
     if rv3d is not None:
         inv_rot = obj.matrix_world.to_3x3().inverted_safe()
@@ -42,40 +53,47 @@ def _get_basis_axes(context, obj, basis: str) -> tuple[Vector, Vector, Vector]:
     return Vector((1.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), Vector((0.0, 1.0, 0.0))
 
 
-def _apply_box_warp(
+def _apply_cage_to_mesh(
     verts,
-    orig_coords: list[Vector],
+    uv_params: list[tuple[float, float, float]],
+    corners: dict[str, tuple[float, float]],
     u_axis: Vector,
     v_axis: Vector,
     w_axis: Vector,
-    top_scale: float,
-    top_skew: float,
-    bottom_scale: float,
-    bottom_skew: float,
 ):
-    us = [p.dot(u_axis) for p in orig_coords]
-    vs = [p.dot(v_axis) for p in orig_coords]
-    ws = [p.dot(w_axis) for p in orig_coords]
+    bl = corners["BL"]
+    br = corners["BR"]
+    tr = corners["TR"]
+    tl = corners["TL"]
+    for vert, (s, t, w) in zip(verts, uv_params):
+        u_new = (
+            bl[0] * (1.0 - s) * (1.0 - t)
+            + br[0] * s * (1.0 - t)
+            + tr[0] * s * t
+            + tl[0] * (1.0 - s) * t
+        )
+        v_new = (
+            bl[1] * (1.0 - s) * (1.0 - t)
+            + br[1] * s * (1.0 - t)
+            + tr[1] * s * t
+            + tl[1] * (1.0 - s) * t
+        )
+        vert.co = u_axis * u_new + v_axis * v_new + w_axis * w
 
-    u_min, u_max = min(us), max(us)
-    v_min, v_max = min(vs), max(vs)
-    u_center = 0.5 * (u_min + u_max)
-    half_u = max(0.5 * (u_max - u_min), 1e-5)
-    span_v = max(v_max - v_min, 1e-5)
 
-    for vert, u, v, w in zip(verts, us, vs, ws):
-        t = (v - v_min) / span_v
-        scale_t = bottom_scale * (1.0 - t) + top_scale * t
-        skew_t = bottom_skew * (1.0 - t) + top_skew * t
-        u_new = u_center + scale_t * (u - u_center) + skew_t * half_u
-        vert.co = u_axis * u_new + v_axis * v + w_axis * w
-
-    return (u_min, u_max, v_min, v_max, 0.5 * (min(ws) + max(ws)))
+def _dist_point_to_segment_2d(p: Vector, a: Vector, b: Vector) -> float:
+    ab = b - a
+    len_sq = ab.length_squared
+    if len_sq < 1e-8:
+        return (p - a).length
+    t = max(0.0, min(1.0, (p - a).dot(ab) / len_sq))
+    proj = a + ab * t
+    return (p - proj).length
 
 
-def _draw_modal_box():
+def _draw_cage_overlay():
     global _cached_shader
-    if bpy.app.background or _modal_box_state is None:
+    if bpy.app.background or _cage_state is None:
         return
 
     import gpu
@@ -84,134 +102,244 @@ def _draw_modal_box():
     if _cached_shader is None:
         _cached_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
 
-    obj = _modal_box_state["obj"]
-    u_axis = _modal_box_state["u_axis"]
-    v_axis = _modal_box_state["v_axis"]
-    w_axis = _modal_box_state["w_axis"]
-    u_min, u_max, v_min, v_max, w_mid = _modal_box_state["bounds"]
-    top_scale = _modal_box_state["top_scale"]
-    top_skew = _modal_box_state["top_skew"]
-    bottom_scale = _modal_box_state["bottom_scale"]
-    bottom_skew = _modal_box_state["bottom_skew"]
-    handle = _modal_box_state["handle"]
-
-    u_center = 0.5 * (u_min + u_max)
-    half_u = max(0.5 * (u_max - u_min), 1e-5)
+    obj = _cage_state["obj"]
+    u_axis = _cage_state["u_axis"]
+    v_axis = _cage_state["v_axis"]
+    w_axis = _cage_state["w_axis"]
+    w_mid = _cage_state["w_mid"]
+    corners = _cage_state["corners"]
+    active = _cage_state["active_handle"]
     mw = obj.matrix_world
 
-    def to_world(u_val, v_val):
-        return mw @ (u_axis * u_val + v_axis * v_val + w_axis * w_mid)
+    def world_pt(name: str) -> Vector:
+        u_v, v_v = corners[name]
+        return mw @ (u_axis * u_v + v_axis * v_v + w_axis * w_mid)
 
-    tl = to_world(u_center - half_u * top_scale + top_skew * half_u, v_max)
-    tr = to_world(u_center + half_u * top_scale + top_skew * half_u, v_max)
-    bl = to_world(u_center - half_u * bottom_scale + bottom_skew * half_u, v_min)
-    br = to_world(u_center + half_u * bottom_scale + bottom_skew * half_u, v_min)
+    pts = {k: world_pt(k) for k in ("BL", "BR", "TR", "TL")}
+    edges = (
+        ("TOP", pts["TL"], pts["TR"]),
+        ("BOTTOM", pts["BL"], pts["BR"]),
+        ("LEFT", pts["BL"], pts["TL"]),
+        ("RIGHT", pts["BR"], pts["TR"]),
+    )
 
     gpu.state.blend_set("ALPHA")
     _cached_shader.bind()
-
     try:
-        # Side edges
-        gpu.state.line_width_set(2.0)
-        _cached_shader.uniform_float("color", (0.2, 0.85, 0.9, 0.85))
-        batch_sides = batch_for_shader(_cached_shader, "LINES", {"pos": [tl, bl, tr, br]})
-        batch_sides.draw(_cached_shader)
+        for edge_name, p0, p1 in edges:
+            is_act = active == edge_name
+            gpu.state.line_width_set(4.0 if is_act else 2.0)
+            _cached_shader.uniform_float("color", (1.0, 0.55, 0.15, 1.0) if is_act else (0.2, 0.85, 0.9, 0.9))
+            batch = batch_for_shader(_cached_shader, "LINES", {"pos": [p0, p1]})
+            batch.draw(_cached_shader)
 
-        # Top edge (bright orange when active)
-        gpu.state.line_width_set(4.0 if handle == "TOP" else 2.0)
-        _cached_shader.uniform_float(
-            "color", (1.0, 0.55, 0.15, 1.0) if handle == "TOP" else (0.2, 0.85, 0.9, 0.85)
-        )
-        batch_top = batch_for_shader(_cached_shader, "LINES", {"pos": [tl, tr]})
-        batch_top.draw(_cached_shader)
-
-        # Bottom edge (bright orange when active)
-        gpu.state.line_width_set(4.0 if handle == "BOTTOM" else 2.0)
-        _cached_shader.uniform_float(
-            "color", (1.0, 0.55, 0.15, 1.0) if handle == "BOTTOM" else (0.2, 0.85, 0.9, 0.85)
-        )
-        batch_bot = batch_for_shader(_cached_shader, "LINES", {"pos": [bl, br]})
-        batch_bot.draw(_cached_shader)
+        # Draw corner handles
+        gpu.state.point_size_set(10.0)
+        for cname, pt in pts.items():
+            is_act = active == cname or cname in HANDLE_MAP.get(active, ())
+            _cached_shader.uniform_float("color", (1.0, 0.85, 0.2, 1.0) if is_act else (0.2, 0.95, 1.0, 1.0))
+            batch = batch_for_shader(_cached_shader, "POINTS", {"pos": [pt]})
+            batch.draw(_cached_shader)
     finally:
+        gpu.state.point_size_set(1.0)
         gpu.state.line_width_set(1.0)
         gpu.state.blend_set("NONE")
 
 
 class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
-    """Photoshop Ctrl+T / Bevel-style edge skew & taper along X, Y, Z, or View"""
+    """Photoshop Ctrl+T 4-edge/corner cage with click-drag and G/S/R control"""
 
     bl_idname = "mesh.atlas_diamond_warp"
-    bl_label = "Ctrl+T Box Warp (Diamond)"
+    bl_label = "Ctrl+T Cage Warp"
     bl_options = {"REGISTER", "UNDO"}
 
     basis: EnumProperty(
         name="Reference Plane",
         items=[
             ("VIEW", "View (Screen)", "Deform relative to current 3D Viewport camera"),
-            ("X", "X Face (YZ)", "Deform looking at the X face (Y=width, Z=height)"),
-            ("Y", "Y Face (XZ)", "Deform looking at the Y face (X=width, Z=height)"),
-            ("Z", "Z Face (XY)", "Deform looking from top Z face (X=width, Y=height)"),
+            ("X", "X Face (YZ)", "Deform looking at X face"),
+            ("Y", "Y Face (XZ)", "Deform looking at Y face"),
+            ("Z", "Z Face (XY)", "Deform looking at Z face"),
         ],
         default="VIEW",
     )
-    top_scale: FloatProperty(name="Top Width", default=1.0, min=-2.0, max=4.0, step=2)
-    top_skew: FloatProperty(name="Top Skew", default=0.35, min=-4.0, max=4.0, step=2)
-    bottom_scale: FloatProperty(name="Bottom Width", default=1.0, min=-2.0, max=4.0, step=2)
-    bottom_skew: FloatProperty(name="Bottom Skew", default=0.0, min=-4.0, max=4.0, step=2)
+    top_scale: FloatProperty(name="Top Width", default=1.0, min=-2.0, max=4.0)
+    top_skew: FloatProperty(name="Top Skew", default=0.0, min=-4.0, max=4.0)
+    bottom_scale: FloatProperty(name="Bottom Width", default=1.0, min=-2.0, max=4.0)
+    bottom_skew: FloatProperty(name="Bottom Skew", default=0.0, min=-4.0, max=4.0)
 
     _orig_coords = None
-    _verts = None
-    _start_mouse = (0, 0)
+    _uv_params = None
+    _u_axis = None
+    _v_axis = None
+    _w_axis = None
+    _w_mid = 0.0
+    _init_corners = None
+    _corners = None
+    _snapshot_corners = None
     _active_handle = "TOP"
+    _sub_mode = "IDLE"  # IDLE, DRAG, G, S, R
+    _axis_lock = None   # None, 'X', 'Y'
+    _num_buf = ""
+    _start_mouse_2d = Vector((0.0, 0.0))
+    _start_mouse_uv = (0.0, 0.0)
 
     @classmethod
     def poll(cls, context):
         return context.mode == "EDIT_MESH" and context.edit_object is not None
 
-    def _refresh_mesh(self, context):
+    def _init_basis_from_orig(self, context):
+        obj = context.edit_object
+        u_ax, v_ax, w_ax = _get_basis_axes(context, obj, self.basis)
+        self._u_axis, self._v_axis, self._w_axis = u_ax, v_ax, w_ax
+
+        us = [p.dot(u_ax) for p in self._orig_coords]
+        vs = [p.dot(v_ax) for p in self._orig_coords]
+        ws = [p.dot(w_ax) for p in self._orig_coords]
+        u_min, u_max = min(us), max(us)
+        v_min, v_max = min(vs), max(vs)
+        span_u = max(u_max - u_min, 1e-5)
+        span_v = max(v_max - v_min, 1e-5)
+        self._w_mid = 0.5 * (min(ws) + max(ws))
+        self._uv_params = [((u - u_min) / span_u, (v - v_min) / span_v, w) for u, v, w in zip(us, vs, ws)]
+        self._init_corners = {
+            "BL": (u_min, v_min),
+            "BR": (u_max, v_min),
+            "TR": (u_max, v_max),
+            "TL": (u_min, v_max),
+        }
+        self._corners = dict(self._init_corners)
+
+    def _sync_mesh_and_overlay(self, context):
         obj = context.edit_object
         bm = bmesh.from_edit_mesh(obj.data)
         verts = [v for v in bm.verts if v.select]
-        if not verts or self._orig_coords is None or len(verts) != len(self._orig_coords):
+        if not verts or len(verts) != len(self._uv_params):
             return
-        u_axis, v_axis, w_axis = _get_basis_axes(context, obj, self.basis)
-        bounds = _apply_box_warp(
-            verts,
-            self._orig_coords,
-            u_axis,
-            v_axis,
-            w_axis,
-            self.top_scale,
-            self.top_skew,
-            self.bottom_scale,
-            self.bottom_skew,
-        )
+        _apply_cage_to_mesh(verts, self._uv_params, self._corners, self._u_axis, self._v_axis, self._w_axis)
         bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=False)
-        global _modal_box_state
-        _modal_box_state = {
+        global _cage_state
+        _cage_state = {
             "obj": obj,
-            "u_axis": u_axis,
-            "v_axis": v_axis,
-            "w_axis": w_axis,
-            "bounds": bounds,
-            "top_scale": self.top_scale,
-            "top_skew": self.top_skew,
-            "bottom_scale": self.bottom_scale,
-            "bottom_skew": self.bottom_skew,
-            "handle": self._active_handle,
+            "u_axis": self._u_axis,
+            "v_axis": self._v_axis,
+            "w_axis": self._w_axis,
+            "w_mid": self._w_mid,
+            "corners": self._corners,
+            "active_handle": self._active_handle,
         }
+
+    def _mouse_to_uv(self, context, mouse_xy: Vector) -> tuple[float, float]:
+        region = context.region
+        rv3d = context.region_data
+        obj = context.edit_object
+        if region is None or rv3d is None:
+            return (0.0, 0.0)
+        ref_world = obj.matrix_world @ (self._w_axis * self._w_mid)
+        pt_world = region_2d_to_location_3d(region, rv3d, mouse_xy, ref_world)
+        pt_local = obj.matrix_world.inverted_safe() @ pt_world
+        return (pt_local.dot(self._u_axis), pt_local.dot(self._v_axis))
+
+    def _pick_handle(self, context, mouse_xy: Vector) -> str | None:
+        region = context.region
+        rv3d = context.region_data
+        obj = context.edit_object
+        if region is None or rv3d is None:
+            return None
+        mw = obj.matrix_world
+
+        pts_2d = {}
+        for k, (uv_u, uv_v) in self._corners.items():
+            w_pt = mw @ (self._u_axis * uv_u + self._v_axis * uv_v + self._w_axis * self._w_mid)
+            p2 = location_3d_to_region_2d(region, rv3d, w_pt)
+            if p2 is not None:
+                pts_2d[k] = p2
+
+        for k, p2 in pts_2d.items():
+            if (mouse_xy - p2).length <= 14.0:
+                return k
+
+        edge_pairs = (("TOP", "TL", "TR"), ("BOTTOM", "BL", "BR"), ("LEFT", "BL", "TL"), ("RIGHT", "BR", "TR"))
+        best_edge = None
+        best_d = 14.0
+        for ename, c0, c1 in edge_pairs:
+            if c0 in pts_2d and c1 in pts_2d:
+                d = _dist_point_to_segment_2d(mouse_xy, pts_2d[c0], pts_2d[c1])
+                if d < best_d:
+                    best_d = d
+                    best_edge = ename
+        return best_edge
 
     def _update_header(self, context):
         if context.area:
+            lock_txt = f" Lock:{self._axis_lock}" if self._axis_lock else ""
+            num_txt = f" Val:{self._num_buf}" if self._num_buf else ""
             context.area.header_text_set(
-                f"[{self.basis}] Handle:{self._active_handle} | "
-                f"Top(W:{self.top_scale:.2f} S:{self.top_skew:.2f}) "
-                f"Bot(W:{self.bottom_scale:.2f} S:{self.bottom_skew:.2f}) | "
-                "X/Y/Z/V:Plane  B:Top/Bot  Wheel:Width  LMB:OK  RMB:Cancel"
+                f"[{self.basis}] Handle:{self._active_handle} Mode:{self._sub_mode}{lock_txt}{num_txt} | "
+                "Click/Drag Edge or Corner | G/S/R (+X/Y/Num) | V/X/Y/Z:Plane | Enter:Confirm | Esc:Cancel"
             )
 
+    def _apply_submode_delta(self, context, mouse_xy: Vector):
+        keys = HANDLE_MAP[self._active_handle]
+        base = self._snapshot_corners
+        new_c = dict(base)
+
+        # Compute pivot of selected handle corners
+        pu = sum(base[k][0] for k in keys) / len(keys)
+        pv = sum(base[k][1] for k in keys) / len(keys)
+
+        if self._sub_mode in {"DRAG", "G"}:
+            if self._num_buf:
+                try:
+                    val = float(self._num_buf)
+                except ValueError:
+                    val = 0.0
+                du = val if self._axis_lock in {None, "X"} else 0.0
+                dv = val if self._axis_lock == "Y" else 0.0
+            else:
+                cur_u, cur_v = self._mouse_to_uv(context, mouse_xy)
+                du = cur_u - self._start_mouse_uv[0]
+                dv = cur_v - self._start_mouse_uv[1]
+                if self._axis_lock == "X":
+                    dv = 0.0
+                elif self._axis_lock == "Y":
+                    du = 0.0
+            for k in keys:
+                new_c[k] = (base[k][0] + du, base[k][1] + dv)
+
+        elif self._sub_mode == "S":
+            if self._num_buf:
+                try:
+                    scale = float(self._num_buf)
+                except ValueError:
+                    scale = 1.0
+            else:
+                d_px = (mouse_xy.x - self._start_mouse_2d.x) + (mouse_xy.y - self._start_mouse_2d.y)
+                scale = max(-2.0, 1.0 + d_px * 0.006)
+            sx = scale if self._axis_lock in {None, "X"} else 1.0
+            sy = scale if self._axis_lock in {None, "Y"} else 1.0
+            for k in keys:
+                new_c[k] = (pu + (base[k][0] - pu) * sx, pv + (base[k][1] - pv) * sy)
+
+        elif self._sub_mode == "R":
+            if self._num_buf:
+                try:
+                    ang = math.radians(float(self._num_buf))
+                except ValueError:
+                    ang = 0.0
+            else:
+                ang = (mouse_xy.x - self._start_mouse_2d.x) * 0.01
+            ca, sa = math.cos(ang), math.sin(ang)
+            for k in keys:
+                dx = base[k][0] - pu
+                dy = base[k][1] - pv
+                new_c[k] = (pu + dx * ca - dy * sa, pv + dx * sa + dy * ca)
+
+        self._corners = new_c
+        self._sync_mesh_and_overlay(context)
+
     def invoke(self, context, event):
-        global _draw_handle, _modal_box_state
+        global _draw_handle
         obj = context.edit_object
         bm = bmesh.from_edit_mesh(obj.data)
         verts = [v for v in bm.verts if v.select]
@@ -220,25 +348,23 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             return {"CANCELLED"}
 
         self._orig_coords = [v.co.copy() for v in verts]
-        self._start_mouse = (event.mouse_x, event.mouse_y)
+        self._init_basis_from_orig(context)
         self._active_handle = "TOP"
-        self.top_scale = 1.0
-        self.top_skew = 0.0
-        self.bottom_scale = 1.0
-        self.bottom_skew = 0.0
-
-        self._refresh_mesh(context)
+        self._sub_mode = "IDLE"
+        self._axis_lock = None
+        self._num_buf = ""
+        self._sync_mesh_and_overlay(context)
         self._update_header(context)
 
         if not bpy.app.background and _draw_handle is None:
-            _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_modal_box, (), "WINDOW", "POST_VIEW")
+            _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_cage_overlay, (), "WINDOW", "POST_VIEW")
 
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
     def _cleanup_modal(self, context):
-        global _draw_handle, _modal_box_state
-        _modal_box_state = None
+        global _draw_handle, _cage_state
+        _cage_state = None
         if _draw_handle is not None:
             bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, "WINDOW")
             _draw_handle = None
@@ -247,52 +373,108 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             context.area.tag_redraw()
 
     def modal(self, context, event):
+        mouse_xy = Vector((event.mouse_region_x, event.mouse_region_y))
+
+        # When actively transforming a handle (DRAG, G, S, R)
+        if self._sub_mode != "IDLE":
+            if event.type == "MOUSEMOVE" and not self._num_buf:
+                self._apply_submode_delta(context, mouse_xy)
+                self._update_header(context)
+                context.area.tag_redraw()
+                return {"RUNNING_MODAL"}
+
+            if event.type in {"X", "Y"} and event.value == "PRESS" and self._sub_mode in {"G", "S"}:
+                self._axis_lock = None if self._axis_lock == event.type else event.type
+                self._apply_submode_delta(context, mouse_xy)
+                self._update_header(context)
+                context.area.tag_redraw()
+                return {"RUNNING_MODAL"}
+
+            if event.value == "PRESS" and event.unicode in "0123456789.-":
+                self._num_buf += event.unicode
+                self._apply_submode_delta(context, mouse_xy)
+                self._update_header(context)
+                context.area.tag_redraw()
+                return {"RUNNING_MODAL"}
+
+            if event.type == "BACK_SPACE" and event.value == "PRESS":
+                self._num_buf = self._num_buf[:-1]
+                self._apply_submode_delta(context, mouse_xy)
+                self._update_header(context)
+                context.area.tag_redraw()
+                return {"RUNNING_MODAL"}
+
+            if (
+                (self._sub_mode == "DRAG" and event.type == "LEFTMOUSE" and event.value == "RELEASE")
+                or (self._sub_mode != "DRAG" and event.type in {"LEFTMOUSE", "RET", "NUMPAD_ENTER"} and event.value == "PRESS")
+            ):
+                self._sub_mode = "IDLE"
+                self._axis_lock = None
+                self._num_buf = ""
+                self._update_header(context)
+                context.area.tag_redraw()
+                return {"RUNNING_MODAL"}
+
+            if event.type in {"RIGHTMOUSE", "ESC"} and event.value == "PRESS":
+                self._corners = dict(self._snapshot_corners)
+                self._sub_mode = "IDLE"
+                self._axis_lock = None
+                self._num_buf = ""
+                self._sync_mesh_and_overlay(context)
+                self._update_header(context)
+                context.area.tag_redraw()
+                return {"RUNNING_MODAL"}
+
+            return {"RUNNING_MODAL"}
+
+        # IDLE mode: hover/click handles, or press G/S/R, or V/X/Y/Z, or Enter/Esc
+        if event.type == "LEFTMOUSE" and event.value == "PRESS":
+            hit = self._pick_handle(context, mouse_xy)
+            if hit:
+                self._active_handle = hit
+                self._snapshot_corners = dict(self._corners)
+                self._start_mouse_2d = mouse_xy
+                self._start_mouse_uv = self._mouse_to_uv(context, mouse_xy)
+                self._sub_mode = "DRAG"
+                self._axis_lock = None
+                self._num_buf = ""
+                self._sync_mesh_and_overlay(context)
+                self._update_header(context)
+                context.area.tag_redraw()
+                return {"RUNNING_MODAL"}
+            return {"PASS_THROUGH"}
+
+        if event.type in {"G", "S", "R"} and event.value == "PRESS":
+            self._snapshot_corners = dict(self._corners)
+            self._start_mouse_2d = mouse_xy
+            self._start_mouse_uv = self._mouse_to_uv(context, mouse_xy)
+            self._sub_mode = event.type
+            self._axis_lock = None
+            self._num_buf = ""
+            self._update_header(context)
+            context.area.tag_redraw()
+            return {"RUNNING_MODAL"}
+
+        if event.type in {"ONE", "TWO", "THREE", "FOUR"} and event.value == "PRESS":
+            self._active_handle = {"ONE": "TOP", "TWO": "BOTTOM", "THREE": "LEFT", "FOUR": "RIGHT"}[event.type]
+            self._sync_mesh_and_overlay(context)
+            self._update_header(context)
+            context.area.tag_redraw()
+            return {"RUNNING_MODAL"}
+
         if event.type in {"X", "Y", "Z", "V"} and event.value == "PRESS":
             self.basis = "VIEW" if event.type == "V" else event.type
-            self._refresh_mesh(context)
+            self._init_basis_from_orig(context)
+            self._sync_mesh_and_overlay(context)
             self._update_header(context)
             context.area.tag_redraw()
             return {"RUNNING_MODAL"}
 
-        if event.type == "B" and event.value == "PRESS":
-            self._active_handle = "BOTTOM" if self._active_handle == "TOP" else "TOP"
-            self._start_mouse = (event.mouse_x, event.mouse_y)
-            self._refresh_mesh(context)
-            self._update_header(context)
-            context.area.tag_redraw()
-            return {"RUNNING_MODAL"}
-
-        if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
-            delta = 0.06 if event.type == "WHEELUPMOUSE" else -0.06
-            if self._active_handle == "TOP":
-                self.top_scale = max(-2.0, min(4.0, self.top_scale + delta))
-            else:
-                self.bottom_scale = max(-2.0, min(4.0, self.bottom_scale + delta))
-            self._refresh_mesh(context)
-            self._update_header(context)
-            context.area.tag_redraw()
-            return {"RUNNING_MODAL"}
-
-        if event.type == "MOUSEMOVE":
-            dx = (event.mouse_x - self._start_mouse[0]) * (0.002 if event.shift else 0.006)
-            dy = (event.mouse_y - self._start_mouse[1]) * (0.002 if event.shift else 0.006)
-            if self._active_handle == "TOP":
-                self.top_skew = max(-4.0, min(4.0, dx))
-                self.top_scale = max(-2.0, min(4.0, 1.0 + dy))
-            else:
-                self.bottom_skew = max(-4.0, min(4.0, dx))
-                self.bottom_scale = max(-2.0, min(4.0, 1.0 + dy))
-            self._refresh_mesh(context)
-            self._update_header(context)
-            context.area.tag_redraw()
-            return {"RUNNING_MODAL"}
-
-        if event.type in {"LEFTMOUSE", "RET", "NUMPAD_ENTER"} and event.value == "PRESS":
+        if event.type in {"RET", "NUMPAD_ENTER", "SPACE"} and event.value == "PRESS":
             self._cleanup_modal(context)
             return {"FINISHED"}
 
         if event.type in {"RIGHTMOUSE", "ESC"} and event.value == "PRESS":
-            # Restore original vertex positions
             obj = context.edit_object
             bm = bmesh.from_edit_mesh(obj.data)
             verts = [v for v in bm.verts if v.select]
@@ -303,7 +485,7 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             self._cleanup_modal(context)
             return {"CANCELLED"}
 
-        return {"RUNNING_MODAL"}
+        return {"PASS_THROUGH"}
 
     def execute(self, context):
         obj = context.edit_object
@@ -313,25 +495,28 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             self.report({"WARNING"}, "Select vertices, edges, or faces in Edit Mode first.")
             return {"CANCELLED"}
 
-        coords = self._orig_coords if (self._orig_coords and len(self._orig_coords) == len(verts)) else [v.co.copy() for v in verts]
-        u_axis, v_axis, w_axis = _get_basis_axes(context, obj, self.basis)
-        _apply_box_warp(
-            verts,
-            coords,
-            u_axis,
-            v_axis,
-            w_axis,
-            self.top_scale,
-            self.top_skew,
-            self.bottom_scale,
-            self.bottom_skew,
-        )
-        bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=False)
+        if self._corners and self._uv_params and len(verts) == len(self._uv_params):
+            self._sync_mesh_and_overlay(context)
+            return {"FINISHED"}
+
+        self._orig_coords = [v.co.copy() for v in verts]
+        self._init_basis_from_orig(context)
+        u_min, v_min = self._init_corners["BL"]
+        u_max, v_max = self._init_corners["TR"]
+        u_c = 0.5 * (u_min + u_max)
+        half_u = 0.5 * (u_max - u_min)
+        self._corners = {
+            "BL": (u_c - half_u * self.bottom_scale + self.bottom_skew * half_u, v_min),
+            "BR": (u_c + half_u * self.bottom_scale + self.bottom_skew * half_u, v_min),
+            "TR": (u_c + half_u * self.top_scale + self.top_skew * half_u, v_max),
+            "TL": (u_c - half_u * self.top_scale + self.top_skew * half_u, v_max),
+        }
+        self._sync_mesh_and_overlay(context)
         return {"FINISHED"}
 
 
 class VIEW3D_PT_atlas_diamond_warp(bpy.types.Panel):
-    bl_label = "Ctrl+T Box Warp"
+    bl_label = "Ctrl+T Cage Warp"
     bl_idname = "VIEW3D_PT_atlas_diamond_warp"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -345,11 +530,11 @@ class VIEW3D_PT_atlas_diamond_warp(bpy.types.Panel):
         layout = self.layout
         row = layout.row()
         row.scale_y = 1.3
-        row.operator("mesh.atlas_diamond_warp", text="Ctrl+T Box Warp", icon="MOD_SIMPLEDEFORM")
+        row.operator("mesh.atlas_diamond_warp", text="Ctrl+T Cage Warp", icon="MOD_SIMPLEDEFORM")
 
         col = layout.column(align=True)
         for label, basis in (("View", "VIEW"), ("X Face", "X"), ("Y Face", "Y"), ("Z Face", "Z")):
-            op = col.operator("mesh.atlas_diamond_warp", text=f"Warp ({label})")
+            op = col.operator("mesh.atlas_diamond_warp", text=f"Cage ({label})")
             op.basis = basis
 
 
