@@ -25,6 +25,7 @@
 #include "Styling/SlateTypes.h"
 #include "Engine/GameInstance.h"
 #include "Engine/Texture2D.h"
+#include "TextureResource.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/UnrealMemory.h"
 #include "IImageWrapper.h"
@@ -134,6 +135,49 @@ void UArchivePanelWidget::Rebuild()
 		Hint->SetText(FText::FromString(TEXT("Browse project folders, then select a model or space to preview it.")));
 		Hint->SetColorAndOpacity(FSlateColor(FLinearColor(0.68f, 0.66f, 0.76f)));
 		Layout->AddChildToVerticalBox(Hint);
+		MakeButton(WidgetTree, Layout, TEXT("Blender workflow guide"), FSimpleDelegate::CreateLambda([this]() {
+			if (!BlenderGuideText) return;
+			const bool bShowGuide = BlenderGuideText->GetVisibility() != ESlateVisibility::Visible;
+			BlenderGuideText->SetVisibility(bShowGuide ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		}));
+		BlenderGuideText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+		BlenderGuideText->SetText(FText::FromString(TEXT(
+			"BLENDER 5.0 NAVIGATION PROFILES\n"
+			"Enable UE Asset Atlas Navigation Profiles in Blender Preferences > Add-ons. If it is not installed, use Tools/Blender/install_blender_profiles.ps1 from the plugin source. In add-on preferences, toggle either profile on or off independently.\n\n"
+			"TEXTURE PAINT (3D VIEW)\n"
+			"Alt + left-drag: orbit  |  Alt + middle-drag: pan  |  Alt + right-drag: zoom.\n\n"
+			"SCULPT (3D VIEW)\n"
+			"Alt + right-drag: pan, following ZBrush Right-Click Navigation.\n\n"
+			"WACOM\n"
+			"Keep the pen tip as left-click for strokes. Map a side button or ExpressKey to middle/right-click and hold Alt for navigation. Tablet pressure remains controlled by Blender and the Wacom driver.\n\n"
+			"UV SQUARES\n"
+			"The bundled UvSquares blender-28 source is a legacy Blender 2.80 branch and is not enabled in Blender 5.0. In a compatible version, its shortcuts are Alt+E for grid/align, Alt+V for rip, and Shift+Alt+V for join. Verify compatibility before installing that legacy branch."
+		)));
+		BlenderGuideText->SetAutoWrapText(true);
+		BlenderGuideText->SetColorAndOpacity(FSlateColor(FLinearColor(0.82f, 0.85f, 0.88f)));
+		BlenderGuideText->SetVisibility(ESlateVisibility::Collapsed);
+		Layout->AddChildToVerticalBox(BlenderGuideText);
+		MakeButton(WidgetTree, Layout, TEXT("ZIP / Blender scene drop guide"), FSimpleDelegate::CreateLambda([this]() {
+			if (!DropBridgeGuideText) return;
+			const bool bShowGuide = DropBridgeGuideText->GetVisibility() != ESlateVisibility::Visible;
+			DropBridgeGuideText->SetVisibility(bShowGuide ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		}));
+		DropBridgeGuideText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+		DropBridgeGuideText->SetText(FText::FromString(TEXT(
+			"UNREAL LEVEL VIEWPORT DROP\n"
+			"Drag a ZIP or Blender .blend file from Explorer onto the Level Viewport. The imported scene Blueprint is placed where you drop it.\n\n"
+			"ZIP CONTENTS\n"
+			"ZIPs can contain FBX scene files and PBR image maps. Source files are preserved under Project/Saved/AssetAtlasDrop; imported content goes under /Game/AssetAtlas/Drop/<asset>.\n\n"
+			"MATERIAL MAP NAMES\n"
+			"Use suffixes such as BaseColor or Albedo, Normal, Roughness, Metallic, AO, ORM, ARM, or MRA. The importer connects recognized files when present; channels absent from the archive stay absent.\n\n"
+			"BLENDER FILES\n"
+			"Unreal converts .blend scenes with Blender in background and imports the FBX scene hierarchy. If automatic detection misses Blender, set BLENDER_EXE to blender.exe and restart Unreal Editor.\n\n"
+			"Imported material maps are matched by the texture and material names. Review the placed result in the target project before production use."
+		)));
+		DropBridgeGuideText->SetAutoWrapText(true);
+		DropBridgeGuideText->SetColorAndOpacity(FSlateColor(FLinearColor(0.82f, 0.85f, 0.88f)));
+		DropBridgeGuideText->SetVisibility(ESlateVisibility::Collapsed);
+		Layout->AddChildToVerticalBox(DropBridgeGuideText);
 		USizeBox* PreviewFrame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 		PreviewFrame->SetWidthOverride(320.0f);
 		PreviewFrame->SetHeightOverride(156.0f);

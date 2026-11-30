@@ -38,6 +38,8 @@ private:
 	UTextBlock* FolderPageStatus = nullptr;
 	UTextBlock* AssetPageStatus = nullptr;
 	UTextBlock* PreviewQualityStatus = nullptr;
+	UTextBlock* BlenderGuideText = nullptr;
+	UTextBlock* DropBridgeGuideText = nullptr;
 	UImage* PreviewImage = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> PreviewTexture;

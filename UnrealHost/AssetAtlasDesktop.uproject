@@ -1,0 +1,23 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.8",
+  "Category": "Games",
+  "Description": "Standalone Windows host for the modular UE Asset Atlas runtime.",
+  "Modules": [
+    {
+      "Name": "AssetAtlasDesktop",
+      "LoadingPhase": "Default",
+      "Type": "Runtime"
+    }
+  ],
+  "Plugins": [
+    {
+      "Enabled": true,
+      "Name": "BlackLionAssetArchive"
+    },
+    {
+      "Name": "AndroidFileServer",
+      "Enabled": false
+    }
+  ]
+}

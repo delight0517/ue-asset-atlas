@@ -8,6 +8,11 @@
 #include "Misc/Paths.h"
 #include "Misc/DateTime.h"
 #include "Misc/OutputDeviceNull.h"
+#include "FileHelpers.h"
+#include "Framework/Commands/UIAction.h"
+#include "ToolMenu.h"
+#include "ToolMenuSection.h"
+#include "ToolMenus.h"
 
 #if PLATFORM_WINDOWS
 #include "ILiveCodingModule.h"
@@ -36,6 +41,7 @@ public:
 			FTickerDelegate::CreateRaw(this, &FBlackLionAssetArchiveEditorModule::Tick),
 			ScanIntervalSeconds);
 		RegisterConsoleCommands();
+		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FBlackLionAssetArchiveEditorModule::RegisterMenus));
 		UE_LOG(LogBlackLionArchiveHotReload, Display, TEXT("Hot reload is idle. Enable it for this editor session with BlackLionAssetArchive.HotReload.Enable."));
 	}
 
@@ -43,6 +49,8 @@ public:
 	{
 		FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
 		UnregisterConsoleCommands();
+		UToolMenus::UnRegisterStartupCallback(this);
+		UToolMenus::UnregisterOwner(this);
 #if PLATFORM_WINDOWS
 		if (ILiveCodingModule* LiveCoding = GetLiveCodingModule(false); LiveCoding && bPatchDelegateBound)
 		{
@@ -77,6 +85,41 @@ private:
 	IConsoleObject* DisableCommand = nullptr;
 	IConsoleObject* CompileCommand = nullptr;
 	IConsoleObject* StatusCommand = nullptr;
+
+	void RegisterMenus()
+	{
+		FToolMenuOwnerScoped OwnerScoped(this);
+		UToolMenu* Menu = UToolMenus::Get()->ExtendMenu(TEXT("LevelEditor.MainMenu.Window"));
+		if (!Menu) return;
+		FToolMenuSection& Section = Menu->FindOrAddSection(TEXT("BlackLionAssetArchive"), FText::FromString(TEXT("Black Lion Asset Archive")));
+		Section.AddMenuEntry(
+			TEXT("BlackLionAssetArchiveOpenShowroom"),
+			FText::FromString(TEXT("Open UE Asset Atlas Showroom")),
+			FText::FromString(TEXT("Open the bundled Unreal preview level. Current map changes are offered for saving first.")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateRaw(this, &FBlackLionAssetArchiveEditorModule::OpenShowroom)));
+	}
+
+	void OpenShowroom()
+	{
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("BlackLionAssetArchive"));
+		if (!Plugin.IsValid()) return;
+		const FString MapPath = FPaths::Combine(Plugin->GetBaseDir(), TEXT("Content/Maps/L_BlackLion_AssetArchive.umap"));
+		if (!FPaths::FileExists(MapPath))
+		{
+			UE_LOG(LogBlackLionArchiveHotReload, Error, TEXT("Asset Atlas showroom map is missing: %s"), *MapPath);
+			return;
+		}
+		if (!FEditorFileUtils::SaveDirtyPackages(true, true, true))
+		{
+			UE_LOG(LogBlackLionArchiveHotReload, Display, TEXT("Showroom opening canceled; current map and content were left open."));
+			return;
+		}
+		if (!FEditorFileUtils::LoadMap(MapPath, false, true))
+		{
+			UE_LOG(LogBlackLionArchiveHotReload, Error, TEXT("Could not open Asset Atlas showroom map: %s"), *MapPath);
+		}
+	}
 
 	TMap<FString, FString> ScanSourceFiles() const
 	{

@@ -8,6 +8,8 @@ Product site: [UE Asset Atlas](https://ue-asset-atlas.rogan2534.chatgpt.site) ·
 
 ## What it does
 
+- Bundle a Blender navigation add-on with independent Substance Painter Texture Paint and ZBrush Sculpt toggles, plus a quick tutorial inside the Unreal archive panel.
+- Preserve the upstream UvSquares Blender 2.80 branch source under `Tools/Blender/vendor/` for review; it is not installed in Blender 5.0.
 - Browse archive entries in a small Unreal showroom with paged lists; only the selected mesh is loaded and rotated.
 - Adapt thumbnail pixel caps, preview LOD and preview shadows to catalog size to reduce archive browsing cost.
 - Keep catalogs, collections, project IDs and TODO lists separate per Unreal project.
@@ -58,9 +60,21 @@ The second command runs only with the target Unreal project closed and only writ
 
 See [Windows setup](docs/SETUP_WINDOWS.md) and [AI team workflow](docs/AI_TEAM_WORKFLOW.md) for the full steps.
 
-On Windows/UE 5.8, the editor-only hot-reload coordinator can watch stable plugin `.cpp` saves and request Live Coding after you run `BlackLionAssetArchive.HotReload.Enable` in the Editor console. It starts disabled each session. Header changes require a manual compile/review and may need an Editor restart; `.Build.cs` and plugin descriptor changes require a restart. See [Unreal Editor hot reload setup](docs/SETUP_WINDOWS.md#unreal-editor-hot-reload-windows--ue-58) for commands and limits.
+## Blender navigation profiles
 
-The repository also has an individual-object portfolio path: local source files stay canonical; an ignored selection file marks objects public or private; only public, web-ready GLB derivatives and posters enter the export. The static viewer loads one GLB after the visitor asks to inspect it. The exporter validates the size budget but does not optimize geometry itself. See [individual-object portfolio exports](docs/WEB_PORTFOLIO.md).
+Install the add-on shipped with this plugin into the current user's Blender 5.0 add-ons folder:
+
+```powershell
+.\Tools\Blender\install_blender_profiles.ps1 -BlenderVersion 5.0
+```
+
+Then enable it in Blender Preferences and select either the Painter Texture Paint profile or ZBrush Sculpt panning independently. See [Blender navigation profiles](docs/BLENDER_NAVIGATION_PROFILES.md).
+
+## UE Asset Atlas desktop app & 3D previews
+
+Run `Launch_UE_Asset_Atlas.pyw` to open the local desktop app. Its homepage has an interactive Unreal-style 3D viewport with orbit, pan, quality controls, and object transforms. The top navigation opens the 3D portfolio viewer and Portfolio Studio. Use `docs/WEB_PORTFOLIO.md` and `Tools/export_web_portfolio.py` to prepare approved GLB assets for the portfolio.
+
+In the app's tutorial section, click **Blender 추가 기능 원클릭 설치** once to install or update the bundled Blender Navigation Profiles, ZIP Drop Importer, Diamond Warp, Painter export/import bridge, Seam Auto-Bake, and Texture Group Colored Outlines. If Blender is closed, the installer enables the add-ons and saves Blender preferences. If Blender is already open, it installs the files and asks for a restart to load them without touching an open scene or preferences. The legacy Blender 2.80 UvSquares source is intentionally excluded from installation. Substance Painter's Live Link plugin still needs one enable under **Python > Plugins**.
 
 ## Sharing assets between projects
 
@@ -80,13 +94,12 @@ Copy the brief in [AI team workflow](docs/AI_TEAM_WORKFLOW.md) into your agent i
 
 - `Source/BlackLionAssetArchiveCore`: project identity, catalog validation and collection data.
 - `Source/BlackLionAssetArchive`: showroom and UI.
-- `Source/BlackLionAssetArchiveEditor`: opt-in Windows Live Coding watcher and editor-session commands.
 - `Tools/link_shared_plugin.ps1`: preview/apply a shared junction for a closed UE 5.8 project.
 - `Tools/sync_archive_project.ps1`: safe background commandlet guard and sync entry point.
 - `Tools/run_archive_qa.ps1`: optional UE 5.8 build plus headless automation checks for paging and adaptive preview policy.
-- `Tools/export_web_portfolio.py`: package an explicit allowlist of web-ready GLB derivatives and posters into a small static portfolio payload.
 - `Tools/scene_layout.py` / `Tools/apply_scene_layout.ps1`: validate and batch-place catalog assets in an isolated QA level; `apply_scene_layout.py` is the UE-side executor.
 - `schemas/scene-layout.schema.json`: units, axes, stable IDs, transforms and optional approved reference shot contract.
+- `Tools/Blender/vendor/UvSquares_blender-28/`: requested upstream legacy Blender add-on snapshot and provenance note.
 - `Tools/import_archive_assets.py`: generic per-project inbox importer (no bundled user's asset list).
 - `schemas/`, `examples/`, `docs/`: machine-readable contracts, synthetic sample and setup guidance.
 - `Content/SharedAssets/`: local shared assets live here when teams import them; project-specific assets are not bundled in this repository.
@@ -99,20 +112,6 @@ Copy the brief in [AI team workflow](docs/AI_TEAM_WORKFLOW.md) into your agent i
 - The source-only build was not validated against UE 5.7/5.9, macOS, or Linux.
 - UE Live Coding can patch eligible code. Module/UCLASS shape changes or first-time plugin setup may require restarting the editor. JSON catalog refresh is a data reload and is not a C++ hot reload.
 - Game UI and external Blender/Painter launch behavior have not been visually verified in the user's active desktop session.
-
-## Blender & Substance 3D Painter Bridge
-
-This repository bundles open-source DCC bridge plugins under `Integrations/`:
-
-- `Integrations/Blender/substance_painter_export.py`: One-click **Send to Painter** (`Ctrl+Alt+Shift+E`), **Pull from Painter** (`Ctrl+Alt+Shift+I`), and viewport **Drag & Drop** for `.spp` / PBR textures.
-- `Integrations/Blender/uv_seam_autobake.py`: **Seam Re-Unwrap & Auto-Bake** (`Ctrl+Alt+Shift+U`) to re-unwrap after editing seams and auto-rebake linked PNG textures with 1-step `Ctrl+Z` Undo.
-- `Integrations/SubstancePainter/blender_live_link.py`: Live Link + **File > Export to Blender (Add Object)** inside Substance 3D Painter.
-
-To install and enable all DCC bridges automatically:
-
-```powershell
-.\Tools\install_dcc_bridges.ps1
-```
 
 ## License
 

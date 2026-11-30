@@ -1,0 +1,95 @@
+{
+  "state_root": "%LOCALAPPDATA%/UEAssetAtlas/UserData",
+  "version": "0.1.0",
+  "canonical_source": "outputs/AssetAtlasDesktop/source",
+  "api_version": 1,
+  "schema": "blacklion.asset-atlas.desktop-module-manifest.v1",
+  "modules": [
+    {
+      "preserves": [
+        "user catalog",
+        "chat history",
+        "drafts",
+        "theme override",
+        "object profiles"
+      ],
+      "lifecycle": {
+        "snapshot_state": "user data is outside package",
+        "initialize": "UE Game startup map",
+        "dispose": "normal process shutdown",
+        "restore_state": "-UserDir startup argument"
+      },
+      "id": "desktop.host",
+      "owner": "AssetAtlasDesktop.uproject + Content/Maps/AssetAtlasQA.umap",
+      "version": "0.1.0",
+      "apply": "package-build",
+      "reloadable": false,
+      "api_version": 1
+    },
+    {
+      "apply": "native module build",
+      "owner": "Plugins/BlackLionAssetArchive/Source/BlackLionAssetArchiveCore",
+      "contract": "project-scoped catalog and validation",
+      "id": "archive.core",
+      "reloadable": false,
+      "restart_required": true,
+      "preserves": [
+        "catalog identity",
+        "unrelated user data"
+      ],
+      "api_version": 1,
+      "version": "plugin-source"
+    },
+    {
+      "apply": "native module build",
+      "owner": "Plugins/BlackLionAssetArchive/Source/BlackLionAssetArchive",
+      "contract": "runtime showroom and archive UI",
+      "id": "archive.viewer",
+      "reloadable": false,
+      "restart_required": true,
+      "preserves": [
+        "selection",
+        "preview transform",
+        "saved profile",
+        "chat"
+      ],
+      "api_version": 1,
+      "version": "plugin-source"
+    },
+    {
+      "apply": "validated in-process live style update",
+      "owner": "UserData/BlackLionAssetArchive/Config/AssetAtlasTheme.json",
+      "contract": "blacklion.asset-atlas.ui-theme.v1",
+      "id": "ui.theme",
+      "reloadable": true,
+      "preserves": [
+        "widget-tree",
+        "selection",
+        "scroll",
+        "draft-text",
+        "preview"
+      ],
+      "candidate_validation": [
+        "canonical user-data path",
+        "api-version",
+        "next-generation",
+        "loaded-base-hash",
+        "stable-content-hash"
+      ],
+      "api_version": 1,
+      "version": "1"
+    },
+    {
+      "apply": "UE Editor only",
+      "owner": "Plugins/BlackLionAssetArchive/Source/BlackLionAssetArchiveEditor",
+      "contract": "import, Content Browser, Editor bake/export",
+      "id": "editor.integration",
+      "reloadable": false,
+      "included_in_runtime_package": false,
+      "restart_required": true,
+      "api_version": 1,
+      "version": "plugin-source"
+    }
+  ],
+  "product_id": "ue_asset_atlas_desktop"
+}

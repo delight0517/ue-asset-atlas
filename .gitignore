@@ -19,3 +19,8 @@ portfolio-public-build/
 /work/portfolio-package/
 __pycache__/
 *.py[cod]
+UnrealHost/Plugins/
+UnrealHost/Binaries/
+UnrealHost/Intermediate/
+UnrealHost/Saved/
+UnrealHost/DerivedDataCache/

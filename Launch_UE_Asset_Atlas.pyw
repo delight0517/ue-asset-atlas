@@ -24,18 +24,24 @@ class AtlasBridgeApi:
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         try:
             ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+            child_env = os.environ.copy()
+            system_root = child_env.get("SystemRoot", r"C:\Windows")
+            child_env["PSModulePath"] = os.path.join(
+                system_root, "System32", "WindowsPowerShell", "v1.0", "Modules"
+            )
             proc = subprocess.run(
                 [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", INSTALL_SCRIPT],
                 cwd=APP_ROOT,
+                env=child_env,
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=300,
                 creationflags=creation_flags,
             )
             if proc.returncode == 0:
                 return {
                     "ok": True,
-                    "message": "Blender & Substance Painter 플러그인 연결 및 활성화 완료! (섭페에서 Python > Plugins > blender_live_link 1회 체크)",
+                    "message": "Blender add-ons installed and updated. If Blender was already open, restart it to load them. Enable the Painter Live Link once under Python > Plugins.",
                     "log": proc.stdout.strip(),
                 }
             return {
@@ -90,3 +96,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
