@@ -19,7 +19,7 @@
       <span>ASSET<span class="brand-light">ATLAS</span></span>
     </a>
     <nav class="main-nav" aria-label="Main navigation">
-      <a href="#tutorial">사용법 튜토리얼</a><a href="#how">How it works</a><a href="#ai">AI workflow</a><a href="#setup">Setup</a><a href="#limits">Compatibility</a>
+      <a href="#tutorial">사용법 튜토리얼</a><a href="/portfolio/">3D 포트폴리오</a><a href="/portfolio-studio/">Portfolio Studio</a><a href="#how">How it works</a><a href="#ai">AI workflow</a><a href="#setup">Setup</a><a href="#limits">Compatibility</a>
     </nav>
     <a class="nav-cta" href="https://github.com/delight0517/ue-asset-atlas" target="_blank" rel="noreferrer">View open source <span aria-hidden="true">↗</span></a>
   </header>
@@ -57,28 +57,40 @@
       <div class="setup-grid">
         <article class="setup-step">
           <span>01</span>
-          <h3>최초 1회 플러그인 연결</h3>
-          <p>아래 버튼을 한 번만 누르면 블렌더(Export/Import/Seam)와 섭페 Live Link 플러그인이 자동 설치·활성화됩니다.</p>
-          <button id="install-dcc-btn" class="button button-primary" type="button" style="margin-top:10px;width:100%;">🔌 원클릭 플러그인 자동 연결</button>
+          <h3>최초 1회 플러그인 연결 · One-Time Setup</h3>
+          <p>버튼 한 번으로 Blender(Export/Import/Seam/컬러 아웃라인)와 섭페 Live Link 플러그인을 자동 설치·활성화합니다.<br><small style="opacity:0.78;">EN: Click once to install &amp; enable all Blender addons and the Substance Painter Live Link plugin.</small></p>
+          <button id="install-dcc-btn" class="button button-primary" type="button" style="margin-top:10px;width:100%;">🔌 Blender 추가 기능 원클릭 설치</button>
           <small id="install-dcc-status" style="display:block;margin-top:8px;opacity:0.9;"></small>
         </article>
         <article class="setup-step">
           <span>02</span>
-          <h3>블렌더 → 섭페로 보내기</h3>
-          <p>블렌더에서 원하는 3D 오브젝트를 클릭한 뒤 <b>N 키 &gt; Seam &amp; Painter</b> 탭의 <b>Send to Painter</b>를 누르거나 단축키를 누르세요. (File &gt; Export에도 버튼이 있습니다)</p>
-          <code>단축키: Ctrl + Alt + Shift + E</code>
+          <h3>블렌더 → 섭페 · Send to Painter</h3>
+          <p>블렌더에서 오브젝트 선택 후 <b>N 키 &gt; Seam &amp; Painter</b> 탭의 <b>Send to Painter</b>를 누르세요.<br><small style="opacity:0.78;">EN: Select a mesh in Blender, open N-panel &gt; Seam &amp; Painter &gt; Send to Painter (or File &gt; Export).</small></p>
+          <code>Ctrl + Alt + Shift + E</code>
         </article>
         <article class="setup-step">
           <span>03</span>
-          <h3>섭페 → 블렌더로 바로 적용</h3>
-          <p>섭페에서 색칠 후 <b>File &gt; Export to Blender (Add Object)</b>를 누르면 원래 블렌더 씬에 <b>&lt;이름&gt;_SP</b> 오브젝트로 자동 추가됩니다. 또는 내보낸 PNG/.spp를 블렌더 화면에 <b>드래그 앤 드롭</b>하세요.</p>
-          <code>단축키: Ctrl + Alt + Shift + I</code>
+          <h3>섭페 → 블렌더 · Import &amp; Drop</h3>
+          <p>섭페 <b>File &gt; Export to Blender (Add Object)</b>를 누르면 <b>&lt;이름&gt;_SP</b>로 추가되며, PNG/.spp를 블렌더 화면에 <b>드래그 앤 드롭</b>해도 즉시 적용됩니다.<br><small style="opacity:0.78;">EN: In Painter use File &gt; Export to Blender, or drag &amp; drop PNG/.spp onto the Blender viewport.</small></p>
+          <code>Ctrl + Alt + Shift + I</code>
         </article>
         <article class="setup-step">
           <span>04</span>
-          <h3>Seam 수정 &amp; 텍스처 자동 맞춤</h3>
-          <p>블렌더 <b>Tab (Edit Mode)</b>에서 Seam을 추가·병합한 뒤 <b>Re-Unwrap &amp; Auto-Bake</b>를 누르면 기존 텍스처가 새 UV에 맞춰 자동 리베이킹됩니다. 마음에 안 들면 <b>Ctrl+Z</b>로 한 번에 되돌립니다.</p>
-          <code>단축키: Ctrl + Alt + Shift + U (취소: Ctrl+Z)</code>
+          <h3>Seam 수정 &amp; 자동 리베이킹 · Auto-Bake</h3>
+          <p><b>Tab (Edit Mode)</b>에서 Seam 수정 후 <b>Re-Unwrap &amp; Auto-Bake</b>를 누르면 기존 텍스처가 새 UV에 맞춰 자동 구워집니다. (취소: <b>Ctrl+Z</b>)<br><small style="opacity:0.78;">EN: Edit seams in Tab, click Re-Unwrap &amp; Auto-Bake to transfer textures to the new UV (1-step Ctrl+Z undo).</small></p>
+          <code>Ctrl + Alt + Shift + U</code>
+        </article>
+        <article class="setup-step">
+          <span>05</span>
+          <h3>마름모꼴 변형 · Diamond (Rhombus)</h3>
+          <p><b>방법 A (회전+스케일):</b> 오브젝트 선택 → <b>R → Z → 45 → Enter</b> 후 <b>S → X</b>(또는 <b>Y</b>)로 비율 조절 → <b>Ctrl+A &gt; Scale</b>.<br><b>방법 B (3D 변형):</b> <b>Shift+A &gt; Lattice</b> 모디파이어로 꼭짓점을 당기거나, <b>UV Sphere (Segments: 4, Rings: 2)</b>로 입체 다이아몬드 생성.<br><small style="opacity:0.78;">EN: Rotate 45° (R &gt; Z &gt; 45), scale on X/Y (S &gt; X/Y), then Ctrl+A &gt; Scale. For complex meshes, use a Lattice modifier or UV Sphere (Segments 4, Rings 2).</small></p>
+          <code>R → Z → 45 | S → X/Y | Ctrl+A</code>
+        </article>
+        <article class="setup-step">
+          <span>06</span>
+          <h3>같은 텍스처 아웃라인 · Group Outlines</h3>
+          <p>같은 텍스처를 쓰는 오브젝트끼리 3D 화면에 같은 색 아웃라인이 표시됩니다. <b>Send Texture Group to Painter</b>로 한꺼번에 내보내세요.<br><small style="opacity:0.78;">EN: Meshes sharing a texture show matching colored outlines. Click Send Texture Group to Painter to export together.</small></p>
+          <code>Seam &amp; Painter &gt; Texture Group Outlines</code>
         </article>
       </div>
       <div class="setup-callout">
@@ -148,7 +160,7 @@
             status.textContent = "❌ 오류: " + err;
           } finally {
             btn.disabled = false;
-            btn.textContent = "🔌 원클릭 플러그인 자동 연결";
+            btn.textContent = "🔌 Blender 추가 기능 원클릭 설치";
           }
         } else {
           try {
