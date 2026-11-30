@@ -30,7 +30,7 @@
         <div class="eyebrow"><span class="status-dot"></span> UNREAL ASSET ARCHIVE · OPEN SOURCE</div>
         <h1>Shared 3D work.<br><span>One place to find it.</span></h1>
         <p class="hero-lede">A lightweight Unreal archive that keeps models, source files, materials, and next steps connected—without scattering copies across projects.</p>
-        <div class="hero-actions"><a id="download-installer-btn" class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-Setup-v1.0.0.exe">⬇️ Windows 인스톨러 다운로드 (.exe)</a><button id="launch-ocean-btn" class="button button-primary" type="button" hidden>🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 튜토리얼 보기 <span aria-hidden="true">↓</span></a><button id="check-update-btn" class="button button-quiet" type="button" hidden>🔄 업데이트 확인 (v1.0.0)</button><label id="auto-update-label" hidden style="display:inline-flex;align-items:center;gap:5px;padding:7px 10px;border-radius:10px;background:rgba(24,21,18,0.75);border:1px solid rgba(212,136,78,0.4);font-size:12.5px;cursor:pointer;"><input id="auto-update-toggle" type="checkbox"> 자동 업데이트</label><select id="update-plugin-mode" hidden style="padding:8px 10px;border-radius:10px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.45);font-size:13px;"><option value="selective">업데이트 시: 신규 플러그인 선택 ON</option><option value="all">업데이트 시: 신규 포함 전부 자동 ON</option></select><button id="apply-update-btn" class="button button-primary" type="button" hidden>⬇️ 새 버전 받기</button></div>
+        <div class="hero-actions"><a id="download-installer-btn" class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-Setup-v1.0.0.exe">⬇️ Windows 인스톨러 다운로드 (.exe)</a><button id="launch-ocean-btn" class="button button-primary" type="button" hidden>🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 튜토리얼 보기 <span aria-hidden="true">↓</span></a><button id="check-update-btn" class="button button-quiet" type="button" hidden>🔄 업데이트 확인 (v1.0.0)</button><label id="auto-update-label" hidden style="display:inline-flex;align-items:center;gap:5px;padding:7px 10px;border-radius:10px;background:rgba(24,21,18,0.75);border:1px solid rgba(212,136,78,0.4);font-size:12.5px;cursor:pointer;"><input id="auto-update-toggle" type="checkbox"> 자동 업데이트</label><select id="update-plugin-mode" hidden style="padding:8px 10px;border-radius:10px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.45);font-size:13px;"><option value="all">업데이트 시: 신규 포함 전부 자동 ON</option><option value="selective">업데이트 시: 신규 플러그인 선택 ON</option></select><button id="apply-update-btn" class="button button-primary" type="button" hidden>⬇️ 새 버전 받기</button></div>
         <div class="hero-facts"><span><b>UE 5.8</b> current target</span><span><b>Local first</b> project data</span><span><b>MIT</b> source license</span></div>
       </div>
       <div class="hero-demo" aria-label="Interactive 3D preview of a shared asset archive">
@@ -208,6 +208,13 @@
       const autoUpdToggle = document.getElementById("auto-update-toggle");
       const updPluginMode = document.getElementById("update-plugin-mode");
       const pendingBanner = document.getElementById("pending-update-banner");
+      if (updPluginMode) {
+        const savedUpdMode = localStorage.getItem("atlas_update_plugin_mode");
+        updPluginMode.value = savedUpdMode === "selective" ? "selective" : "all";
+        updPluginMode.addEventListener("change", () => {
+          localStorage.setItem("atlas_update_plugin_mode", updPluginMode.value);
+        });
+      }
       if (autoUpdToggle) {
         autoUpdToggle.checked = localStorage.getItem("atlas_auto_update") === "1";
         autoUpdToggle.addEventListener("change", () => {
