@@ -553,7 +553,7 @@ class FILEHANDLER_FH_substance_painter(FileHandler):
 
 
 class VIEW3D_PT_substance_painter_bridge(bpy.types.Panel):
-    bl_label = "Substance 3D Painter Bridge"
+    bl_label = "Painter Bridge"
     bl_idname = "VIEW3D_PT_substance_painter_bridge"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -563,28 +563,38 @@ class VIEW3D_PT_substance_painter_bridge(bpy.types.Panel):
         layout = self.layout
         selected_meshes = [obj for obj in context.selected_objects if obj.type == "MESH"]
 
-        box = layout.box()
-        if selected_meshes:
-            active = context.active_object if context.active_object in selected_meshes else selected_meshes[0]
-            box.label(text=f"Selected: {active.name} ({len(selected_meshes)} mesh)", icon="MESH_DATA")
-        else:
-            box.label(text="Select a mesh object first", icon="ERROR")
-
         col = layout.column(align=True)
         col.enabled = bool(selected_meshes)
-        col.operator(EXPORT_OT_substance_painter.bl_idname, text="Send to Painter [Ctrl+Alt+Shift+E]", icon="EXPORT")
-        col.operator(IMPORT_OT_substance_painter_live_pull.bl_idname, text="Pull from Painter [Ctrl+Alt+Shift+I]", icon="IMPORT")
-        col.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import .spp / PBR Textures", icon="FILE_IMAGE")
 
-        layout.label(text="Tip: Drag & drop .spp or PNG onto viewport", icon="INFO")
+        r1 = col.row(align=True)
+        r1.scale_y = 1.35
+        r1.operator(EXPORT_OT_substance_painter.bl_idname, text="Send to Painter", icon="EXPORT")
 
-        guide = layout.box()
-        guide.label(text="Quick Tutorial (1-2-3):", icon="QUESTION")
-        guide.label(text="1. Select Mesh -> Send to Painter")
-        guide.label(text="2. Paint in SP -> File > Export to Blender")
-        guide.label(text="   (or drag & drop PNG/.spp here)")
-        guide.label(text="3. Edit Seams -> Re-Unwrap & Auto-Bake")
-        guide.label(text="   (Ctrl+Z undoes in 1 step)")
+        r2 = col.row(align=True)
+        r2.scale_y = 1.2
+        r2.operator(IMPORT_OT_substance_painter_live_pull.bl_idname, text="Pull from Painter", icon="IMPORT")
+
+        col.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import PBR / .spp", icon="FILE_IMAGE")
+
+
+class VIEW3D_PT_substance_painter_help(bpy.types.Panel):
+    bl_label = "Help & Shortcuts"
+    bl_idname = "VIEW3D_PT_substance_painter_help"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Seam & Painter"
+    bl_parent_id = "VIEW3D_PT_substance_painter_bridge"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        col = layout.column(align=True)
+        col.label(text="1. Send: Ctrl+Alt+Shift+E")
+        col.label(text="2. Pull: Ctrl+Alt+Shift+I")
+        col.label(text="3. Bake: Ctrl+Alt+Shift+U")
+        col.separator()
+        col.label(text="Drop .spp / PNG on 3D view")
+        col.label(text="Ctrl+Z undoes in 1 step")
 
 
 def menu_func_export(self, context):
@@ -610,6 +620,7 @@ classes = (
     IMPORT_OT_substance_painter_live_pull,
     FILEHANDLER_FH_substance_painter,
     VIEW3D_PT_substance_painter_bridge,
+    VIEW3D_PT_substance_painter_help,
 )
 
 

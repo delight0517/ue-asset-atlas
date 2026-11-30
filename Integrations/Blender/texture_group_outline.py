@@ -192,7 +192,7 @@ class EXPORT_OT_send_texture_group_painter(Operator):
 
 
 class VIEW3D_PT_texture_group_outline(Panel):
-    bl_label = "Texture Group Outlines"
+    bl_label = "Texture Groups"
     bl_idname = "VIEW3D_PT_texture_group_outline"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -202,22 +202,35 @@ class VIEW3D_PT_texture_group_outline(Panel):
         layout = self.layout
         settings = context.scene.tex_group_outline_settings
 
-        col = layout.column(align=True)
-        col.prop(settings, "enabled")
-        col.prop(settings, "shared_only")
-        col.prop(settings, "line_width")
+        row = layout.row(align=True)
+        row.prop(settings, "enabled", text="Outlines", toggle=True)
+        row.prop(settings, "shared_only", text="Shared (2+)", toggle=True)
 
-        layout.separator()
-        act_col = layout.column(align=True)
-        act_col.operator(OBJECT_OT_select_same_texture_group.bl_idname, icon="RESTRICT_SELECT_OFF")
-        act_col.operator(EXPORT_OT_send_texture_group_painter.bl_idname, icon="EXPORT")
+        col = layout.column(align=True)
+        col.operator(OBJECT_OT_select_same_texture_group.bl_idname, text="Select Same Texture", icon="RESTRICT_SELECT_OFF")
+        col.operator(EXPORT_OT_send_texture_group_painter.bl_idname, text="Send Group to Painter", icon="EXPORT")
+
+
+class VIEW3D_PT_texture_group_list(Panel):
+    bl_label = "Group List & Options"
+    bl_idname = "VIEW3D_PT_texture_group_list"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Seam & Painter"
+    bl_parent_id = "VIEW3D_PT_texture_group_outline"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.tex_group_outline_settings
+        layout.prop(settings, "line_width", text="Thickness")
 
         groups = _collect_texture_groups(context, shared_only=settings.shared_only)
         if groups:
             box = layout.box()
-            box.label(text=f"Texture Groups ({len(groups)}):", icon="NODE_TEXTURE")
             for idx, (_key, label, _color, objs) in enumerate(groups[:6], start=1):
-                box.label(text=f"G{idx}: {label} ({len(objs)} obj)")
+                short = label[:14] + ".." if len(label) > 16 else label
+                box.label(text=f"G{idx}: {short} ({len(objs)})")
 
 
 classes = (
@@ -225,6 +238,7 @@ classes = (
     OBJECT_OT_select_same_texture_group,
     EXPORT_OT_send_texture_group_painter,
     VIEW3D_PT_texture_group_outline,
+    VIEW3D_PT_texture_group_list,
 )
 
 

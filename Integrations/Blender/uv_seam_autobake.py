@@ -325,7 +325,7 @@ class OBJECT_OT_seam_unwrap_autobake(Operator):
 
 
 class VIEW3D_PT_seam_autobake(Panel):
-    bl_label = "Seam Re-Unwrap & Auto-Bake"
+    bl_label = "Seam Auto-Bake"
     bl_idname = "VIEW3D_PT_seam_autobake"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -333,13 +333,10 @@ class VIEW3D_PT_seam_autobake(Panel):
 
     def draw(self, context):
         layout = self.layout
-        settings = context.scene.seam_autobake_settings
         obj = context.active_object
 
-        status_box = layout.box()
         if obj and obj.type == "MESH":
             seam_cnt = sum(1 for e in obj.data.edges if e.use_seam)
-            uv_name = obj.data.uv_layers.active.name if obj.data.uv_layers.active else "None"
             tex_cnt = sum(
                 1
                 for m in obj.data.materials
@@ -347,35 +344,48 @@ class VIEW3D_PT_seam_autobake(Panel):
                 for n in m.node_tree.nodes
                 if n.type == "TEX_IMAGE" and n.image is not None
             )
-            status_box.label(text=f"Mesh: {obj.name}", icon="MESH_DATA")
-            status_box.label(text=f"UV: {uv_name} | Seams: {seam_cnt} | Textures: {tex_cnt}", icon="UV")
+            row_info = layout.row(align=True)
+            row_info.label(text=f"Seams: {seam_cnt}", icon="UV")
+            row_info.label(text=f"Tex: {tex_cnt}", icon="IMAGE_DATA")
         else:
-            status_box.label(text="Select a mesh object", icon="ERROR")
+            layout.label(text="Select a mesh", icon="INFO")
 
-        col = layout.column(align=True)
-        col.prop(settings, "unwrap_method")
-        col.prop(settings, "uv_margin")
-        col.prop(settings, "bake_margin")
-        col.prop(settings, "remove_snapshot")
-
-        layout.separator()
         row = layout.row()
-        row.scale_y = 1.3
+        row.scale_y = 1.35
         row.enabled = bool(obj and obj.type == "MESH" and obj.data.uv_layers)
         op = row.operator(
             OBJECT_OT_seam_unwrap_autobake.bl_idname,
-            text="Re-Unwrap & Auto-Bake [Ctrl+Alt+Shift+U]",
+            text="Re-Unwrap & Bake",
             icon="UV_SYNC_SELECT",
         )
         op.skip_unwrap = False
 
+
+class VIEW3D_PT_seam_autobake_advanced(Panel):
+    bl_label = "Settings & Manual"
+    bl_idname = "VIEW3D_PT_seam_autobake_advanced"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Seam & Painter"
+    bl_parent_id = "VIEW3D_PT_seam_autobake"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.seam_autobake_settings
+
+        col = layout.column(align=True)
+        col.prop(settings, "unwrap_method", text="Method")
+        col.prop(settings, "uv_margin", text="Island Margin")
+        col.prop(settings, "bake_margin", text="Bake Margin")
+        col.prop(settings, "remove_snapshot", text="Clean Temp UV")
+
         layout.separator()
-        box = layout.box()
-        box.label(text="Manual Unwrap Workflow:", icon="INFO")
-        box.operator(UV_OT_snapshot_old_uv.bl_idname, icon="BOOKMARKS")
-        op2 = box.operator(
+        col2 = layout.column(align=True)
+        col2.operator(UV_OT_snapshot_old_uv.bl_idname, text="Snapshot UV", icon="BOOKMARKS")
+        op2 = col2.operator(
             OBJECT_OT_seam_unwrap_autobake.bl_idname,
-            text="Bake From Snapshot Only",
+            text="Bake Snapshot Only",
             icon="RENDER_STILL",
         )
         op2.skip_unwrap = True
@@ -386,6 +396,7 @@ classes = (
     UV_OT_snapshot_old_uv,
     OBJECT_OT_seam_unwrap_autobake,
     VIEW3D_PT_seam_autobake,
+    VIEW3D_PT_seam_autobake_advanced,
 )
 
 
