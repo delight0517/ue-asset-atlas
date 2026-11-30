@@ -9,6 +9,7 @@ bl_info = {
 }
 
 import os
+import time
 import bpy
 from bpy.props import BoolProperty, FloatProperty
 from bpy.types import Operator, Panel, PropertyGroup
@@ -33,6 +34,9 @@ _BOX_EDGES = (
 
 _draw_handle = None
 _cached_shader = None
+_cached_batches = []
+_last_rebuild_ts = 0.0
+_last_rebuild_sig = None
 
 
 def _get_object_texture_key(obj) -> tuple[str, ...] | None:
@@ -82,7 +86,7 @@ def _collect_texture_groups(context, shared_only: bool = False):
 
 
 def _draw_texture_group_outlines():
-    global _cached_shader
+    global _cached_shader, _cached_batches, _last_rebuild_ts, _last_rebuild_sig
     if bpy.app.background:
         return
     context = bpy.context
@@ -93,21 +97,19 @@ def _draw_texture_group_outlines():
     if not settings.enabled:
         return
 
-    groups = _collect_texture_groups(context, shared_only=settings.shared_only)
-    if not groups:
-        return
-
     import gpu
     from gpu_extras.batch import batch_for_shader
 
     if _cached_shader is None:
         _cached_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
 
-    gpu.state.blend_set("ALPHA")
-    gpu.state.line_width_set(settings.line_width)
-    _cached_shader.bind()
-
-    try:
+    now = time.monotonic()
+    sig = (len(context.view_layer.objects), settings.shared_only)
+    if (now - _last_rebuild_ts) > 0.5 or sig != _last_rebuild_sig:
+        _last_rebuild_ts = now
+        _last_rebuild_sig = sig
+        groups = _collect_texture_groups(context, shared_only=settings.shared_only)
+        new_batches = []
         for _key, _label, color, objs in groups:
             coords = []
             for obj in objs:
@@ -117,9 +119,20 @@ def _draw_texture_group_outlines():
                     coords.append(corners[i0])
                     coords.append(corners[i1])
             if coords:
-                _cached_shader.uniform_float("color", color)
-                batch = batch_for_shader(_cached_shader, "LINES", {"pos": coords})
-                batch.draw(_cached_shader)
+                new_batches.append((color, batch_for_shader(_cached_shader, "LINES", {"pos": coords})))
+        _cached_batches = new_batches
+
+    if not _cached_batches:
+        return
+
+    gpu.state.blend_set("ALPHA")
+    gpu.state.line_width_set(settings.line_width)
+    _cached_shader.bind()
+
+    try:
+        for color, batch in _cached_batches:
+            _cached_shader.uniform_float("color", color)
+            batch.draw(_cached_shader)
     finally:
         gpu.state.line_width_set(1.0)
         gpu.state.blend_set("NONE")
@@ -128,7 +141,7 @@ def _draw_texture_group_outlines():
 class TextureGroupOutlineSettings(PropertyGroup):
     enabled: BoolProperty(
         name="Show Texture Group Outlines",
-        default=True,
+        default=False,
         description="Highlight objects sharing the same texture with matching colored outlines",
     )
     shared_only: BoolProperty(

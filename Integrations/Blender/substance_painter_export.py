@@ -265,7 +265,7 @@ def _poll_painter_push():
                 data.get("tex_dir", ""),
                 data.get("object_name", "PainterAsset"),
             )
-    return 0.25
+    return 0.75
 
 
 class SUBSTANCE_PAINTER_AddonPreferences(AddonPreferences):
