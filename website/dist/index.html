@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#10151c">
   <meta name="description" content="A lightweight Unreal Engine asset archive for 3D teams and AI production workflows. Share one plugin source, keep project catalogs isolated, and sync with local manifests.">
   <title>BlackLion Asset Archive — Shared 3D work, in focus</title>
-  <link rel="stylesheet" data-module-style="site-theme" href="/styles.css">
-  <link rel="stylesheet" data-module-style="asset-preview" href="/modules/asset-preview.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" data-module-style="site-theme" href="./styles.css">
+  <link rel="stylesheet" data-module-style="asset-preview" href="./modules/asset-preview.css">
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
   <div class="ambient ambient-a" aria-hidden="true"></div>
@@ -30,7 +30,7 @@
         <div class="eyebrow"><span class="status-dot"></span> UNREAL ASSET ARCHIVE · OPEN SOURCE</div>
         <h1>Shared 3D work.<br><span>One place to find it.</span></h1>
         <p class="hero-lede">A lightweight Unreal archive that keeps models, source files, materials, and next steps connected—without scattering copies across projects.</p>
-        <div class="hero-actions"><button id="launch-ocean-btn" class="button button-primary" type="button">🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 사용법 튜토리얼 보기 <span aria-hidden="true">↓</span></a></div>
+        <div class="hero-actions"><a id="download-installer-btn" class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-v1.0.0-Windows.zip">⬇️ Windows 인스톨러 다운로드 (v1.0.0)</a><button id="launch-ocean-btn" class="button button-primary" type="button" hidden>🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 튜토리얼 보기 <span aria-hidden="true">↓</span></a><button id="check-update-btn" class="button button-quiet" type="button" hidden>🔄 업데이트 확인 (v1.0.0)</button><button id="apply-update-btn" class="button button-primary" type="button" hidden>⬇️ 새 버전 받기</button></div>
         <div class="hero-facts"><span><b>UE 5.8</b> current target</span><span><b>Local first</b> project data</span><span><b>MIT</b> source license</span></div>
       </div>
       <div class="hero-demo" aria-label="Interactive 3D preview of a shared asset archive">
@@ -151,9 +151,17 @@
   <footer class="footer shell"><a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>ASSET<span class="brand-light">ATLAS</span></span></a><span>Unreal Engine 5.8 · Open source under MIT</span><a href="https://github.com/delight0517/ue-asset-atlas" target="_blank" rel="noreferrer">GitHub ↗</a></footer>
   <script>
     (function () {
+      const isLocalApp = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+      const dlBtn = document.getElementById("download-installer-btn");
       const btn = document.getElementById("install-dcc-btn");
       const status = document.getElementById("install-dcc-status");
       const oceanBtn = document.getElementById("launch-ocean-btn");
+      const chkUpdInit = document.getElementById("check-update-btn");
+      if (isLocalApp) {
+        if (dlBtn) dlBtn.hidden = true;
+        if (oceanBtn) oceanBtn.hidden = false;
+        if (chkUpdInit) chkUpdInit.hidden = false;
+      }
       if (oceanBtn) {
         oceanBtn.addEventListener("click", async () => {
           oceanBtn.disabled = true;
@@ -193,6 +201,54 @@
           btn.textContent = "🔌 Blender 추가 기능 원클릭 설치";
         }
       });
+
+      const chkUpd = document.getElementById("check-update-btn");
+      const appUpd = document.getElementById("apply-update-btn");
+      let latestZipUrl = "";
+      async function runUpdateCheck(manual) {
+        if (!chkUpd) return;
+        if (manual) chkUpd.textContent = "⏳ 확인 중...";
+        try {
+          const r = await fetch("/__api/check_update");
+          const d = await r.json();
+          if (d && d.ok) {
+            if (d.has_update && d.download_url) {
+              latestZipUrl = d.download_url;
+              chkUpd.textContent = `✨ 새 버전 v${d.latest}`;
+              if (appUpd) {
+                appUpd.hidden = false;
+                appUpd.textContent = `⬇️ v${d.latest} 바로 업데이트`;
+              }
+            } else {
+              chkUpd.textContent = `✅ 최신 버전 (v${d.current})`;
+            }
+          } else if (manual) {
+            chkUpd.textContent = "🔄 업데이트 확인 (v1.0.0)";
+          }
+        } catch (_) {
+          if (manual) chkUpd.textContent = "🔄 업데이트 확인 (v1.0.0)";
+        }
+      }
+      if (chkUpd) {
+        chkUpd.addEventListener("click", () => runUpdateCheck(true));
+        runUpdateCheck(false);
+      }
+      if (appUpd) {
+        appUpd.addEventListener("click", async () => {
+          if (!latestZipUrl) return;
+          appUpd.disabled = true;
+          appUpd.textContent = "⏳ 다운로드 & 설치 중...";
+          try {
+            const r = await fetch("/__api/apply_update?url=" + encodeURIComponent(latestZipUrl));
+            const d = await r.json();
+            appUpd.textContent = (d && d.ok ? "✅ " : "❌ ") + (d && d.message ? d.message : "완료");
+          } catch (err) {
+            appUpd.textContent = "❌ 업데이트 오류";
+          } finally {
+            appUpd.disabled = false;
+          }
+        });
+      }
     })();
   </script>
 </body>
