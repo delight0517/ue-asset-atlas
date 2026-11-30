@@ -30,7 +30,7 @@
         <div class="eyebrow"><span class="status-dot"></span> UNREAL ASSET ARCHIVE · OPEN SOURCE</div>
         <h1>Shared 3D work.<br><span>One place to find it.</span></h1>
         <p class="hero-lede">A lightweight Unreal archive that keeps models, source files, materials, and next steps connected—without scattering copies across projects.</p>
-        <div class="hero-actions"><a id="download-installer-btn" class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-Setup-v1.0.0.exe">⬇️ Windows 인스톨러 다운로드 (.exe)</a><button id="launch-ocean-btn" class="button button-primary" type="button" hidden>🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 튜토리얼 보기 <span aria-hidden="true">↓</span></a><button id="check-update-btn" class="button button-quiet" type="button" hidden>🔄 업데이트 확인 (v1.0.0)</button><select id="update-plugin-mode" hidden style="padding:8px 10px;border-radius:10px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.45);font-size:13px;"><option value="selective">업데이트 시: 신규 플러그인 선택 ON</option><option value="all">업데이트 시: 신규 포함 전부 자동 ON</option></select><button id="apply-update-btn" class="button button-primary" type="button" hidden>⬇️ 새 버전 받기</button></div>
+        <div class="hero-actions"><a id="download-installer-btn" class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-Setup-v1.0.0.exe">⬇️ Windows 인스톨러 다운로드 (.exe)</a><button id="launch-ocean-btn" class="button button-primary" type="button" hidden>🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 튜토리얼 보기 <span aria-hidden="true">↓</span></a><button id="check-update-btn" class="button button-quiet" type="button" hidden>🔄 업데이트 확인 (v1.0.0)</button><label id="auto-update-label" hidden style="display:inline-flex;align-items:center;gap:5px;padding:7px 10px;border-radius:10px;background:rgba(24,21,18,0.75);border:1px solid rgba(212,136,78,0.4);font-size:12.5px;cursor:pointer;"><input id="auto-update-toggle" type="checkbox"> 자동 업데이트</label><select id="update-plugin-mode" hidden style="padding:8px 10px;border-radius:10px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.45);font-size:13px;"><option value="selective">업데이트 시: 신규 플러그인 선택 ON</option><option value="all">업데이트 시: 신규 포함 전부 자동 ON</option></select><button id="apply-update-btn" class="button button-primary" type="button" hidden>⬇️ 새 버전 받기</button></div>
         <div class="hero-facts"><span><b>UE 5.8</b> current target</span><span><b>Local first</b> project data</span><span><b>MIT</b> source license</span></div>
       </div>
       <div class="hero-demo" aria-label="Interactive 3D preview of a shared asset archive">
@@ -202,12 +202,22 @@
       const status = document.getElementById("install-dcc-status");
       const oceanBtn = document.getElementById("launch-ocean-btn");
       const chkUpdInit = document.getElementById("check-update-btn");
+      const autoUpdLabel = document.getElementById("auto-update-label");
+      const autoUpdToggle = document.getElementById("auto-update-toggle");
       const updPluginMode = document.getElementById("update-plugin-mode");
       const pendingBanner = document.getElementById("pending-update-banner");
+      if (autoUpdToggle) {
+        autoUpdToggle.checked = localStorage.getItem("atlas_auto_update") === "1";
+        autoUpdToggle.addEventListener("change", () => {
+          localStorage.setItem("atlas_auto_update", autoUpdToggle.checked ? "1" : "0");
+          if (autoUpdToggle.checked) runUpdateCheck(false);
+        });
+      }
       if (isLocalApp) {
         if (dlBtn) dlBtn.hidden = true;
         if (oceanBtn) oceanBtn.hidden = false;
         if (chkUpdInit) chkUpdInit.hidden = false;
+        if (autoUpdLabel) autoUpdLabel.hidden = false;
         if (updPluginMode) updPluginMode.hidden = false;
         fetch("/__api/pending_plugin_review").then(r => r.json()).then(d => {
           if (d && d.pending && pendingBanner) {
@@ -281,6 +291,24 @@
       const appUpd = document.getElementById("apply-update-btn");
       const verBadge = document.getElementById("app-version-badge");
       let latestZipUrl = "https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-v1.0.0-Windows.zip";
+      let autoUpdatingNow = false;
+      async function triggerApplyUpdate(isAuto) {
+        if (!appUpd || autoUpdatingNow) return;
+        autoUpdatingNow = true;
+        appUpd.hidden = false;
+        appUpd.disabled = true;
+        appUpd.textContent = isAuto ? "⏳ 자동 업데이트 설치 중..." : "⏳ 다운로드 & 설치 중...";
+        try {
+          const pMode = updPluginMode ? updPluginMode.value : "selective";
+          const r = await fetch("/__api/apply_update?url=" + encodeURIComponent(latestZipUrl) + "&plugin_mode=" + encodeURIComponent(pMode));
+          const d = await r.json();
+          appUpd.textContent = (d && d.ok ? "✅ " : "❌ ") + (d && d.message ? d.message : "완료");
+        } catch (err) {
+          appUpd.textContent = "❌ 업데이트 오류: " + err;
+        } finally {
+          setTimeout(() => { appUpd.disabled = false; autoUpdatingNow = false; }, 3000);
+        }
+      }
       async function runUpdateCheck(manual) {
         if (!chkUpd) return;
         if (manual) chkUpd.textContent = "⏳ 확인 중...";
@@ -295,6 +323,11 @@
               if (appUpd) {
                 appUpd.hidden = false;
                 appUpd.textContent = `⬇️ v${d.latest} 바로 업데이트`;
+              }
+              const lastAutoTag = localStorage.getItem("atlas_last_auto_tag") || "";
+              if (autoUpdToggle && autoUpdToggle.checked && lastAutoTag !== d.latest) {
+                localStorage.setItem("atlas_last_auto_tag", d.latest);
+                triggerApplyUpdate(true);
               }
             } else {
               chkUpd.textContent = `✅ 최신 버전 (v${d.current})`;
@@ -316,20 +349,7 @@
         setInterval(() => runUpdateCheck(false), 6 * 3600 * 1000);
       }
       if (appUpd) {
-        appUpd.addEventListener("click", async () => {
-          appUpd.disabled = true;
-          appUpd.textContent = "⏳ 다운로드 & 설치 중...";
-          try {
-            const pMode = updPluginMode ? updPluginMode.value : "selective";
-            const r = await fetch("/__api/apply_update?url=" + encodeURIComponent(latestZipUrl) + "&plugin_mode=" + encodeURIComponent(pMode));
-            const d = await r.json();
-            appUpd.textContent = (d && d.ok ? "✅ " : "❌ ") + (d && d.message ? d.message : "완료");
-          } catch (err) {
-            appUpd.textContent = "❌ 업데이트 오류: " + err;
-          } finally {
-            setTimeout(() => { appUpd.disabled = false; }, 3000);
-          }
-        });
+        appUpd.addEventListener("click", () => triggerApplyUpdate(false));
       }
 
       // Blender Custom Profile Export & Import
