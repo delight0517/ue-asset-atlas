@@ -51,6 +51,30 @@ class AtlasBridgeApi:
         except Exception as exc:
             return {"ok": False, "message": f"실행 실패: {exc}"}
 
+    def launch_unreal_ocean(self, quality: str = "Low"):
+        ue_exe = r"C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe"
+        uproject = os.path.join(APP_ROOT, "UnrealHost", "AssetAtlasDesktop.uproject")
+        quality_script = os.path.join(APP_ROOT, "Tools", "Set_Atlas_Quality.ps1")
+        if not os.path.isfile(ue_exe) or not os.path.isfile(uproject):
+            return {"ok": False, "message": "UE 5.8 또는 AssetAtlasDesktop.uproject를 찾을 수 없습니다."}
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        if os.path.isfile(quality_script):
+            ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+            subprocess.run(
+                [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", quality_script, "-Quality", quality],
+                cwd=APP_ROOT,
+                creationflags=creation_flags,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        args = [ue_exe, uproject, "-game", "-windowed", "-nosplash"]
+        if quality == "Low":
+            args.extend(["-ResX=960", "-ResY=540", "-dx11"])
+        else:
+            args.extend(["-ResX=1920", "-ResY=1080", "-dx12"])
+        subprocess.Popen(args, cwd=os.path.dirname(uproject))
+        return {"ok": True, "message": f"Unreal 5.8 Ocean ({quality}) 실행 중..."}
+
 
 def _port_open(port: int) -> bool:
     try:
