@@ -599,7 +599,154 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
     write_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found");
 }
 
+fn run_uv_mask_bake(job_path: &str) -> i32 {
+    let text = match fs::read_to_string(job_path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Failed to read job file: {e}");
+            return 1;
+        }
+    };
+    let mut width: usize = 1024;
+    let mut height: usize = 1024;
+    let mut mode = String::from("REPLACE_WHITE");
+    let mut out_path = String::new();
+    let mut in_path = String::new();
+    let mut pad_px: i32 = 2;
+    let mut tris: Vec<[f32; 6]> = Vec::new();
+
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some((k, v)) = line.split_once('=') {
+            match k {
+                "width" => width = v.parse().unwrap_or(1024).clamp(64, 4096),
+                "height" => height = v.parse().unwrap_or(1024).clamp(64, 4096),
+                "mode" => mode = v.to_string(),
+                "out" => out_path = v.to_string(),
+                "in" => in_path = v.to_string(),
+                "pad" => pad_px = v.parse().unwrap_or(2).clamp(0, 8),
+                "tri" => {
+                    let nums: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse::<f32>().ok()).collect();
+                    if nums.len() == 6 {
+                        tris.push([nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if out_path.is_empty() {
+        eprintln!("Missing out= path");
+        return 1;
+    }
+
+    let pixel_count = width * height;
+    let mut mask: Vec<u8> = if (mode == "ADD_WHITE" || mode == "SUB_BLACK") && !in_path.is_empty() {
+        if let Ok(raw) = fs::read(&in_path) {
+            if raw.len() == pixel_count * 16 {
+                (0..pixel_count)
+                    .map(|i| {
+                        let b = &raw[i * 16..i * 16 + 4];
+                        let r = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                        if r > 0.5 { 1 } else { 0 }
+                    })
+                    .collect()
+            } else {
+                vec![0u8; pixel_count]
+            }
+        } else {
+            vec![0u8; pixel_count]
+        }
+    } else {
+        vec![0u8; pixel_count]
+    };
+
+    let fill_val: u8 = if mode == "SUB_BLACK" { 0 } else { 1 };
+    let wf = width as f32;
+    let hf = height as f32;
+    let wi = width as i32;
+    let hi = height as i32;
+
+    let mut tri_mask = vec![0u8; pixel_count];
+    for t in &tris {
+        let (x0, y0, x1, y1, x2, y2) = (t[0] * wf, t[1] * hf, t[2] * wf, t[3] * hf, t[4] * wf, t[5] * hf);
+        let min_x = x0.min(x1).min(x2).floor().max(0.0) as i32;
+        let max_x = x0.max(x1).max(x2).ceil().min(wf - 1.0) as i32;
+        let min_y = y0.min(y1).min(y2).floor().max(0.0) as i32;
+        let max_y = y0.max(y1).max(y2).ceil().min(hf - 1.0) as i32;
+        let denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+        if denom.abs() < 1e-8 {
+            continue;
+        }
+        let inv_d = 1.0 / denom;
+        for py in min_y..=max_y {
+            let cy = py as f32 + 0.5;
+            for px in min_x..=max_x {
+                let cx = px as f32 + 0.5;
+                let w0 = ((y1 - y2) * (cx - x2) + (x2 - x1) * (cy - y2)) * inv_d;
+                let w1 = ((y2 - y0) * (cx - x2) + (x0 - x2) * (cy - y2)) * inv_d;
+                let w2 = 1.0 - w0 - w1;
+                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                    tri_mask[(py as usize) * width + (px as usize)] = 1;
+                }
+            }
+        }
+    }
+
+    // Apply UV island dilation padding (anti-seam bleeding)
+    if pad_px > 0 && mode != "SUB_BLACK" {
+        let mut dilated = tri_mask.clone();
+        for py in 0..hi {
+            for px in 0..wi {
+                if tri_mask[(py as usize) * width + (px as usize)] == 1 {
+                    for dy in -pad_px..=pad_px {
+                        let ny = py + dy;
+                        if ny < 0 || ny >= hi { continue; }
+                        for dx in -pad_px..=pad_px {
+                            let nx = px + dx;
+                            if nx < 0 || nx >= wi { continue; }
+                            dilated[(ny as usize) * width + (nx as usize)] = 1;
+                        }
+                    }
+                }
+            }
+        }
+        tri_mask = dilated;
+    }
+
+    for i in 0..pixel_count {
+        if tri_mask[i] == 1 {
+            mask[i] = fill_val;
+        }
+    }
+
+    let mut out_bytes = Vec::with_capacity(pixel_count * 16);
+    let one = 1.0f32.to_le_bytes();
+    let zero = 0.0f32.to_le_bytes();
+    for &m in &mask {
+        let v = if m == 1 { one } else { zero };
+        out_bytes.extend_from_slice(&v);
+        out_bytes.extend_from_slice(&v);
+        out_bytes.extend_from_slice(&v);
+        out_bytes.extend_from_slice(&one);
+    }
+
+    if let Err(e) = fs::write(&out_path, &out_bytes) {
+        eprintln!("Failed to write mask output: {e}");
+        return 1;
+    }
+    println!("UV_MASK_BAKED_OK tris={} px={}", tris.len(), pixel_count);
+    0
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 3 && args[1] == "--bake-uv-mask" {
+        let code = run_uv_mask_bake(&args[2]);
+        std::process::exit(code);
+    }
+
     let repo_root = find_repo_root();
     let state = Arc::new(Mutex::new(AppState {
         repo_root: repo_root.clone(),

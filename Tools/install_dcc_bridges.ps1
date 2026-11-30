@@ -24,6 +24,8 @@ $AllIds = @(
     'blend_drop_importer',
     'auto_uv_texture_preview',
     'select_holes_4key',
+    'substance_painter_mode',
+    'principled_baker',
     'ucupaint'
 )
 
@@ -55,7 +57,8 @@ $SingleFilePlugins = @(
     'clean_stray_vertices',
     'blend_drop_importer',
     'auto_uv_texture_preview',
-    'select_holes_4key'
+    'select_holes_4key',
+    'substance_painter_mode'
 )
 
 $InstalledNames = @()
@@ -106,6 +109,27 @@ foreach ($ver in $Versions) {
                 }
             }
             if (Test-Path $ucpDir) { $InstalledNames += 'ucupaint' }
+        } elseif ($id -eq 'principled_baker') {
+            $pbDir = Join-Path $addonDir 'Principled-Baker'
+            if (-not (Test-Path $pbDir)) {
+                try {
+                    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+                    if ($gitCmd) {
+                        & $gitCmd.Source clone --depth 1 https://github.com/danielenger/Principled-Baker.git $pbDir 2>$null | Out-Null
+                    } else {
+                        $tmpZip = Join-Path $env:TEMP ("pbaker_" + [Guid]::NewGuid().ToString("N") + ".zip")
+                        $tmpExtract = Join-Path $env:TEMP ("pbaker_ext_" + [Guid]::NewGuid().ToString("N"))
+                        Invoke-WebRequest -Uri 'https://github.com/danielenger/Principled-Baker/archive/refs/heads/master.zip' -OutFile $tmpZip -UseBasicParsing -TimeoutSec 30
+                        Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
+                        $inner = Get-ChildItem -Path $tmpExtract -Directory | Select-Object -First 1
+                        if ($inner) { Move-Item -Path $inner.FullName -Destination $pbDir -Force }
+                        Remove-Item -Force -Recurse $tmpZip, $tmpExtract -ErrorAction SilentlyContinue
+                    }
+                } catch {
+                    Write-Warning "Optional Principled-Baker install skipped: $_"
+                }
+            }
+            if (Test-Path $pbDir) { $InstalledNames += 'Principled-Baker' }
         }
     }
 }
