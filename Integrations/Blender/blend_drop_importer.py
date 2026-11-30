@@ -1,10 +1,10 @@
 bl_info = {
     "name": "Blend File Drop to Collection",
     "author": "UE Asset Atlas",
-    "version": (1, 0, 0),
+    "version": (1, 1, 0),
     "blender": (4, 1, 0),
     "location": "3D Viewport Drag-and-Drop (.blend) / File > Import",
-    "description": "Drag & drop any .blend file onto the 3D Viewport to append all objects inside one clean Collection folder",
+    "description": "Drag & drop any .blend file to append its exact Collection hierarchy, names, and modifiers",
     "category": "Import-Export",
 }
 
@@ -14,8 +14,25 @@ from bpy.props import BoolProperty, StringProperty
 from bpy.types import FileHandler, Operator
 
 
+def _collect_all_objects(col, out_set):
+    for obj in col.objects:
+        out_set.add(obj)
+    for child in col.children:
+        _collect_all_objects(child, out_set)
+
+
+def _prune_cameras_lights(col):
+    for obj in list(col.objects):
+        if obj.type in {"CAMERA", "LIGHT"}:
+            col.objects.unlink(obj)
+            if obj.users == 0:
+                bpy.data.objects.remove(obj)
+    for child in list(col.children):
+        _prune_cameras_lights(child)
+
+
 class WM_OT_import_blend_to_collection(Operator):
-    """Append all objects from a .blend file into a single new Collection folder"""
+    """Append a .blend file preserving its exact Collection hierarchy, names, and modifiers"""
 
     bl_idname = "wm.import_blend_to_collection"
     bl_label = "Append .blend Objects into Collection"
@@ -25,7 +42,7 @@ class WM_OT_import_blend_to_collection(Operator):
     include_cameras_lights: BoolProperty(
         name="Include Cameras & Lights",
         default=False,
-        description="Also append Camera and Light objects from the dropped .blend file",
+        description="Also keep Camera and Light objects from the dropped .blend file",
     )
 
     def invoke(self, context, event):
@@ -45,31 +62,50 @@ class WM_OT_import_blend_to_collection(Operator):
             return {"CANCELLED"}
 
         col_name = os.path.splitext(os.path.basename(path))[0] or "ImportedBlend"
-        target_col = bpy.data.collections.new(col_name)
-        context.scene.collection.children.link(target_col)
+        wrapper_col = bpy.data.collections.new(col_name)
+        context.scene.collection.children.link(wrapper_col)
 
+        before_scenes = set(bpy.data.scenes.keys())
         with bpy.data.libraries.load(path, link=False) as (data_from, data_to):
-            data_to.objects = list(data_from.objects)
+            data_to.scenes = list(data_from.scenes)
+
+        new_scenes = [s for s in data_to.scenes if s is not None and s.name not in before_scenes]
+        imported_objs = set()
+
+        for src_scene in new_scenes:
+            src_root = src_scene.collection
+            # Preserve exact nested sub-collections & names
+            for child_col in list(src_root.children):
+                src_root.children.unlink(child_col)
+                wrapper_col.children.link(child_col)
+                _collect_all_objects(child_col, imported_objs)
+
+            # Preserve any root-level objects in the source Scene Collection
+            for obj in list(src_root.objects):
+                src_root.objects.unlink(obj)
+                wrapper_col.objects.link(obj)
+                imported_objs.add(obj)
+
+            bpy.data.scenes.remove(src_scene, do_unlink=True)
+
+        if not self.include_cameras_lights:
+            _prune_cameras_lights(wrapper_col)
+
+        imported_objs = set()
+        _collect_all_objects(wrapper_col, imported_objs)
 
         bpy.ops.object.select_all(False, action="DESELECT")
-        imported = []
-        for obj in data_to.objects:
-            if obj is None:
-                continue
-            if not self.include_cameras_lights and obj.type in {"CAMERA", "LIGHT"}:
-                bpy.data.objects.remove(obj, do_unlink=True)
-                continue
-            target_col.objects.link(obj)
+        obj_list = list(imported_objs)
+        for obj in obj_list:
             obj.select_set(True)
-            imported.append(obj)
 
-        if imported:
-            first_mesh = next((o for o in imported if o.type == "MESH"), imported[0])
+        if obj_list:
+            first_mesh = next((o for o in obj_list if o.type == "MESH"), obj_list[0])
             context.view_layer.objects.active = first_mesh
 
         self.report(
             {"INFO"},
-            f"Imported {len(imported)} object(s) from '{os.path.basename(path)}' into Collection '{target_col.name}'.",
+            f"Imported '{os.path.basename(path)}' into '{wrapper_col.name}' ({len(wrapper_col.children)} folder(s), {len(obj_list)} object(s)).",
         )
         return {"FINISHED"}
 

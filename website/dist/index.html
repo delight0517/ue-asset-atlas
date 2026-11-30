@@ -156,42 +156,41 @@
       const oceanBtn = document.getElementById("launch-ocean-btn");
       if (oceanBtn) {
         oceanBtn.addEventListener("click", async () => {
-          if (window.pywebview && window.pywebview.api && window.pywebview.api.launch_unreal_ocean) {
-            oceanBtn.disabled = true;
-            oceanBtn.textContent = "⏳ Unreal Ocean 실행 중...";
-            try {
+          oceanBtn.disabled = true;
+          oceanBtn.textContent = "⏳ Unreal Ocean 실행 중...";
+          try {
+            if (window.pywebview && window.pywebview.api && window.pywebview.api.launch_unreal_ocean) {
               await window.pywebview.api.launch_unreal_ocean("Low");
-            } finally {
-              setTimeout(() => {
-                oceanBtn.disabled = false;
-                oceanBtn.textContent = "🌊 Unreal Ocean 실행 (경량)";
-              }, 3000);
+            } else {
+              await fetch("/__api/launch_ocean?quality=Low");
             }
+          } finally {
+            setTimeout(() => {
+              oceanBtn.disabled = false;
+              oceanBtn.textContent = "🌊 Unreal Ocean 실행 (경량)";
+            }, 3000);
           }
         });
       }
       if (!btn || !status) return;
       btn.addEventListener("click", async () => {
-        if (window.pywebview && window.pywebview.api && window.pywebview.api.install_dcc_bridges) {
-          btn.disabled = true;
-          btn.textContent = "⏳ 플러그인 연결 중...";
-          status.textContent = "";
-          try {
-            const res = await window.pywebview.api.install_dcc_bridges();
-            status.textContent = (res && res.ok ? "✅ " : "❌ ") + (res && res.message ? res.message : "완료");
-          } catch (err) {
-            status.textContent = "❌ 오류: " + err;
-          } finally {
-            btn.disabled = false;
-            btn.textContent = "🔌 Blender 추가 기능 원클릭 설치";
+        btn.disabled = true;
+        btn.textContent = "⏳ 플러그인 연결 중...";
+        status.textContent = "";
+        try {
+          let res;
+          if (window.pywebview && window.pywebview.api && window.pywebview.api.install_dcc_bridges) {
+            res = await window.pywebview.api.install_dcc_bridges();
+          } else {
+            const r = await fetch("/__api/install_plugins");
+            res = await r.json();
           }
-        } else {
-          try {
-            await navigator.clipboard.writeText(".\\Tools\\install_dcc_bridges.ps1");
-            status.textContent = "📋 데스크톱 앱 밖에서는 PowerShell 명령어가 복사됩니다: .\\Tools\\install_dcc_bridges.ps1";
-          } catch (_) {
-            status.textContent = "PowerShell에서 .\\Tools\\install_dcc_bridges.ps1 를 실행하세요.";
-          }
+          status.textContent = (res && res.ok ? "✅ " : "❌ ") + (res && res.message ? res.message : "완료");
+        } catch (err) {
+          status.textContent = "❌ 오류: " + err;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "🔌 Blender 추가 기능 원클릭 설치";
         }
       });
     })();
