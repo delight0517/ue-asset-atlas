@@ -53,15 +53,11 @@ if (Test-Path $cfgSrc) {
     }
 }
 
-# Install DCC bridges (Blender & Substance Painter) — preserve existing Blender userpref on reinstall
+# Install & update all DCC bridges (Blender & Substance Painter) unless selective mode was chosen
 $dccScript = Join-Path $InstallDir 'Tools\install_dcc_bridges.ps1'
 if (-not $SkipDccAutoEnable -and (Test-Path $dccScript)) {
     try {
-        if ($IsUpgrade) {
-            & $dccScript -SkipEnable
-        } else {
-            & $dccScript
-        }
+        & $dccScript -Plugins all
     } catch {
         Write-Warning "DCC bridge setup warning (non-fatal): $_"
     }
