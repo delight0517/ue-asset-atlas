@@ -187,6 +187,73 @@ class MESH_OT_ngons_to_quads_tris(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class MESH_OT_ordered_merge_target(bpy.types.Operator):
+    """Merge selected vertices in selection order (At First / At Last / At Center)"""
+
+    bl_idname = "mesh.ordered_merge_target"
+    bl_label = "Ordered Merge"
+    bl_options = {"REGISTER", "UNDO"}
+
+    mode: bpy.props.EnumProperty(
+        name="Merge Mode",
+        items=[
+            ("FIRST", "At First", "Merge selected vertices at the first selected vertex"),
+            ("LAST", "At Last", "Merge selected vertices at the last selected vertex"),
+            ("CENTER", "At Center", "Merge selected vertices at their center"),
+        ],
+        default="LAST",
+    )
+
+    @classmethod
+    def poll(cls, context):
+        obj = getattr(context, "active_object", None)
+        return obj is not None and obj.type == "MESH" and obj.mode == "EDIT"
+
+    def execute(self, context):
+        obj = context.active_object
+        bm = bmesh.from_edit_mesh(obj.data)
+        bm.verts.ensure_lookup_table()
+
+        sel_verts = [v for v in bm.verts if v.select]
+        if len(sel_verts) < 2:
+            self.report({"WARNING"}, "합칠 점을 2개 이상 순서대로 선택하세요.")
+            return {"CANCELLED"}
+
+        hist_verts = [e for e in bm.select_history if isinstance(e, bmesh.types.BMVert) and e.select and e.is_valid]
+
+        if self.mode == "FIRST":
+            anchor = hist_verts[0] if hist_verts else sel_verts[0]
+            target_co = anchor.co.copy()
+        elif self.mode == "LAST":
+            anchor = hist_verts[-1] if hist_verts else sel_verts[-1]
+            target_co = anchor.co.copy()
+        else:
+            target_co = sum((v.co for v in sel_verts), sel_verts[0].co * 0.0) / float(len(sel_verts))
+
+        bmesh.ops.pointmerge(bm, verts=sel_verts, merge_co=target_co)
+        bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=True)
+        self.report({"INFO"}, f"{len(sel_verts)}개 점을 Merge ({self.mode}) 했습니다.")
+        return {"FINISHED"}
+
+
+class VIEW3D_MT_ordered_merge_menu(bpy.types.Menu):
+    bl_label = "Merge (순서 선택 지원)"
+    bl_idname = "VIEW3D_MT_ordered_merge_menu"
+
+    def draw(self, context):
+        layout = self.layout
+        op1 = layout.operator("mesh.ordered_merge_target", text="At First (첫 번째 점으로)", icon="BACK")
+        op1.mode = "FIRST"
+        op2 = layout.operator("mesh.ordered_merge_target", text="At Last (마지막 점으로)", icon="FORWARD")
+        op2.mode = "LAST"
+        layout.separator()
+        layout.operator("mesh.merge", text="At Center").type = "CENTER"
+        layout.operator("mesh.merge", text="At Cursor").type = "CURSOR"
+        layout.operator("mesh.merge", text="Collapse").type = "COLLAPSE"
+        layout.separator()
+        layout.operator("mesh.remove_doubles", text="By Distance")
+
+
 class VIEW3D_PT_clean_stray_vertices(bpy.types.Panel):
     bl_label = "Clean Mesh & N-gons"
     bl_idname = "VIEW3D_PT_clean_stray_vertices"
@@ -203,9 +270,21 @@ class VIEW3D_PT_clean_stray_vertices(bpy.types.Panel):
         r2 = col.row()
         r2.scale_y = 1.25
         r2.operator("mesh.ngons_to_quads_tris", text="N-gons -> Quads/Tris", icon="MOD_TRIANGULATE")
+        col.separator()
+        r3 = col.row(align=True)
+        op_f = r3.operator("mesh.ordered_merge_target", text="Merge First")
+        op_f.mode = "FIRST"
+        op_l = r3.operator("mesh.ordered_merge_target", text="Merge Last")
+        op_l.mode = "LAST"
 
 
-classes = (MESH_OT_dissolve_stray_vertices, MESH_OT_ngons_to_quads_tris, VIEW3D_PT_clean_stray_vertices)
+classes = (
+    MESH_OT_dissolve_stray_vertices,
+    MESH_OT_ngons_to_quads_tris,
+    MESH_OT_ordered_merge_target,
+    VIEW3D_MT_ordered_merge_menu,
+    VIEW3D_PT_clean_stray_vertices,
+)
 
 
 def register():
@@ -232,7 +311,13 @@ def register():
             alt=True,
             shift=True,
         )
-        addon_keymaps.extend([(km, kmi_d), (km, kmi_q)])
+        kmi_m = km.keymap_items.new(
+            "wm.call_menu",
+            type="M",
+            value="PRESS",
+        )
+        kmi_m.properties.name = VIEW3D_MT_ordered_merge_menu.bl_idname
+        addon_keymaps.extend([(km, kmi_d), (km, kmi_q), (km, kmi_m)])
 
 
 def unregister():

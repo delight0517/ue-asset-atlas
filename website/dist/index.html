@@ -279,7 +279,8 @@
 
       const chkUpd = document.getElementById("check-update-btn");
       const appUpd = document.getElementById("apply-update-btn");
-      let latestZipUrl = "";
+      const verBadge = document.getElementById("app-version-badge");
+      let latestZipUrl = "https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-v1.0.0-Windows.zip";
       async function runUpdateCheck(manual) {
         if (!chkUpd) return;
         if (manual) chkUpd.textContent = "⏳ 확인 중...";
@@ -287,8 +288,9 @@
           const r = await fetch("/__api/check_update" + (manual ? "?force=1" : ""));
           const d = await r.json();
           if (d && d.ok) {
+            if (verBadge && d.current) verBadge.textContent = `v${d.current}`;
+            if (d.download_url) latestZipUrl = d.download_url;
             if (d.has_update && d.download_url) {
-              latestZipUrl = d.download_url;
               chkUpd.textContent = `✨ 새 버전 v${d.latest}`;
               if (appUpd) {
                 appUpd.hidden = false;
@@ -296,6 +298,10 @@
               }
             } else {
               chkUpd.textContent = `✅ 최신 버전 (v${d.current})`;
+              if (appUpd && isLocalApp) {
+                appUpd.hidden = false;
+                appUpd.textContent = `⬇️ 최신 패치 받기 (v${d.latest || d.current})`;
+              }
             }
           } else if (manual) {
             chkUpd.textContent = "🔄 업데이트 확인 (v1.0.0)";
@@ -311,7 +317,6 @@
       }
       if (appUpd) {
         appUpd.addEventListener("click", async () => {
-          if (!latestZipUrl) return;
           appUpd.disabled = true;
           appUpd.textContent = "⏳ 다운로드 & 설치 중...";
           try {
@@ -320,9 +325,9 @@
             const d = await r.json();
             appUpd.textContent = (d && d.ok ? "✅ " : "❌ ") + (d && d.message ? d.message : "완료");
           } catch (err) {
-            appUpd.textContent = "❌ 업데이트 오류";
+            appUpd.textContent = "❌ 업데이트 오류: " + err;
           } finally {
-            appUpd.disabled = false;
+            setTimeout(() => { appUpd.disabled = false; }, 3000);
           }
         });
       }
@@ -563,8 +568,9 @@
   </script>
 
   <style>#atlas-chat-box[hidden]{display:none!important;}</style>
-  <button id="atlas-chat-fab" type="button" style="position:fixed;right:20px;bottom:20px;z-index:9999;padding:12px 18px;border-radius:999px;background:#d4884e;color:#181512;font-weight:700;border:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);cursor:pointer;font-size:14px;">💬 Atlas AI 도우미</button>
-  <section id="atlas-chat-box" hidden aria-label="UE Asset Atlas AI Assistant" style="position:fixed;right:20px;bottom:76px;z-index:9999;width:390px;max-width:calc(100vw - 32px);height:500px;max-height:calc(100vh - 100px);display:flex;flex-direction:column;border-radius:14px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.5);box-shadow:0 16px 40px rgba(0,0,0,0.65);overflow:hidden;font-size:13px;">
+  <button id="atlas-chat-fab" type="button" style="position:fixed;right:20px;bottom:28px;z-index:9999;padding:12px 18px;border-radius:999px;background:#d4884e;color:#181512;font-weight:700;border:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);cursor:pointer;font-size:14px;">💬 Atlas AI 도우미</button>
+  <div id="app-version-badge" style="position:fixed;right:22px;bottom:6px;z-index:9998;font-size:11px;color:rgba(245,239,230,0.55);font-family:monospace;pointer-events:none;">v1.0.0</div>
+  <section id="atlas-chat-box" hidden aria-label="UE Asset Atlas AI Assistant" style="position:fixed;right:20px;bottom:84px;z-index:9999;width:390px;max-width:calc(100vw - 32px);height:500px;max-height:calc(100vh - 100px);display:flex;flex-direction:column;border-radius:14px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.5);box-shadow:0 16px 40px rgba(0,0,0,0.65);overflow:hidden;font-size:13px;">
     <header style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(212,136,78,0.14);border-bottom:1px solid rgba(212,136,78,0.28);">
       <strong>🤖 UE Asset Atlas AI 도우미</strong>
       <button id="atlas-chat-close" type="button" style="background:none;border:none;color:#f5efe6;cursor:pointer;font-size:16px;">✕</button>
