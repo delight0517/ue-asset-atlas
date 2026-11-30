@@ -12,8 +12,13 @@ import math
 import bpy
 import bmesh
 from bpy.props import EnumProperty, FloatProperty
-from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_location_3d
+from bpy_extras.view3d_utils import (
+    location_3d_to_region_2d,
+    region_2d_to_origin_3d,
+    region_2d_to_vector_3d,
+)
 from mathutils import Vector
+from mathutils.geometry import intersect_line_plane
 
 _draw_handle = None
 _cage_state = None
@@ -167,6 +172,26 @@ def _draw_cage_overlay():
             gpu.state.point_size_set(1.0)
             gpu.state.line_width_set(1.0)
             gpu.state.blend_set("NONE")
+
+        # Draw crisp on-screen exit hint in 2D? Keep 3D clean; 2D HUD handled by _draw_hud_overlay
+    except Exception:
+        pass
+
+
+_hud_handle = None
+_active_op_ref = None
+
+
+def _draw_hud_overlay():
+    if bpy.app.background or _cage_state is None:
+        return
+    try:
+        import blf
+        font_id = 0
+        blf.position(font_id, 24, 36, 0)
+        blf.size(font_id, 15)
+        blf.color(font_id, 1.0, 0.72, 0.25, 1.0)
+        blf.draw(font_id, "Ctrl+T Cage ON  |  Enter: Apply  |  Esc / Right-Click: Exit to Normal Mode")
     except Exception:
         pass
 
@@ -279,9 +304,18 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
         obj = context.edit_object
         if region is None or rv3d is None or obj is None:
             return (0.0, 0.0)
-        ref_world = obj.matrix_world @ (self._w_axis * self._w_mid)
-        pt_world = region_2d_to_location_3d(region, rv3d, mouse_xy, ref_world)
-        pt_local = obj.matrix_world.inverted_safe() @ pt_world
+        mw = obj.matrix_world
+        ray_orig = region_2d_to_origin_3d(region, rv3d, mouse_xy)
+        ray_dir = region_2d_to_vector_3d(region, rv3d, mouse_xy)
+        plane_pt = mw @ (self._w_axis * self._w_mid)
+        plane_nrm = (mw.to_3x3() @ self._w_axis).normalized()
+        # Prevent grazing-angle explosion (giraffe spike) when camera looks edge-on
+        if abs(ray_dir.dot(plane_nrm)) < 0.08:
+            return self._start_mouse_uv
+        hit = intersect_line_plane(ray_orig, ray_orig + ray_dir, plane_pt, plane_nrm)
+        if hit is None:
+            return self._start_mouse_uv
+        pt_local = mw.inverted_safe() @ hit
         return (pt_local.dot(self._u_axis), pt_local.dot(self._v_axis))
 
     def _pick_handle(self, context, mouse_xy: Vector) -> str | None:
@@ -405,21 +439,33 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
         self._sync_mesh_and_overlay(context, final_update=False)
         self._update_header(context)
 
-        if not bpy.app.background and _draw_handle is None:
-            _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_cage_overlay, (), "WINDOW", "POST_VIEW")
+        if not bpy.app.background:
+            if _draw_handle is None:
+                _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_cage_overlay, (), "WINDOW", "POST_VIEW")
+            global _hud_handle, _active_op_ref
+            _active_op_ref = self
+            if _hud_handle is None:
+                _hud_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_hud_overlay, (), "WINDOW", "POST_PIXEL")
 
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
     def _cleanup_modal(self, context):
-        global _draw_handle, _cage_state
+        global _draw_handle, _hud_handle, _cage_state, _active_op_ref
         _cage_state = None
+        _active_op_ref = None
         if _draw_handle is not None:
             try:
                 bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, "WINDOW")
             except Exception:
                 pass
             _draw_handle = None
+        if _hud_handle is not None:
+            try:
+                bpy.types.SpaceView3D.draw_handler_remove(_hud_handle, "WINDOW")
+            except Exception:
+                pass
+            _hud_handle = None
         area = self._view_area or getattr(context, "area", None)
         if area:
             try:
@@ -450,6 +496,10 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             return {"CANCELLED"}
 
     def _modal_inner(self, context, event):
+        if _cage_state is None:
+            self._cleanup_modal(context)
+            return {"FINISHED"}
+
         mouse_xy = self._mouse_to_window_2d(context, event)
 
         if self._sub_mode != "IDLE":
@@ -587,6 +637,37 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class MESH_OT_atlas_cage_stop(bpy.types.Operator):
+    """Turn off Ctrl+T Cage mode and return to normal Edit Mode"""
+
+    bl_idname = "mesh.atlas_cage_stop"
+    bl_label = "Exit Cage (Normal Mode)"
+    bl_options = {"REGISTER"}
+
+    def execute(self, context):
+        global _draw_handle, _hud_handle, _cage_state, _active_op_ref
+        _cage_state = None
+        _active_op_ref = None
+        if _draw_handle is not None:
+            try:
+                bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, "WINDOW")
+            except Exception:
+                pass
+            _draw_handle = None
+        if _hud_handle is not None:
+            try:
+                bpy.types.SpaceView3D.draw_handler_remove(_hud_handle, "WINDOW")
+            except Exception:
+                pass
+            _hud_handle = None
+        for area in context.screen.areas if context.screen else []:
+            if area.type == "VIEW_3D":
+                area.header_text_set(None)
+                area.tag_redraw()
+        self.report({"INFO"}, "Exited Ctrl+T Cage -> Normal Edit Mode.")
+        return {"FINISHED"}
+
+
 class VIEW3D_PT_atlas_diamond_warp(bpy.types.Panel):
     bl_label = "Ctrl+T Cage Warp"
     bl_idname = "VIEW3D_PT_atlas_diamond_warp"
@@ -600,6 +681,15 @@ class VIEW3D_PT_atlas_diamond_warp(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
+        if _cage_state is not None:
+            box = layout.box()
+            box.label(text="Cage Mode Active", icon="MOD_SIMPLEDEFORM")
+            r_exit = box.row()
+            r_exit.scale_y = 1.4
+            r_exit.operator("mesh.atlas_cage_stop", text="Exit Cage (Normal)", icon="CANCEL")
+            box.label(text="Enter: Apply | Esc: Cancel")
+            return
+
         row = layout.row()
         row.scale_y = 1.3
         row.operator("mesh.atlas_diamond_warp", text="Ctrl+T Cage Warp", icon="MOD_SIMPLEDEFORM")
@@ -610,7 +700,7 @@ class VIEW3D_PT_atlas_diamond_warp(bpy.types.Panel):
             op.basis = basis
 
 
-classes = (MESH_OT_atlas_diamond_warp, VIEW3D_PT_atlas_diamond_warp)
+classes = (MESH_OT_atlas_diamond_warp, MESH_OT_atlas_cage_stop, VIEW3D_PT_atlas_diamond_warp)
 
 
 def register():
