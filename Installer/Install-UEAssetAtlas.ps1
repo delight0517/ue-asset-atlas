@@ -13,10 +13,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $PackageRoot = Split-Path -Parent $PSScriptRoot
 
+$IsUpgrade = Test-Path (Join-Path $InstallDir 'ue_asset_atlas.exe')
+
 Get-Process 'ue_asset_atlas' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 400
 
-Write-Output "Installing UE Asset Atlas to: $InstallDir"
+Write-Output "Installing UE Asset Atlas to: $InstallDir (upgrade=$IsUpgrade)"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 foreach ($item in 'ue_asset_atlas.exe', 'ue_asset_atlas.ico', 'Install-UE-Asset-Atlas.bat', 'Uninstall-UE-Asset-Atlas.bat', 'BlackLionAssetArchive.uplugin', 'README.md', 'LICENSE') {
@@ -26,7 +28,7 @@ foreach ($item in 'ue_asset_atlas.exe', 'ue_asset_atlas.ico', 'Install-UE-Asset-
     }
 }
 
-foreach ($dir in 'website', 'Integrations', 'Tools', 'Installer', 'UnrealHost', 'Source', 'Config', 'Content') {
+foreach ($dir in 'website', 'Integrations', 'Tools', 'Installer', 'UnrealHost', 'Source', 'Content') {
     $srcDir = Join-Path $PackageRoot $dir
     if (Test-Path $srcDir) {
         $dstDir = Join-Path $InstallDir $dir
@@ -35,11 +37,31 @@ foreach ($dir in 'website', 'Integrations', 'Tools', 'Installer', 'UnrealHost', 
     }
 }
 
-# Install DCC bridges (Blender & Substance Painter) — non-fatal if Blender/Git are absent
+# Preserve user-modified Config files on reinstall/upgrade
+$cfgSrc = Join-Path $PackageRoot 'Config'
+if (Test-Path $cfgSrc) {
+    $cfgDst = Join-Path $InstallDir 'Config'
+    New-Item -ItemType Directory -Force -Path $cfgDst | Out-Null
+    Get-ChildItem -Path $cfgSrc -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+        $rel = $_.FullName.Substring($cfgSrc.Length).TrimStart('\', '/')
+        $targetFile = Join-Path $cfgDst $rel
+        if (-not (Test-Path $targetFile)) {
+            $targetParent = Split-Path -Parent $targetFile
+            if ($targetParent) { New-Item -ItemType Directory -Force -Path $targetParent | Out-Null }
+            Copy-Item -Force $_.FullName $targetFile -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# Install DCC bridges (Blender & Substance Painter) — preserve existing Blender userpref on reinstall
 $dccScript = Join-Path $InstallDir 'Tools\install_dcc_bridges.ps1'
 if (-not $SkipDccAutoEnable -and (Test-Path $dccScript)) {
     try {
-        & $dccScript
+        if ($IsUpgrade) {
+            & $dccScript -SkipEnable
+        } else {
+            & $dccScript
+        }
     } catch {
         Write-Warning "DCC bridge setup warning (non-fatal): $_"
     }

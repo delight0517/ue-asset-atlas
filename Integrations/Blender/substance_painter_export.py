@@ -552,6 +552,228 @@ class FILEHANDLER_FH_substance_painter(FileHandler):
         )
 
 
+def _find_or_create_paint_image(obj, prefer_mask=True):
+    """Find active Ucupaint mask/layer image, Texture Paint canvas, or create a 1024x1024 mask image."""
+    ts = bpy.context.scene.tool_settings
+    canvas = getattr(getattr(ts, "image_paint", None), "canvas", None)
+    if canvas is not None:
+        return canvas
+
+    mat = obj.active_material
+    if mat is None:
+        mat = bpy.data.materials.new(name=f"{obj.name}_Mat")
+        mat.use_nodes = True
+        obj.data.materials.append(mat)
+        obj.active_material = mat
+    if not mat.use_nodes:
+        mat.use_nodes = True
+
+    nodes = mat.node_tree.nodes if mat.node_tree else []
+    # Prefer active image node or any TEX_IMAGE
+    active_node = getattr(mat.node_tree, "nodes", None)
+    if active_node and active_node.active and active_node.active.type == "TEX_IMAGE" and active_node.active.image:
+        return active_node.active.image
+    for n in nodes:
+        if n.type == "TEX_IMAGE" and n.image is not None:
+            return n.image
+
+    img_name = f"{obj.name}_Mask" if prefer_mask else f"{obj.name}_Paint"
+    img = bpy.data.images.get(img_name)
+    if img is None:
+        img = bpy.data.images.new(img_name, width=1024, height=1024, alpha=True)
+        img.generated_color = (0.0, 0.0, 0.0, 1.0)
+    if mat.node_tree:
+        tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+        tex.image = img
+        tex.location = (-320, 260)
+        mat.node_tree.nodes.active = tex
+        bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is not None and not bsdf.inputs["Base Color"].is_linked:
+            mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    if hasattr(ts, "image_paint"):
+        ts.image_paint.canvas = img
+    return img
+
+
+def _fill_uv_triangle_pixels(arr, w, h, uv0, uv1, uv2, rgba):
+    """Fast NumPy vectorized triangle rasterizer into (h, w, 4) float32 array."""
+    import numpy as np
+    x0, y0 = uv0[0] * w, uv0[1] * h
+    x1, y1 = uv1[0] * w, uv1[1] * h
+    x2, y2 = uv2[0] * w, uv2[1] * h
+
+    min_x = max(0, int(min(x0, x1, x2)))
+    max_x = min(w - 1, int(max(x0, x1, x2)) + 1)
+    min_y = max(0, int(min(y0, y1, y2)))
+    max_y = min(h - 1, int(max(y0, y1, y2)) + 1)
+    if max_x < min_x or max_y < min_y:
+        return
+
+    denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+    if abs(denom) < 1e-8:
+        return
+    inv_d = 1.0 / denom
+
+    xs = np.arange(min_x, max_x + 1, dtype=np.float32) + 0.5
+    ys = (np.arange(min_y, max_y + 1, dtype=np.float32) + 0.5)[:, None]
+    w0 = ((y1 - y2) * (xs - x2) + (x2 - x1) * (ys - y2)) * inv_d
+    w1 = ((y2 - y0) * (xs - x2) + (x0 - x2) * (ys - y2)) * inv_d
+    w2 = 1.0 - w0 - w1
+    mask = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+    arr[min_y : max_y + 1, min_x : max_x + 1][mask] = rgba
+
+
+class PAINT_OT_fill_selected_faces_mask(bpy.types.Operator):
+    """Fill all selected faces with foreground/mask color (Alt+Backspace)"""
+
+    bl_idname = "paint.fill_selected_faces_mask"
+    bl_label = "Fill Selected Faces (Alt+Backspace)"
+    bl_description = "선택된 면들을 Alt+Backspace 방식으로 전부 칠해 마스킹/채우기를 수행합니다"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = getattr(context, "active_object", None)
+        return obj is not None and obj.type == "MESH"
+
+    def execute(self, context):
+        import bmesh
+        obj = context.active_object
+        was_edit = (obj.mode == "EDIT")
+        if was_edit:
+            bm = bmesh.from_edit_mesh(obj.data)
+        else:
+            bm = bmesh.new()
+            bm.from_mesh(obj.data)
+
+        uv_layer = bm.loops.layers.uv.active
+        if uv_layer is None:
+            if not was_edit:
+                bm.free()
+            self.report({"WARNING"}, "먼저 오브젝트의 UV를 생성(Unwrap)해 주세요.")
+            return {"CANCELLED"}
+
+        img = _find_or_create_paint_image(obj, prefer_mask=True)
+        if img is None:
+            if not was_edit:
+                bm.free()
+            self.report({"ERROR"}, "칠할 텍스처/마스크 이미지를 찾거나 만들 수 없습니다.")
+            return {"CANCELLED"}
+
+        w, h = img.size[0], img.size[1]
+        if w <= 0 or h <= 0:
+            if not was_edit:
+                bm.free()
+            self.report({"ERROR"}, "이미지 해상도가 유효하지 않습니다.")
+            return {"CANCELLED"}
+
+        brush = getattr(getattr(context.scene.tool_settings, "image_paint", None), "brush", None)
+        if brush is not None and hasattr(brush, "color"):
+            col = brush.color
+            rgba = (float(col[0]), float(col[1]), float(col[2]), 1.0)
+        else:
+            rgba = (1.0, 1.0, 1.0, 1.0)
+
+        sel_faces = [f for f in bm.faces if not f.hide and f.select]
+        if not sel_faces:
+            sel_faces = [f for f in bm.faces if not f.hide]
+
+        import numpy as np
+        arr = np.empty(w * h * 4, dtype=np.float32)
+        img.pixels.foreach_get(arr)
+        arr2d = arr.reshape((h, w, 4))
+        rgba_np = np.array(rgba, dtype=np.float32)
+        filled_faces = 0
+        for f in sel_faces:
+            loops = f.loops
+            if len(loops) < 3:
+                continue
+            u0 = loops[0][uv_layer].uv
+            p0 = (u0.x % 1.0, u0.y % 1.0)
+            for i in range(1, len(loops) - 1):
+                u1 = loops[i][uv_layer].uv
+                u2 = loops[i + 1][uv_layer].uv
+                _fill_uv_triangle_pixels(
+                    arr2d, w, h, p0, (u1.x % 1.0, u1.y % 1.0), (u2.x % 1.0, u2.y % 1.0), rgba_np
+                )
+            filled_faces += 1
+
+        if not was_edit:
+            bm.free()
+
+        img.pixels.foreach_set(arr)
+        img.update()
+        try:
+            img.pack()
+        except Exception:
+            pass
+
+        if context.screen:
+            for area in context.screen.areas:
+                if area.type in ("VIEW_3D", "IMAGE_EDITOR"):
+                    area.tag_redraw()
+
+        self.report({"INFO"}, f"선택된 {filled_faces}개 면을 '{img.name}'에 채웠습니다 (Alt+Backspace).")
+        return {"FINISHED"}
+
+
+class PAINT_OT_open_painter_layers_window(bpy.types.Operator):
+    """Open Substance Painter-style Layer & Mask Stack window (Alt+L)"""
+
+    bl_idname = "paint.open_painter_layers_window"
+    bl_label = "Painter Layers & Masks"
+    bl_description = "섭페와 동일한 방식의 레이어·마스크 창을 띄웁니다 (Ucupaint 연동)"
+    bl_options = {"REGISTER"}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_popup(self, width=360)
+
+    def execute(self, context):
+        return {"FINISHED"}
+
+    def draw(self, context):
+        layout = self.layout
+        obj = getattr(context, "active_object", None)
+        layout.label(text="Painter Layer & Mask Stack", icon="RENDERLAYERS")
+        layout.separator()
+        if obj is None or obj.type != "MESH":
+            layout.label(text="메쉬 오브젝트를 먼저 선택하세요.")
+            return
+
+        row = layout.row(align=True)
+        row.operator(PAINT_OT_fill_selected_faces_mask.bl_idname, text="Alt+Backspace 선택 면 채우기", icon="BRUSH_DATA")
+        if hasattr(obj.data, "use_paint_mask"):
+            row.prop(obj.data, "use_paint_mask", text="면 마스크", toggle=True)
+
+        mat = obj.active_material
+        yp = getattr(getattr(mat, "node_tree", None), "yp", None) if mat else None
+        # Try Ucupaint native layer panel draw when available
+        yp_panel = getattr(bpy.types, "YP_PT_ypaint_panel", None) or getattr(bpy.types, "NODE_PT_y_paint", None)
+        if yp_panel is not None:
+            try:
+                yp_panel.draw(self, context)
+                return
+            except Exception:
+                pass
+
+        # Fallback: show Ucupaint quick setup + material image layers
+        if hasattr(bpy.ops, "wm") and hasattr(bpy.ops.wm, "y_quick_ypaint_node_setup"):
+            layout.operator("wm.y_quick_ypaint_node_setup", text="+ Quick Ucupaint 레이어 셋업", icon="ADD")
+        elif hasattr(bpy.ops, "node") and hasattr(bpy.ops.node, "y_new_ypaint_node"):
+            layout.operator("node.y_new_ypaint_node", text="+ 새 Ucupaint 레이어 노드", icon="ADD")
+
+        if mat and mat.use_nodes and mat.node_tree:
+            box = layout.box()
+            box.label(text=f"Material: {mat.name}", icon="MATERIAL")
+            tex_nodes = [n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE"]
+            if not tex_nodes:
+                box.label(text="아직 이미지 레이어가 없습니다. Alt+Backspace로 바로 생성 가능!")
+            for n in tex_nodes[:8]:
+                r = box.row(align=True)
+                img_name = n.image.name if n.image else "(Empty)"
+                r.label(text=img_name, icon="IMAGE_DATA")
+
+
 class VIEW3D_PT_substance_painter_bridge(bpy.types.Panel):
     bl_label = "Painter Bridge"
     bl_idname = "VIEW3D_PT_substance_painter_bridge"
@@ -575,6 +797,11 @@ class VIEW3D_PT_substance_painter_bridge(bpy.types.Panel):
         r2.operator(IMPORT_OT_substance_painter_live_pull.bl_idname, text="Pull from Painter", icon="IMPORT")
 
         col.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import PBR / .spp", icon="FILE_IMAGE")
+        col.separator()
+        r3 = col.row(align=True)
+        r3.operator(PAINT_OT_open_painter_layers_window.bl_idname, text="Painter 레이어 창 (Alt+L)", icon="RENDERLAYERS")
+        r4 = col.row(align=True)
+        r4.operator(PAINT_OT_fill_selected_faces_mask.bl_idname, text="선택 면 채우기 (Alt+BS)", icon="BRUSH_DATA")
 
 
 class VIEW3D_PT_substance_painter_help(bpy.types.Panel):
@@ -618,6 +845,8 @@ classes = (
     EXPORT_OT_substance_painter,
     IMPORT_OT_substance_painter_textures,
     IMPORT_OT_substance_painter_live_pull,
+    PAINT_OT_fill_selected_faces_mask,
+    PAINT_OT_open_painter_layers_window,
     FILEHANDLER_FH_substance_painter,
     VIEW3D_PT_substance_painter_bridge,
     VIEW3D_PT_substance_painter_help,
@@ -653,7 +882,19 @@ def register():
             alt=True,
             shift=True,
         )
-        addon_keymaps.extend([(km, kmi_e), (km, kmi_i)])
+        kmi_fill = km.keymap_items.new(
+            PAINT_OT_fill_selected_faces_mask.bl_idname,
+            type="BACK_SPACE",
+            value="PRESS",
+            alt=True,
+        )
+        kmi_layers = km.keymap_items.new(
+            PAINT_OT_open_painter_layers_window.bl_idname,
+            type="L",
+            value="PRESS",
+            alt=True,
+        )
+        addon_keymaps.extend([(km, kmi_e), (km, kmi_i), (km, kmi_fill), (km, kmi_layers)])
 
     if not bpy.app.background:
         try:

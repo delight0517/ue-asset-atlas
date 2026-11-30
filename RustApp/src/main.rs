@@ -235,16 +235,31 @@ fn pending_plugin_review_path() -> PathBuf {
 }
 
 fn apply_github_update(download_url: &str, plugin_mode: &str) -> (bool, String) {
-    let decoded = url_decode(download_url);
+    let mut decoded = url_decode(download_url);
+    if decoded.is_empty() {
+        decoded = format!("https://github.com/delight0517/ue-asset-atlas/releases/download/v{APP_VERSION}/UE-Asset-Atlas-v{APP_VERSION}-Windows.zip");
+    }
     if !decoded.starts_with("https://github.com/delight0517/ue-asset-atlas/") {
         return (false, "허용되지 않은 업데이트 URL입니다.".to_string());
     }
     let selective = plugin_mode == "selective";
     let inst_args = if selective { "-SkipDccAutoEnable" } else { "" };
-    let ps = format!(
-        "$zip = Join-Path $env:TEMP 'UE-Asset-Atlas-Update.zip'; \
+    let marker = pending_plugin_review_path();
+    if selective {
+        if let Some(p) = marker.parent() {
+            let _ = fs::create_dir_all(p);
+        }
+        let _ = fs::write(&marker, "{\"pending\":true,\"mode\":\"selective\"}");
+    } else {
+        let _ = fs::remove_file(&marker);
+    }
+
+    // Spawn detached updater so Install-UEAssetAtlas.ps1 does not kill its parent mid-download
+    let ps_script = format!(
+        "Start-Sleep -Milliseconds 700; \
+         $zip = Join-Path $env:TEMP 'UE-Asset-Atlas-Update.zip'; \
          $ext = Join-Path $env:TEMP 'UE-Asset-Atlas-Update'; \
-         if (Test-Path $ext) {{ Remove-Item -Recurse -Force $ext }}; \
+         if (Test-Path $ext) {{ Remove-Item -Recurse -Force $ext -EA SilentlyContinue }}; \
          Invoke-WebRequest -Uri '{decoded}' -OutFile $zip -UseBasicParsing; \
          Expand-Archive -Path $zip -DestinationPath $ext -Force; \
          $inst = Join-Path $ext 'Installer\\Install-UEAssetAtlas.ps1'; \
@@ -253,26 +268,26 @@ fn apply_github_update(download_url: &str, plugin_mode: &str) -> (bool, String) 
          $newExe = Join-Path $env:LOCALAPPDATA 'UEAssetAtlas\\App\\ue_asset_atlas.exe'; \
          if (Test-Path $newExe) {{ Start-Process -FilePath $newExe -WorkingDirectory (Split-Path -Parent $newExe) }}"
     );
+    let updater_ps1 = std::env::temp_dir().join("ue_atlas_self_update.ps1");
+    if let Err(e) = fs::write(&updater_ps1, &ps_script) {
+        return (false, format!("업데이터 스크립트 생성 실패: {e}"));
+    }
+
     match Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps])
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&updater_ps1)
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .spawn()
     {
-        Ok(out) if out.status.success() => {
-            let marker = pending_plugin_review_path();
+        Ok(_) => (
+            true,
             if selective {
-                if let Some(p) = marker.parent() {
-                    let _ = fs::create_dir_all(p);
-                }
-                let _ = fs::write(&marker, "{\"pending\":true,\"mode\":\"selective\"}");
-                (true, "업데이트 완료! 새 창에서 원하는 플러그인을 선택해 ON 하세요.".to_string())
+                "업데이트 다운로드 시작! 잠시 후 새 창이 열리면 플러그인을 선택하세요.".to_string()
             } else {
-                let _ = fs::remove_file(&marker);
-                (true, "최신 버전 + 전체 플러그인 자동 ON 완료! 새 버전이 열립니다.".to_string())
-            }
-        }
-        Ok(out) => (false, format!("업데이트 실패: {}", String::from_utf8_lossy(&out.stderr).trim())),
-        Err(e) => (false, format!("업데이트 오류: {e}")),
+                "업데이트 다운로드 시작! 잠시 후 최신 버전이 자동으로 열립니다.".to_string()
+            },
+        ),
+        Err(e) => (false, format!("업데이터 실행 실패: {e}")),
     }
 }
 
