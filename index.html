@@ -30,7 +30,7 @@
         <div class="eyebrow"><span class="status-dot"></span> UNREAL ASSET ARCHIVE · OPEN SOURCE</div>
         <h1>Shared 3D work.<br><span>One place to find it.</span></h1>
         <p class="hero-lede">A lightweight Unreal archive that keeps models, source files, materials, and next steps connected—without scattering copies across projects.</p>
-        <div class="hero-actions"><a class="button button-primary" href="#tutorial">📖 사용법 튜토리얼 보기 <span aria-hidden="true">↓</span></a><a class="button button-quiet" href="#setup">Set up your archive <span aria-hidden="true">→</span></a></div>
+        <div class="hero-actions"><button id="launch-ocean-btn" class="button button-primary" type="button">🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 사용법 튜토리얼 보기 <span aria-hidden="true">↓</span></a></div>
         <div class="hero-facts"><span><b>UE 5.8</b> current target</span><span><b>Local first</b> project data</span><span><b>MIT</b> source license</span></div>
       </div>
       <div class="hero-demo" aria-label="Interactive 3D preview of a shared asset archive">
@@ -153,6 +153,23 @@
     (function () {
       const btn = document.getElementById("install-dcc-btn");
       const status = document.getElementById("install-dcc-status");
+      const oceanBtn = document.getElementById("launch-ocean-btn");
+      if (oceanBtn) {
+        oceanBtn.addEventListener("click", async () => {
+          if (window.pywebview && window.pywebview.api && window.pywebview.api.launch_unreal_ocean) {
+            oceanBtn.disabled = true;
+            oceanBtn.textContent = "⏳ Unreal Ocean 실행 중...";
+            try {
+              await window.pywebview.api.launch_unreal_ocean("Low");
+            } finally {
+              setTimeout(() => {
+                oceanBtn.disabled = false;
+                oceanBtn.textContent = "🌊 Unreal Ocean 실행 (경량)";
+              }, 3000);
+            }
+          }
+        });
+      }
       if (!btn || !status) return;
       btn.addEventListener("click", async () => {
         if (window.pywebview && window.pywebview.api && window.pywebview.api.install_dcc_bridges) {
