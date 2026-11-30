@@ -118,8 +118,77 @@ class MESH_OT_dissolve_stray_vertices(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class MESH_OT_ngons_to_quads_tris(bpy.types.Operator):
+    """Convert selected N-gons (5+ sided faces) into clean Quads & Triangles without touching unselected faces"""
+
+    bl_idname = "mesh.ngons_to_quads_tris"
+    bl_label = "N-gons -> Quads / Tris"
+    bl_options = {"REGISTER", "UNDO"}
+
+    prefer_quads: BoolProperty(
+        name="Prefer Quads (4-sided)",
+        default=True,
+        description="Merge adjacent triangles into 4-sided quads where geometry allows",
+    )
+    max_angle_deg: FloatProperty(
+        name="Quad Angle Limit (deg)",
+        default=40.0,
+        min=1.0,
+        max=180.0,
+        description="Maximum face/shape angle deviation when merging triangles into quads",
+    )
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "EDIT_MESH" and context.edit_object is not None
+
+    def execute(self, context):
+        obj = context.edit_object
+        bm = bmesh.from_edit_mesh(obj.data)
+        bm.faces.ensure_lookup_table()
+
+        sel_ngons = [f for f in bm.faces if f.select and len(f.verts) >= 5]
+        if not sel_ngons:
+            self.report({"INFO"}, "No 5+ sided N-gons found in current face selection.")
+            return {"FINISHED"}
+
+        ngon_count = len(sel_ngons)
+        res_tri = bmesh.ops.triangulate(
+            bm,
+            faces=sel_ngons,
+            quad_method="BEAUTY",
+            ngon_method="BEAUTY",
+        )
+        new_tris = [f for f in res_tri.get("faces", []) if f.is_valid]
+        for f in new_tris:
+            f.select_set(True)
+
+        if self.prefer_quads and len(new_tris) >= 2:
+            rad = math.radians(self.max_angle_deg)
+            bmesh.ops.join_triangles(
+                bm,
+                faces=new_tris,
+                cmp_seam=True,
+                cmp_sharp=True,
+                cmp_uvs=True,
+                cmp_vcols=False,
+                cmp_materials=True,
+                angle_face_threshold=rad,
+                angle_shape_threshold=rad,
+            )
+
+        bm.select_flush(True)
+        bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=True)
+        remaining_ngons = sum(1 for f in bm.faces if f.is_valid and f.select and len(f.verts) >= 5)
+        self.report(
+            {"INFO"},
+            f"Converted {ngon_count} selected N-gon(s) to Quads/Tris (remaining N-gons in selection: {remaining_ngons}).",
+        )
+        return {"FINISHED"}
+
+
 class VIEW3D_PT_clean_stray_vertices(bpy.types.Panel):
-    bl_label = "Clean Stray Vertices"
+    bl_label = "Clean Mesh & N-gons"
     bl_idname = "VIEW3D_PT_clean_stray_vertices"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -127,12 +196,16 @@ class VIEW3D_PT_clean_stray_vertices(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        row = layout.row()
-        row.scale_y = 1.3
-        row.operator("mesh.dissolve_stray_vertices", text="Clean Stray Vertices", icon="BRUSH_DATA")
+        col = layout.column(align=True)
+        r1 = col.row()
+        r1.scale_y = 1.25
+        r1.operator("mesh.dissolve_stray_vertices", text="Clean Stray Vertices", icon="BRUSH_DATA")
+        r2 = col.row()
+        r2.scale_y = 1.25
+        r2.operator("mesh.ngons_to_quads_tris", text="N-gons -> Quads/Tris", icon="MOD_TRIANGULATE")
 
 
-classes = (MESH_OT_dissolve_stray_vertices, VIEW3D_PT_clean_stray_vertices)
+classes = (MESH_OT_dissolve_stray_vertices, MESH_OT_ngons_to_quads_tris, VIEW3D_PT_clean_stray_vertices)
 
 
 def register():
@@ -143,7 +216,7 @@ def register():
     kc = wm.keyconfigs.addon if wm else None
     if kc:
         km = kc.keymaps.new(name="Mesh", space_type="EMPTY")
-        kmi = km.keymap_items.new(
+        kmi_d = km.keymap_items.new(
             MESH_OT_dissolve_stray_vertices.bl_idname,
             type="D",
             value="PRESS",
@@ -151,7 +224,15 @@ def register():
             alt=True,
             shift=True,
         )
-        addon_keymaps.append((km, kmi))
+        kmi_q = km.keymap_items.new(
+            MESH_OT_ngons_to_quads_tris.bl_idname,
+            type="Q",
+            value="PRESS",
+            ctrl=True,
+            alt=True,
+            shift=True,
+        )
+        addon_keymaps.extend([(km, kmi_d), (km, kmi_q)])
 
 
 def unregister():
