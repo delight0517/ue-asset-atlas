@@ -254,6 +254,81 @@ class VIEW3D_MT_ordered_merge_menu(bpy.types.Menu):
         layout.operator("mesh.remove_doubles", text="By Distance")
 
 
+class OBJECT_OT_set_ground_zero_pivot(bpy.types.Operator):
+    """Set 3D Cursor to (Selection XY center, Z=0) and switch Transform Pivot to 3D Cursor so scaling stays anchored to the floor (Z=0)"""
+
+    bl_idname = "object.set_ground_zero_pivot"
+    bl_label = "바닥 Z=0 피벗 고정"
+    bl_description = "Transform Pivot을 3D 커서(선택 XY 중심, Z=0)로 고정해 크기를 키워도 바닥(Z=0)에 붙어서 커지게 합니다"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from mathutils import Vector
+
+        objs = [o for o in context.selected_objects if o.type == "MESH"]
+        if not objs and context.active_object is not None:
+            objs = [context.active_object]
+
+        if objs:
+            cx = sum(o.matrix_world.translation.x for o in objs) / len(objs)
+            cy = sum(o.matrix_world.translation.y for o in objs) / len(objs)
+        else:
+            cx, cy = 0.0, 0.0
+
+        context.scene.cursor.location = Vector((cx, cy, 0.0))
+        context.scene.tool_settings.transform_pivot_point = "CURSOR"
+        self.report({"INFO"}, f"피벗을 바닥 Z=0 ({cx:.2f}, {cy:.2f}, 0.00)에 고정했습니다. 이제 S키로 크기를 키우면 바닥에 붙어 커집니다.")
+        return {"FINISHED"}
+
+
+class OBJECT_OT_origin_to_bottom_ground(bpy.types.Operator):
+    """Move each selected object's origin to its bottom (min Z), snap bottom to Z=0, and set Pivot to Individual Origins"""
+
+    bl_idname = "object.origin_to_bottom_ground"
+    bl_label = "각 오브젝트 바닥=Origin & Z=0"
+    bl_description = "각 오브젝트의 기준점을 바닥으로 내리고 Z=0에 붙인 뒤 Individual Origins로 설정해 여러 오브젝트가 각자 바닥에 붙어 커지게 합니다"
+    bl_options = {"REGISTER", "UNDO"}
+
+    snap_to_z0: BoolProperty(name="Snap Bottom to Z=0", default=True)
+
+    @classmethod
+    def poll(cls, context):
+        return any(o.type == "MESH" for o in context.selected_objects)
+
+    def execute(self, context):
+        from mathutils import Vector
+
+        objs = [o for o in context.selected_objects if o.type == "MESH"]
+        if not objs:
+            return {"CANCELLED"}
+
+        prev_active = context.view_layer.objects.active
+        prev_mode = prev_active.mode if prev_active else "OBJECT"
+        if prev_active and prev_mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+        for obj in objs:
+            mw = obj.matrix_world
+            world_zs = [(mw @ Vector(corner)).z for corner in obj.bound_box]
+            min_z = min(world_zs)
+            # Shift mesh vertices so local min Z == 0, then move object world Z to min_z (or 0)
+            dz_local = 0.0
+            local_min_z = min(v.co.z for v in obj.data.vertices) if obj.data.vertices else 0.0
+            if abs(local_min_z) > 1e-6:
+                for v in obj.data.vertices:
+                    v.co.z -= local_min_z
+                obj.data.update()
+                obj.location.z = 0.0 if self.snap_to_z0 else min_z
+            elif self.snap_to_z0:
+                obj.location.z -= min_z
+
+        context.scene.tool_settings.transform_pivot_point = "INDIVIDUAL_ORIGINS"
+        if prev_active:
+            context.view_layer.objects.active = prev_active
+        self.report({"INFO"}, f"{len(objs)}개 오브젝트의 바닥 기준점을 Z=0에 고정하고 Individual Origins로 설정했습니다.")
+        return {"FINISHED"}
+
+
 class VIEW3D_PT_clean_stray_vertices(bpy.types.Panel):
     bl_label = "Clean Mesh & N-gons"
     bl_idname = "VIEW3D_PT_clean_stray_vertices"
@@ -276,6 +351,16 @@ class VIEW3D_PT_clean_stray_vertices(bpy.types.Panel):
         op_f.mode = "FIRST"
         op_l = r3.operator("mesh.ordered_merge_target", text="Merge Last")
         op_l.mode = "LAST"
+        col.separator()
+        col.label(text="Transform Ground Z=0:", icon="ORIENTATION_GLOBAL")
+        col.operator("object.set_ground_zero_pivot", text="바닥 Z=0 피벗 고정 (Cursor)", icon="PIVOT_CURSOR")
+        col.operator("object.origin_to_bottom_ground", text="각 오브젝트 바닥=Origin & Z=0", icon="PIVOT_INDIVIDUAL")
+
+
+def _draw_ground_pivot_header(self, context):
+    row = self.layout.row(align=True)
+    is_cur = getattr(context.scene.tool_settings, "transform_pivot_point", "") == "CURSOR" and abs(context.scene.cursor.location.z) < 1e-4
+    row.operator("object.set_ground_zero_pivot", text="Z=0", icon="PIVOT_CURSOR", depress=is_cur)
 
 
 classes = (
@@ -283,6 +368,8 @@ classes = (
     MESH_OT_ngons_to_quads_tris,
     MESH_OT_ordered_merge_target,
     VIEW3D_MT_ordered_merge_menu,
+    OBJECT_OT_set_ground_zero_pivot,
+    OBJECT_OT_origin_to_bottom_ground,
     VIEW3D_PT_clean_stray_vertices,
 )
 
@@ -290,6 +377,7 @@ classes = (
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
+    bpy.types.VIEW3D_HT_header.append(_draw_ground_pivot_header)
 
     wm = bpy.context.window_manager
     kc = wm.keyconfigs.addon if wm else None
@@ -321,6 +409,7 @@ def register():
 
 
 def unregister():
+    bpy.types.VIEW3D_HT_header.remove(_draw_ground_pivot_header)
     for km, kmi in addon_keymaps:
         km.keymap_items.remove(kmi)
     addon_keymaps.clear()
