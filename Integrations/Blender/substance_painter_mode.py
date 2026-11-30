@@ -316,39 +316,131 @@ class PAINT_OT_smart_uv_mask_from_selection(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _split_area(context, area, direction: str, factor: float):
+    """Split an area and return the newly created area."""
+    screen = context.window.screen
+    before = set(screen.areas)
+    with context.temp_override(window=context.window, area=area):
+        bpy.ops.screen.area_split(direction=direction, factor=factor)
+    after = set(screen.areas)
+    diff = list(after - before)
+    return diff[0] if diff else None
+
+
 def _setup_substance_workspace(context):
-    """Arrange Blender window into Substance Painter layout: 3D View (left) + 2D UV/Paint View (right)."""
-    screen = getattr(context, "screen", None)
-    if screen is None:
+    """Create or switch to the exact 6-pane Substance 3D Painter workspace layout."""
+    sp_ws_name = "Substance Painter"
+    cur_ws = context.window.workspace
+    if cur_ws and cur_ws.name != sp_ws_name:
+        context.scene["substance_prev_workspace"] = cur_ws.name
+
+    existing = bpy.data.workspaces.get(sp_ws_name)
+    if existing is not None:
+        context.window.workspace = existing
+        screen = context.window.screen
+        for a in screen.areas:
+            if a.type == "VIEW_3D":
+                for sp in a.spaces:
+                    if sp.type == "VIEW_3D":
+                        sp.shading.type = "MATERIAL"
+            a.tag_redraw()
         return
-    has_image_ed = any(a.type == "IMAGE_EDITOR" for a in screen.areas)
-    view3d = next((a for a in screen.areas if a.type == "VIEW_3D"), None)
-    if view3d is not None and not has_image_ed and not bpy.app.background:
+
+    if bpy.app.background:
+        return
+
+    try:
+        bpy.ops.workspace.duplicate()
+        new_ws = context.window.workspace
+        new_ws.name = sp_ws_name
+    except Exception:
+        return
+
+    screen = context.window.screen
+    # Collapse existing areas down to 1 clean canvas
+    guard = 0
+    while len(screen.areas) > 1 and guard < 20:
+        guard += 1
+        target = min(screen.areas, key=lambda a: a.width * a.height)
         try:
-            with context.temp_override(area=view3d):
-                bpy.ops.screen.area_split(direction="VERTICAL", factor=0.62)
-            # Newly split area is usually the second VIEW_3D
-            v3ds = [a for a in screen.areas if a.type == "VIEW_3D"]
-            if len(v3ds) >= 2:
-                v3ds[-1].type = "IMAGE_EDITOR"
-                for sp in v3ds[-1].spaces:
-                    if sp.type == "IMAGE_EDITOR":
-                        sp.mode = "PAINT"
+            with context.temp_override(window=context.window, area=target):
+                bpy.ops.screen.area_close()
+        except Exception:
+            break
+
+    if not screen.areas:
+        return
+
+    root = screen.areas[0]
+    root.ui_type = "VIEW_3D"
+
+    # 1) Split Left Column (18%) vs Main+Right (82%)
+    right_part = _split_area(context, root, "VERTICAL", 0.18)
+    left_top = root
+    if right_part is None:
+        return
+
+    # 2) Split Left Column into Brush Properties (top) & Asset Browser (bottom)
+    left_bottom = _split_area(context, left_top, "HORIZONTAL", 0.48)
+    try:
+        left_top.ui_type = "PROPERTIES"
+        for sp in left_top.spaces:
+            if sp.type == "PROPERTIES":
+                sp.context = "TOOL"
+    except Exception:
+        pass
+    if left_bottom is not None:
+        try:
+            left_bottom.ui_type = "ASSETS"
         except Exception:
             pass
 
-    for area in screen.areas:
-        if area.type == "VIEW_3D":
-            for sp in area.spaces:
-                if sp.type == "VIEW_3D":
-                    sp.shading.type = "MATERIAL"
-                    sp.show_region_ui = True
-            area.tag_redraw()
-        elif area.type == "IMAGE_EDITOR":
-            for sp in area.spaces:
-                if sp.type == "IMAGE_EDITOR" and getattr(sp, "mode", "") != "PAINT":
+    # 3) Split Main+Right into Center (76%) vs Right Column (24%)
+    right_col = _split_area(context, right_part, "VERTICAL", 0.76)
+    center_left = right_part
+
+    # 4) Split Center into 3D View (left 52%) + 2D UV/Paint View (right 48%)
+    center_right = _split_area(context, center_left, "VERTICAL", 0.52)
+    try:
+        center_left.ui_type = "VIEW_3D"
+        for sp in center_left.spaces:
+            if sp.type == "VIEW_3D":
+                sp.shading.type = "MATERIAL"
+                sp.show_region_ui = False
+                sp.show_region_toolbar = True
+    except Exception:
+        pass
+    if center_right is not None:
+        try:
+            center_right.ui_type = "IMAGE_EDITOR"
+            for sp in center_right.spaces:
+                if sp.type == "IMAGE_EDITOR":
                     sp.mode = "PAINT"
-            area.tag_redraw()
+                    sp.show_region_ui = False
+        except Exception:
+            pass
+
+    # 5) Split Right Column into Texture Set List / Material (top 38%) + Layer Stack (bottom 62%)
+    if right_col is not None:
+        right_bottom = _split_area(context, right_col, "HORIZONTAL", 0.62)
+        try:
+            right_col.ui_type = "PROPERTIES"
+            for sp in right_col.spaces:
+                if sp.type == "PROPERTIES":
+                    sp.context = "MATERIAL"
+        except Exception:
+            pass
+        if right_bottom is not None:
+            try:
+                right_bottom.ui_type = "ShaderNodeTree"
+                for sp in right_bottom.spaces:
+                    if sp.type == "NODE_EDITOR":
+                        sp.show_region_ui = True
+            except Exception:
+                pass
+
+    for a in screen.areas:
+        a.tag_redraw()
 
 
 class PAINT_OT_swap_mask_color(bpy.types.Operator):
@@ -396,6 +488,12 @@ class PAINT_OT_enter_substance_mode(bpy.types.Operator):
         scene.substance_painter_mode = entering
 
         if not entering:
+            prev_ws_name = scene.get("substance_prev_workspace", "")
+            if prev_ws_name and prev_ws_name in bpy.data.workspaces:
+                try:
+                    context.window.workspace = bpy.data.workspaces[prev_ws_name]
+                except Exception:
+                    pass
             obj = getattr(context, "active_object", None)
             if obj is not None and obj.mode != "OBJECT":
                 try:
