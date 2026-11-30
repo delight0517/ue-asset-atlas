@@ -181,11 +181,30 @@ fn check_github_update(force: bool) -> String {
         }
     }
 
+    let exe_path = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .replace('\'', "''");
     let ps = format!(
         "$r = Invoke-RestMethod -Uri '{GITHUB_LATEST_API}' -Headers @{{'User-Agent'='UEAssetAtlas'}} -TimeoutSec 8; \
          $tag = ($r.tag_name -replace '^v',''); \
-         $zip = ($r.assets | Where-Object {{ $_.name -like '*.zip' }} | Select-Object -First 1 -ExpandProperty browser_download_url); \
-         @{{ok=$true; current='{APP_VERSION}'; latest=$tag; has_update=($tag -ne '{APP_VERSION}' -and $tag -ne ''); download_url=$zip; release_url=$r.html_url; cached=$false}} | ConvertTo-Json -Compress"
+         $asset = ($r.assets | Where-Object {{ $_.name -like '*.zip' }} | Select-Object -First 1); \
+         $zip = if ($asset) {{ $asset.browser_download_url }} else {{ '' }}; \
+         $ts = if ($asset -and $asset.updated_at) {{ [string]$asset.updated_at }} else {{ '' }}; \
+         $instFile = Join-Path $env:LOCALAPPDATA 'UEAssetAtlas\\installed_release.json'; \
+         $instTs = ''; \
+         if (Test-Path $instFile) {{ try {{ $instTs = [string](Get-Content $instFile -Raw | ConvertFrom-Json).asset_ts }} catch {{}} }}; \
+         $newerPatch = $false; \
+         if ($ts -and $ts -ne $instTs) {{ \
+           if ($instTs) {{ $newerPatch = $true }} \
+           elseif ('{exe_path}' -and (Test-Path '{exe_path}')) {{ \
+             $exeUtc = (Get-Item '{exe_path}').LastWriteTimeUtc; \
+             $assetUtc = [DateTime]::Parse($ts).ToUniversalTime(); \
+             if ($assetUtc -gt $exeUtc.AddMinutes(2)) {{ $newerPatch = $true }} \
+           }} \
+         }}; \
+         $hasUpd = (($tag -ne '{APP_VERSION}' -and $tag -ne '') -or $newerPatch); \
+         @{{ok=$true; current='{APP_VERSION}'; latest=$tag; latest_ts=$ts; has_update=$hasUpd; download_url=$zip; release_url=$r.html_url; cached=$false}} | ConvertTo-Json -Compress"
     );
     match Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
         .args(["-NoProfile", "-Command", &ps])
@@ -234,7 +253,7 @@ fn pending_plugin_review_path() -> PathBuf {
     base.join("UEAssetAtlas").join("pending_plugin_review.json")
 }
 
-fn apply_github_update(download_url: &str, plugin_mode: &str) -> (bool, String) {
+fn apply_github_update(download_url: &str, plugin_mode: &str, asset_ts: &str) -> (bool, String) {
     let mut decoded = url_decode(download_url);
     if decoded.is_empty() {
         decoded = format!("https://github.com/delight0517/ue-asset-atlas/releases/download/v{APP_VERSION}/UE-Asset-Atlas-v{APP_VERSION}-Windows.zip");
@@ -265,6 +284,10 @@ fn apply_github_update(download_url: &str, plugin_mode: &str) -> (bool, String) 
          $inst = Join-Path $ext 'Installer\\Install-UEAssetAtlas.ps1'; \
          if (Test-Path $inst) {{ & $inst {inst_args} }}; \
          Remove-Item -Force $zip -EA SilentlyContinue; \
+         $stateDir = Join-Path $env:LOCALAPPDATA 'UEAssetAtlas'; \
+         New-Item -ItemType Directory -Force -Path $stateDir | Out-Null; \
+         @{{asset_ts='{asset_ts}'}} | ConvertTo-Json -Compress | Set-Content -Path (Join-Path $stateDir 'installed_release.json') -Encoding UTF8; \
+         Remove-Item -Force (Join-Path $stateDir 'update_cache.json') -EA SilentlyContinue; \
          $newExe = Join-Path $env:LOCALAPPDATA 'UEAssetAtlas\\App\\ue_asset_atlas.exe'; \
          if (Test-Path $newExe) {{ Start-Process -FilePath $newExe -WorkingDirectory (Split-Path -Parent $newExe) }}"
     );
@@ -566,7 +589,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
     if path_only == "/__api/apply_update" {
         let url = query_param(query, "url");
         let mode = query_param(query, "plugin_mode");
-        let (ok, msg) = apply_github_update(&url, &mode);
+        let ts = sanitize_arg(&query_param(query, "ts"));
+        let (ok, msg) = apply_github_update(&url, &mode, &ts);
         let body = format!("{{\"ok\":{ok},\"message\":\"{}\"}}", json_escape(&msg));
         write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
         return;
