@@ -16,14 +16,14 @@ from bpy.types import Operator, Panel, PropertyGroup
 from mathutils import Vector
 
 GROUP_COLORS = (
-    (0.83, 0.53, 0.31, 0.95),  # Spice Ochre
-    (0.18, 0.83, 0.75, 0.95),  # Cyan
-    (0.98, 0.44, 0.52, 0.95),  # Coral
-    (0.64, 0.90, 0.21, 0.95),  # Lime
-    (0.22, 0.74, 0.97, 0.95),  # Sky Blue
-    (0.75, 0.52, 0.99, 0.95),  # Violet
-    (0.98, 0.80, 0.08, 0.95),  # Gold
-    (0.20, 0.83, 0.60, 0.95),  # Emerald
+    (0.83, 0.53, 0.31, 0.45),  # Spice Ochre (soft)
+    (0.18, 0.83, 0.75, 0.45),  # Cyan (soft)
+    (0.98, 0.44, 0.52, 0.45),  # Coral (soft)
+    (0.64, 0.90, 0.21, 0.45),  # Lime (soft)
+    (0.22, 0.74, 0.97, 0.45),  # Sky Blue (soft)
+    (0.75, 0.52, 0.99, 0.45),  # Violet (soft)
+    (0.98, 0.80, 0.08, 0.45),  # Gold (soft)
+    (0.20, 0.83, 0.60, 0.45),  # Emerald (soft)
 )
 
 _BOX_EDGES = (
@@ -138,22 +138,39 @@ def _draw_texture_group_outlines():
         gpu.state.blend_set("NONE")
 
 
+def _on_outline_toggled(self, context):
+    global _cached_batches, _last_rebuild_sig
+    if not self.enabled:
+        _cached_batches.clear()
+        _last_rebuild_sig = None
+    wm = getattr(bpy.context, "window_manager", None)
+    if wm:
+        for win in wm.windows:
+            if not win.screen:
+                continue
+            for area in win.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+
+
 class TextureGroupOutlineSettings(PropertyGroup):
     enabled: BoolProperty(
         name="Show Texture Group Outlines",
         default=False,
+        update=_on_outline_toggled,
         description="Highlight objects sharing the same texture with matching colored outlines",
     )
     shared_only: BoolProperty(
         name="Shared Groups Only (2+)",
         default=False,
+        update=_on_outline_toggled,
         description="Only draw outlines when 2 or more objects share the same texture",
     )
     line_width: FloatProperty(
         name="Outline Thickness",
-        default=2.5,
+        default=1.5,
         min=1.0,
-        max=6.0,
+        max=4.0,
     )
 
 
