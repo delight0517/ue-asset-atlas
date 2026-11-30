@@ -1,7 +1,7 @@
 bl_info = {
     "name": "UE Asset Atlas Diamond Warp (Ctrl+T Cage)",
     "author": "UE Asset Atlas",
-    "version": (3, 0, 0),
+    "version": (3, 1, 0),
     "blender": (4, 0, 0),
     "location": "View3D > Sidebar > Asset Atlas / Ctrl+Alt+Shift+T",
     "description": "Photoshop Ctrl+T 4-edge/corner cage in Edit Mode with click-drag and G/S/R + axis/numeric control",
@@ -32,6 +32,20 @@ HANDLE_MAP = {
 }
 
 
+def _get_view3d_context(context):
+    """Always resolve the 3D Viewport's WINDOW region and RegionView3D even when invoked from UI N-panel."""
+    area = getattr(context, "area", None)
+    if area is None or area.type != "VIEW_3D":
+        screen = getattr(context, "screen", None)
+        if screen:
+            area = next((a for a in screen.areas if a.type == "VIEW_3D"), None)
+    if area is None:
+        return None, None, None
+    region = next((r for r in area.regions if r.type == "WINDOW"), None)
+    rv3d = area.spaces.active.region_3d if area.spaces.active else None
+    return area, region, rv3d
+
+
 def _get_basis_axes(context, obj, basis: str) -> tuple[Vector, Vector, Vector]:
     if basis == "X":
         return Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0)), Vector((1.0, 0.0, 0.0))
@@ -40,7 +54,7 @@ def _get_basis_axes(context, obj, basis: str) -> tuple[Vector, Vector, Vector]:
     if basis == "Z":
         return Vector((1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0))
 
-    rv3d = getattr(context, "region_data", None)
+    _area, _region, rv3d = _get_view3d_context(context)
     if rv3d is not None:
         inv_rot = obj.matrix_world.to_3x3().inverted_safe()
         view_inv = rv3d.view_matrix.inverted().to_3x3()
@@ -54,18 +68,24 @@ def _get_basis_axes(context, obj, basis: str) -> tuple[Vector, Vector, Vector]:
 
 
 def _apply_cage_to_mesh(
-    verts,
+    bm,
+    vert_indices: list[int],
     uv_params: list[tuple[float, float, float]],
     corners: dict[str, tuple[float, float]],
     u_axis: Vector,
     v_axis: Vector,
     w_axis: Vector,
 ):
+    bm.verts.ensure_lookup_table()
     bl = corners["BL"]
     br = corners["BR"]
     tr = corners["TR"]
     tl = corners["TL"]
-    for vert, (s, t, w) in zip(verts, uv_params):
+    num_verts = len(bm.verts)
+    for v_idx, (s, t, w) in zip(vert_indices, uv_params):
+        if v_idx >= num_verts:
+            continue
+        vert = bm.verts[v_idx]
         u_new = (
             bl[0] * (1.0 - s) * (1.0 - t)
             + br[0] * s * (1.0 - t)
@@ -96,54 +116,59 @@ def _draw_cage_overlay():
     if bpy.app.background or _cage_state is None:
         return
 
-    import gpu
-    from gpu_extras.batch import batch_for_shader
-
-    if _cached_shader is None:
-        _cached_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-
-    obj = _cage_state["obj"]
-    u_axis = _cage_state["u_axis"]
-    v_axis = _cage_state["v_axis"]
-    w_axis = _cage_state["w_axis"]
-    w_mid = _cage_state["w_mid"]
-    corners = _cage_state["corners"]
-    active = _cage_state["active_handle"]
-    mw = obj.matrix_world
-
-    def world_pt(name: str) -> Vector:
-        u_v, v_v = corners[name]
-        return mw @ (u_axis * u_v + v_axis * v_v + w_axis * w_mid)
-
-    pts = {k: world_pt(k) for k in ("BL", "BR", "TR", "TL")}
-    edges = (
-        ("TOP", pts["TL"], pts["TR"]),
-        ("BOTTOM", pts["BL"], pts["BR"]),
-        ("LEFT", pts["BL"], pts["TL"]),
-        ("RIGHT", pts["BR"], pts["TR"]),
-    )
-
-    gpu.state.blend_set("ALPHA")
-    _cached_shader.bind()
     try:
-        for edge_name, p0, p1 in edges:
-            is_act = active == edge_name
-            gpu.state.line_width_set(4.0 if is_act else 2.0)
-            _cached_shader.uniform_float("color", (1.0, 0.55, 0.15, 1.0) if is_act else (0.2, 0.85, 0.9, 0.9))
-            batch = batch_for_shader(_cached_shader, "LINES", {"pos": [p0, p1]})
-            batch.draw(_cached_shader)
+        obj = _cage_state["obj"]
+        if obj is None or obj.name not in bpy.data.objects:
+            return
 
-        # Draw corner handles
-        gpu.state.point_size_set(10.0)
-        for cname, pt in pts.items():
-            is_act = active == cname or cname in HANDLE_MAP.get(active, ())
-            _cached_shader.uniform_float("color", (1.0, 0.85, 0.2, 1.0) if is_act else (0.2, 0.95, 1.0, 1.0))
-            batch = batch_for_shader(_cached_shader, "POINTS", {"pos": [pt]})
-            batch.draw(_cached_shader)
-    finally:
-        gpu.state.point_size_set(1.0)
-        gpu.state.line_width_set(1.0)
-        gpu.state.blend_set("NONE")
+        import gpu
+        from gpu_extras.batch import batch_for_shader
+
+        if _cached_shader is None:
+            _cached_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+
+        u_axis = _cage_state["u_axis"]
+        v_axis = _cage_state["v_axis"]
+        w_axis = _cage_state["w_axis"]
+        w_mid = _cage_state["w_mid"]
+        corners = _cage_state["corners"]
+        active = _cage_state["active_handle"]
+        mw = obj.matrix_world
+
+        def world_pt(name: str) -> Vector:
+            u_v, v_v = corners[name]
+            return mw @ (u_axis * u_v + v_axis * v_v + w_axis * w_mid)
+
+        pts = {k: world_pt(k) for k in ("BL", "BR", "TR", "TL")}
+        edges = (
+            ("TOP", pts["TL"], pts["TR"]),
+            ("BOTTOM", pts["BL"], pts["BR"]),
+            ("LEFT", pts["BL"], pts["TL"]),
+            ("RIGHT", pts["BR"], pts["TR"]),
+        )
+
+        gpu.state.blend_set("ALPHA")
+        _cached_shader.bind()
+        try:
+            for edge_name, p0, p1 in edges:
+                is_act = active == edge_name
+                gpu.state.line_width_set(4.0 if is_act else 2.0)
+                _cached_shader.uniform_float("color", (1.0, 0.55, 0.15, 1.0) if is_act else (0.2, 0.85, 0.9, 0.9))
+                batch = batch_for_shader(_cached_shader, "LINES", {"pos": [p0, p1]})
+                batch.draw(_cached_shader)
+
+            gpu.state.point_size_set(10.0)
+            for cname, pt in pts.items():
+                is_act = active == cname or cname in HANDLE_MAP.get(active, ())
+                _cached_shader.uniform_float("color", (1.0, 0.85, 0.2, 1.0) if is_act else (0.2, 0.95, 1.0, 1.0))
+                batch = batch_for_shader(_cached_shader, "POINTS", {"pos": [pt]})
+                batch.draw(_cached_shader)
+        finally:
+            gpu.state.point_size_set(1.0)
+            gpu.state.line_width_set(1.0)
+            gpu.state.blend_set("NONE")
+    except Exception:
+        pass
 
 
 class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
@@ -159,7 +184,7 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             ("VIEW", "View (Screen)", "Deform relative to current 3D Viewport camera"),
             ("X", "X Face (YZ)", "Deform looking at X face"),
             ("Y", "Y Face (XZ)", "Deform looking at Y face"),
-            ("Z", "Z Face (XY)", "Deform looking at Z face"),
+            ("Z", "Z Face (XY)", "Deform looking from top Z face"),
         ],
         default="VIEW",
     )
@@ -168,6 +193,7 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
     bottom_scale: FloatProperty(name="Bottom Width", default=1.0, min=-2.0, max=4.0)
     bottom_skew: FloatProperty(name="Bottom Skew", default=0.0, min=-4.0, max=4.0)
 
+    _vert_indices = None
     _orig_coords = None
     _uv_params = None
     _u_axis = None
@@ -178,15 +204,21 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
     _corners = None
     _snapshot_corners = None
     _active_handle = "TOP"
-    _sub_mode = "IDLE"  # IDLE, DRAG, G, S, R
-    _axis_lock = None   # None, 'X', 'Y'
+    _sub_mode = "IDLE"
+    _axis_lock = None
     _num_buf = ""
     _start_mouse_2d = Vector((0.0, 0.0))
     _start_mouse_uv = (0.0, 0.0)
+    _view_area = None
 
     @classmethod
     def poll(cls, context):
         return context.mode == "EDIT_MESH" and context.edit_object is not None
+
+    def _safe_redraw(self, context):
+        area = self._view_area or getattr(context, "area", None)
+        if area:
+            area.tag_redraw()
 
     def _init_basis_from_orig(self, context):
         obj = context.edit_object
@@ -210,14 +242,21 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
         }
         self._corners = dict(self._init_corners)
 
-    def _sync_mesh_and_overlay(self, context):
+    def _sync_mesh_and_overlay(self, context, final_update: bool = False):
         obj = context.edit_object
-        bm = bmesh.from_edit_mesh(obj.data)
-        verts = [v for v in bm.verts if v.select]
-        if not verts or len(verts) != len(self._uv_params):
+        if obj is None:
             return
-        _apply_cage_to_mesh(verts, self._uv_params, self._corners, self._u_axis, self._v_axis, self._w_axis)
-        bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=False)
+        bm = bmesh.from_edit_mesh(obj.data)
+        _apply_cage_to_mesh(
+            bm,
+            self._vert_indices,
+            self._uv_params,
+            self._corners,
+            self._u_axis,
+            self._v_axis,
+            self._w_axis,
+        )
+        bmesh.update_edit_mesh(obj.data, loop_triangles=final_update, destructive=False)
         global _cage_state
         _cage_state = {
             "obj": obj,
@@ -229,11 +268,16 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             "active_handle": self._active_handle,
         }
 
+    def _mouse_to_window_2d(self, context, event) -> Vector:
+        area, region, _rv3d = _get_view3d_context(context)
+        if region:
+            return Vector((float(event.mouse_x - region.x), float(event.mouse_y - region.y)))
+        return Vector((float(event.mouse_region_x), float(event.mouse_region_y)))
+
     def _mouse_to_uv(self, context, mouse_xy: Vector) -> tuple[float, float]:
-        region = context.region
-        rv3d = context.region_data
+        _area, region, rv3d = _get_view3d_context(context)
         obj = context.edit_object
-        if region is None or rv3d is None:
+        if region is None or rv3d is None or obj is None:
             return (0.0, 0.0)
         ref_world = obj.matrix_world @ (self._w_axis * self._w_mid)
         pt_world = region_2d_to_location_3d(region, rv3d, mouse_xy, ref_world)
@@ -241,10 +285,9 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
         return (pt_local.dot(self._u_axis), pt_local.dot(self._v_axis))
 
     def _pick_handle(self, context, mouse_xy: Vector) -> str | None:
-        region = context.region
-        rv3d = context.region_data
+        _area, region, rv3d = _get_view3d_context(context)
         obj = context.edit_object
-        if region is None or rv3d is None:
+        if region is None or rv3d is None or obj is None:
             return None
         mw = obj.matrix_world
 
@@ -256,12 +299,12 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
                 pts_2d[k] = p2
 
         for k, p2 in pts_2d.items():
-            if (mouse_xy - p2).length <= 14.0:
+            if (mouse_xy - p2).length <= 16.0:
                 return k
 
         edge_pairs = (("TOP", "TL", "TR"), ("BOTTOM", "BL", "BR"), ("LEFT", "BL", "TL"), ("RIGHT", "BR", "TR"))
         best_edge = None
-        best_d = 14.0
+        best_d = 16.0
         for ename, c0, c1 in edge_pairs:
             if c0 in pts_2d and c1 in pts_2d:
                 d = _dist_point_to_segment_2d(mouse_xy, pts_2d[c0], pts_2d[c1])
@@ -271,12 +314,13 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
         return best_edge
 
     def _update_header(self, context):
-        if context.area:
+        area = self._view_area or getattr(context, "area", None)
+        if area:
             lock_txt = f" Lock:{self._axis_lock}" if self._axis_lock else ""
             num_txt = f" Val:{self._num_buf}" if self._num_buf else ""
-            context.area.header_text_set(
+            area.header_text_set(
                 f"[{self.basis}] Handle:{self._active_handle} Mode:{self._sub_mode}{lock_txt}{num_txt} | "
-                "Click/Drag Edge or Corner | G/S/R (+X/Y/Num) | V/X/Y/Z:Plane | Enter:Confirm | Esc:Cancel"
+                "Click/Drag Edge or Corner | G/S/R (+X/Y/Z/Num) | V/X/Y/Z:Plane | Enter:Confirm | Esc:Cancel"
             )
 
     def _apply_submode_delta(self, context, mouse_xy: Vector):
@@ -284,9 +328,16 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
         base = self._snapshot_corners
         new_c = dict(base)
 
-        # Compute pivot of selected handle corners
         pu = sum(base[k][0] for k in keys) / len(keys)
         pv = sum(base[k][1] for k in keys) / len(keys)
+
+        # Map X / Y / Z lock onto (u, v) plane cleanly
+        lock_u = self._axis_lock in {None, "X"}
+        lock_v = self._axis_lock in {None, "Y", "Z"}
+        if self._axis_lock == "X":
+            lock_v = False
+        elif self._axis_lock in {"Y", "Z"}:
+            lock_u = False
 
         if self._sub_mode in {"DRAG", "G"}:
             if self._num_buf:
@@ -294,16 +345,12 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
                     val = float(self._num_buf)
                 except ValueError:
                     val = 0.0
-                du = val if self._axis_lock in {None, "X"} else 0.0
-                dv = val if self._axis_lock == "Y" else 0.0
+                du = val if lock_u and not lock_v else (val if lock_u and lock_v else 0.0)
+                dv = val if lock_v and not lock_u else 0.0
             else:
                 cur_u, cur_v = self._mouse_to_uv(context, mouse_xy)
-                du = cur_u - self._start_mouse_uv[0]
-                dv = cur_v - self._start_mouse_uv[1]
-                if self._axis_lock == "X":
-                    dv = 0.0
-                elif self._axis_lock == "Y":
-                    du = 0.0
+                du = (cur_u - self._start_mouse_uv[0]) if lock_u else 0.0
+                dv = (cur_v - self._start_mouse_uv[1]) if lock_v else 0.0
             for k in keys:
                 new_c[k] = (base[k][0] + du, base[k][1] + dv)
 
@@ -316,8 +363,8 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             else:
                 d_px = (mouse_xy.x - self._start_mouse_2d.x) + (mouse_xy.y - self._start_mouse_2d.y)
                 scale = max(-2.0, 1.0 + d_px * 0.006)
-            sx = scale if self._axis_lock in {None, "X"} else 1.0
-            sy = scale if self._axis_lock in {None, "Y"} else 1.0
+            sx = scale if lock_u else 1.0
+            sy = scale if lock_v else 1.0
             for k in keys:
                 new_c[k] = (pu + (base[k][0] - pu) * sx, pv + (base[k][1] - pv) * sy)
 
@@ -336,7 +383,7 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
                 new_c[k] = (pu + dx * ca - dy * sa, pv + dx * sa + dy * ca)
 
         self._corners = new_c
-        self._sync_mesh_and_overlay(context)
+        self._sync_mesh_and_overlay(context, final_update=False)
 
     def invoke(self, context, event):
         global _draw_handle
@@ -347,13 +394,15 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             self.report({"WARNING"}, "Select vertices, edges, or faces in Edit Mode first.")
             return {"CANCELLED"}
 
+        self._view_area, _r, _rv = _get_view3d_context(context)
+        self._vert_indices = [v.index for v in verts]
         self._orig_coords = [v.co.copy() for v in verts]
         self._init_basis_from_orig(context)
         self._active_handle = "TOP"
         self._sub_mode = "IDLE"
         self._axis_lock = None
         self._num_buf = ""
-        self._sync_mesh_and_overlay(context)
+        self._sync_mesh_and_overlay(context, final_update=False)
         self._update_header(context)
 
         if not bpy.app.background and _draw_handle is None:
@@ -366,42 +415,69 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
         global _draw_handle, _cage_state
         _cage_state = None
         if _draw_handle is not None:
-            bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, "WINDOW")
+            try:
+                bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, "WINDOW")
+            except Exception:
+                pass
             _draw_handle = None
-        if context.area:
-            context.area.header_text_set(None)
-            context.area.tag_redraw()
+        area = self._view_area or getattr(context, "area", None)
+        if area:
+            try:
+                area.header_text_set(None)
+                area.tag_redraw()
+            except Exception:
+                pass
+
+    def _restore_original_mesh(self, context):
+        obj = context.edit_object
+        if obj is None or not self._vert_indices or not self._orig_coords:
+            return
+        bm = bmesh.from_edit_mesh(obj.data)
+        bm.verts.ensure_lookup_table()
+        num_verts = len(bm.verts)
+        for v_idx, co in zip(self._vert_indices, self._orig_coords):
+            if v_idx < num_verts:
+                bm.verts[v_idx].co = co
+        bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=False)
 
     def modal(self, context, event):
-        mouse_xy = Vector((event.mouse_region_x, event.mouse_region_y))
+        try:
+            return self._modal_inner(context, event)
+        except Exception as exc:
+            self._restore_original_mesh(context)
+            self._cleanup_modal(context)
+            self.report({"ERROR"}, f"Cage Warp recovered from error: {exc}")
+            return {"CANCELLED"}
 
-        # When actively transforming a handle (DRAG, G, S, R)
+    def _modal_inner(self, context, event):
+        mouse_xy = self._mouse_to_window_2d(context, event)
+
         if self._sub_mode != "IDLE":
             if event.type == "MOUSEMOVE" and not self._num_buf:
                 self._apply_submode_delta(context, mouse_xy)
                 self._update_header(context)
-                context.area.tag_redraw()
+                self._safe_redraw(context)
                 return {"RUNNING_MODAL"}
 
-            if event.type in {"X", "Y"} and event.value == "PRESS" and self._sub_mode in {"G", "S"}:
+            if event.type in {"X", "Y", "Z"} and event.value == "PRESS" and self._sub_mode in {"G", "S"}:
                 self._axis_lock = None if self._axis_lock == event.type else event.type
                 self._apply_submode_delta(context, mouse_xy)
                 self._update_header(context)
-                context.area.tag_redraw()
+                self._safe_redraw(context)
                 return {"RUNNING_MODAL"}
 
-            if event.value == "PRESS" and event.unicode in "0123456789.-":
+            if event.value == "PRESS" and event.unicode and event.unicode in "0123456789.-":
                 self._num_buf += event.unicode
                 self._apply_submode_delta(context, mouse_xy)
                 self._update_header(context)
-                context.area.tag_redraw()
+                self._safe_redraw(context)
                 return {"RUNNING_MODAL"}
 
             if event.type == "BACK_SPACE" and event.value == "PRESS":
                 self._num_buf = self._num_buf[:-1]
                 self._apply_submode_delta(context, mouse_xy)
                 self._update_header(context)
-                context.area.tag_redraw()
+                self._safe_redraw(context)
                 return {"RUNNING_MODAL"}
 
             if (
@@ -411,8 +487,9 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
                 self._sub_mode = "IDLE"
                 self._axis_lock = None
                 self._num_buf = ""
+                self._sync_mesh_and_overlay(context, final_update=True)
                 self._update_header(context)
-                context.area.tag_redraw()
+                self._safe_redraw(context)
                 return {"RUNNING_MODAL"}
 
             if event.type in {"RIGHTMOUSE", "ESC"} and event.value == "PRESS":
@@ -420,14 +497,13 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
                 self._sub_mode = "IDLE"
                 self._axis_lock = None
                 self._num_buf = ""
-                self._sync_mesh_and_overlay(context)
+                self._sync_mesh_and_overlay(context, final_update=False)
                 self._update_header(context)
-                context.area.tag_redraw()
+                self._safe_redraw(context)
                 return {"RUNNING_MODAL"}
 
             return {"RUNNING_MODAL"}
 
-        # IDLE mode: hover/click handles, or press G/S/R, or V/X/Y/Z, or Enter/Esc
         if event.type == "LEFTMOUSE" and event.value == "PRESS":
             hit = self._pick_handle(context, mouse_xy)
             if hit:
@@ -438,9 +514,9 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
                 self._sub_mode = "DRAG"
                 self._axis_lock = None
                 self._num_buf = ""
-                self._sync_mesh_and_overlay(context)
+                self._sync_mesh_and_overlay(context, final_update=False)
                 self._update_header(context)
-                context.area.tag_redraw()
+                self._safe_redraw(context)
                 return {"RUNNING_MODAL"}
             return {"PASS_THROUGH"}
 
@@ -452,36 +528,31 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             self._axis_lock = None
             self._num_buf = ""
             self._update_header(context)
-            context.area.tag_redraw()
+            self._safe_redraw(context)
             return {"RUNNING_MODAL"}
 
         if event.type in {"ONE", "TWO", "THREE", "FOUR"} and event.value == "PRESS":
             self._active_handle = {"ONE": "TOP", "TWO": "BOTTOM", "THREE": "LEFT", "FOUR": "RIGHT"}[event.type]
-            self._sync_mesh_and_overlay(context)
+            self._sync_mesh_and_overlay(context, final_update=False)
             self._update_header(context)
-            context.area.tag_redraw()
+            self._safe_redraw(context)
             return {"RUNNING_MODAL"}
 
         if event.type in {"X", "Y", "Z", "V"} and event.value == "PRESS":
             self.basis = "VIEW" if event.type == "V" else event.type
             self._init_basis_from_orig(context)
-            self._sync_mesh_and_overlay(context)
+            self._sync_mesh_and_overlay(context, final_update=False)
             self._update_header(context)
-            context.area.tag_redraw()
+            self._safe_redraw(context)
             return {"RUNNING_MODAL"}
 
         if event.type in {"RET", "NUMPAD_ENTER", "SPACE"} and event.value == "PRESS":
+            self._sync_mesh_and_overlay(context, final_update=True)
             self._cleanup_modal(context)
             return {"FINISHED"}
 
         if event.type in {"RIGHTMOUSE", "ESC"} and event.value == "PRESS":
-            obj = context.edit_object
-            bm = bmesh.from_edit_mesh(obj.data)
-            verts = [v for v in bm.verts if v.select]
-            if self._orig_coords and len(verts) == len(self._orig_coords):
-                for vert, co in zip(verts, self._orig_coords):
-                    vert.co = co
-                bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=False)
+            self._restore_original_mesh(context)
             self._cleanup_modal(context)
             return {"CANCELLED"}
 
@@ -495,10 +566,11 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             self.report({"WARNING"}, "Select vertices, edges, or faces in Edit Mode first.")
             return {"CANCELLED"}
 
-        if self._corners and self._uv_params and len(verts) == len(self._uv_params):
-            self._sync_mesh_and_overlay(context)
+        if self._corners and self._uv_params and self._vert_indices and len(verts) == len(self._vert_indices):
+            self._sync_mesh_and_overlay(context, final_update=True)
             return {"FINISHED"}
 
+        self._vert_indices = [v.index for v in verts]
         self._orig_coords = [v.co.copy() for v in verts]
         self._init_basis_from_orig(context)
         u_min, v_min = self._init_corners["BL"]
@@ -511,7 +583,7 @@ class MESH_OT_atlas_diamond_warp(bpy.types.Operator):
             "TR": (u_c + half_u * self.top_scale + self.top_skew * half_u, v_max),
             "TL": (u_c - half_u * self.top_scale + self.top_skew * half_u, v_max),
         }
-        self._sync_mesh_and_overlay(context)
+        self._sync_mesh_and_overlay(context, final_update=True)
         return {"FINISHED"}
 
 
