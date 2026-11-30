@@ -16,6 +16,8 @@ use wry::WebViewBuilder;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const PORT: u16 = 4178;
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const GITHUB_LATEST_API: &str = "https://api.github.com/repos/delight0517/ue-asset-atlas/releases/latest";
 
 struct AppState {
     repo_root: PathBuf,
@@ -140,6 +142,75 @@ fn run_install_plugins(repo_root: &Path) -> (bool, String) {
     }
 }
 
+fn check_github_update() -> String {
+    let ps = format!(
+        "$r = Invoke-RestMethod -Uri '{GITHUB_LATEST_API}' -Headers @{{'User-Agent'='UEAssetAtlas'}} -TimeoutSec 8; \
+         $tag = ($r.tag_name -replace '^v',''); \
+         $zip = ($r.assets | Where-Object {{ $_.name -like '*.zip' }} | Select-Object -First 1 -ExpandProperty browser_download_url); \
+         @{{ok=$true; current='{APP_VERSION}'; latest=$tag; has_update=($tag -ne '{APP_VERSION}' -and $tag -ne ''); download_url=$zip; release_url=$r.html_url}} | ConvertTo-Json -Compress"
+    );
+    match Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+        .args(["-NoProfile", "-Command", &ps])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if txt.starts_with('{') {
+                return txt;
+            }
+            format!("{{\"ok\":false,\"current\":\"{APP_VERSION}\",\"has_update\":false}}")
+        }
+        _ => format!("{{\"ok\":false,\"current\":\"{APP_VERSION}\",\"has_update\":false}}"),
+    }
+}
+
+fn url_decode(s: &str) -> String {
+    let mut out = Vec::with_capacity(s.len());
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(hex) = std::str::from_utf8(&b[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn apply_github_update(download_url: &str) -> (bool, String) {
+    let decoded = url_decode(download_url);
+    if !decoded.starts_with("https://github.com/delight0517/ue-asset-atlas/") {
+        return (false, "허용되지 않은 업데이트 URL입니다.".to_string());
+    }
+    let ps = format!(
+        "$zip = Join-Path $env:TEMP 'UE-Asset-Atlas-Update.zip'; \
+         $ext = Join-Path $env:TEMP 'UE-Asset-Atlas-Update'; \
+         if (Test-Path $ext) {{ Remove-Item -Recurse -Force $ext }}; \
+         Invoke-WebRequest -Uri '{decoded}' -OutFile $zip -UseBasicParsing; \
+         Expand-Archive -Path $zip -DestinationPath $ext -Force; \
+         $inst = Join-Path $ext 'Installer\\Install-UEAssetAtlas.ps1'; \
+         if (Test-Path $inst) {{ & $inst }}; \
+         Remove-Item -Force $zip -EA SilentlyContinue"
+    );
+    match Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        Ok(out) if out.status.success() => (true, "최신 버전 업데이트 설치 완료! 앱을 다시 열어주세요.".to_string()),
+        Ok(out) => (false, format!("업데이트 실패: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        Err(e) => (false, format!("업데이트 오류: {e}")),
+    }
+}
+
 fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
     let mut buf = [0u8; 8192];
     let n = match stream.read(&mut buf) {
@@ -162,6 +233,20 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
     if path_only == "/__api/launch_ocean" {
         let quality = if query.contains("High") { "High" } else { "Low" };
         let (ok, msg) = spawn_unreal_ocean(&state, quality);
+        let body = format!("{{\"ok\":{ok},\"message\":\"{}\"}}", json_escape(&msg));
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/check_update" {
+        let body = check_github_update();
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/apply_update" {
+        let url = query.strip_prefix("url=").unwrap_or("");
+        let (ok, msg) = apply_github_update(url);
         let body = format!("{{\"ok\":{ok},\"message\":\"{}\"}}", json_escape(&msg));
         write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
         return;
