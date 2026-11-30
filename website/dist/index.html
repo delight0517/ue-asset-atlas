@@ -30,7 +30,7 @@
         <div class="eyebrow"><span class="status-dot"></span> UNREAL ASSET ARCHIVE · OPEN SOURCE</div>
         <h1>Shared 3D work.<br><span>One place to find it.</span></h1>
         <p class="hero-lede">A lightweight Unreal archive that keeps models, source files, materials, and next steps connected—without scattering copies across projects.</p>
-        <div class="hero-actions"><a id="download-installer-btn" class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-Setup-v1.0.0.exe">⬇️ Windows 인스톨러 다운로드 (.exe)</a><button id="launch-ocean-btn" class="button button-primary" type="button" hidden>🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 튜토리얼 보기 <span aria-hidden="true">↓</span></a><button id="check-update-btn" class="button button-quiet" type="button" hidden>🔄 업데이트 확인 (v1.0.0)</button><button id="apply-update-btn" class="button button-primary" type="button" hidden>⬇️ 새 버전 받기</button></div>
+        <div class="hero-actions"><a id="download-installer-btn" class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-Setup-v1.0.0.exe">⬇️ Windows 인스톨러 다운로드 (.exe)</a><button id="launch-ocean-btn" class="button button-primary" type="button" hidden>🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 튜토리얼 보기 <span aria-hidden="true">↓</span></a><button id="check-update-btn" class="button button-quiet" type="button" hidden>🔄 업데이트 확인 (v1.0.0)</button><select id="update-plugin-mode" hidden style="padding:8px 10px;border-radius:10px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.45);font-size:13px;"><option value="selective">업데이트 시: 신규 플러그인 선택 ON</option><option value="all">업데이트 시: 신규 포함 전부 자동 ON</option></select><button id="apply-update-btn" class="button button-primary" type="button" hidden>⬇️ 새 버전 받기</button></div>
         <div class="hero-facts"><span><b>UE 5.8</b> current target</span><span><b>Local first</b> project data</span><span><b>MIT</b> source license</span></div>
       </div>
       <div class="hero-demo" aria-label="Interactive 3D preview of a shared asset archive">
@@ -57,9 +57,25 @@
       <div class="setup-grid">
         <article class="setup-step">
           <span>01</span>
-          <h3>최초 1회 플러그인 연결 · One-Time Setup</h3>
-          <p>버튼 한 번으로 Blender(Export/Import/Seam/컬러 아웃라인)와 섭페 Live Link 플러그인을 자동 설치·활성화합니다.<br><small style="opacity:0.78;">EN: Click once to install &amp; enable all Blender addons and the Substance Painter Live Link plugin.</small></p>
-          <button id="install-dcc-btn" class="button button-primary" type="button" style="margin-top:10px;width:100%;">🔌 Blender 추가 기능 원클릭 설치</button>
+          <h3>최초 1회 플러그인 연결 · Plugin Manager</h3>
+          <p>원하는 Blender 애드온만 골라서 설치·활성화하거나 전체를 한 번에 설치할 수 있습니다.</p>
+          <div id="pending-update-banner" hidden style="padding:8px 10px;margin:6px 0;border-radius:8px;background:rgba(212,136,78,0.18);border:1px solid #d4884e;font-size:12.5px;text-align:left;">✨ <b>업데이트 완료!</b> 새로 추가·업데이트된 플러그인을 아래에서 골라 <b>✅ 선택 설치/활성화</b>하거나 <b>📦 전체 일괄 설치</b>를 누르세요.</div>
+          <div id="plugin-checklist" style="display:grid;grid-template-columns:1fr;gap:4px;margin:8px 0;font-size:13px;text-align:left;">
+            <label><input type="checkbox" value="substance_painter_export" checked> Blender ↔ Painter 브릿지 (Export/Import/Drop)</label>
+            <label><input type="checkbox" value="uv_seam_autobake" checked> Seam 자동 재언랩 &amp; 아틀라스 1장 베이킹</label>
+            <label><input type="checkbox" value="texture_group_outline" checked> 같은 텍스처 컬러 아웃라인</label>
+            <label><input type="checkbox" value="diamond_face_transform" checked> 포토샵 Ctrl+T 4변 케이지 변형</label>
+            <label><input type="checkbox" value="plane_sweep_select" checked> 평면 스윕 선택 (Plane Sweep Select)</label>
+            <label><input type="checkbox" value="clean_stray_vertices" checked> 쓸데없는 점 정리 &amp; N-gon 3~4각형 변환</label>
+            <label><input type="checkbox" value="blend_drop_importer" checked> .blend 드래그 앤 드롭 폴더 임포트</label>
+            <label><input type="checkbox" value="auto_uv_texture_preview" checked> UV Editor 선택 오브젝트 텍스처 자동 표시</label>
+            <label><input type="checkbox" value="select_holes_4key" checked> Edit Mode 4키 구멍(Hole) 선택 (3ds Max Border)</label>
+            <label><input type="checkbox" value="ucupaint" checked> UCupaint (섭페식 PBR 레이어·마스크)</label>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <button id="install-dcc-btn" class="button button-primary" type="button" style="flex:1;">✅ 선택 설치/활성화</button>
+            <button id="install-all-dcc-btn" class="button button-quiet" type="button" style="flex:1;">📦 전체 일괄 설치</button>
+          </div>
           <small id="install-dcc-status" style="display:block;margin-top:8px;opacity:0.9;"></small>
         </article>
         <article class="setup-step">
@@ -103,6 +119,35 @@
         <span class="callout-symbol">★</span>
         <p><b>팁:</b> 블렌더에서 <b>N 키</b>를 누르면 우측에 <b>Seam &amp; Painter</b> 탭이 열립니다. 모든 버튼과 단축키 안내가 한곳에 모여 있어 메뉴를 찾아다닐 필요가 없습니다.</p>
       </div>
+
+      <article id="blender-profile-sync" class="setup-step" style="margin-top:20px;width:100%;">
+        <span>SYNC</span>
+        <h3>내 블렌더 커스텀 플러그인 전체 Export · 다른 PC 바로 적용 (AI 호환성 분석)</h3>
+        <p>현재 PC의 Blender에 설치된 커스텀 애드온·익스텐션·설정을 하나의 <code>.zip</code> 번들로 내보내고, 다른 PC의 <b>UE Asset Atlas</b> 앱에서 파일을 선택해 한 번에 설치·활성화합니다.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0;">
+          <button id="bp-scan-btn" class="button button-primary" type="button">🔍 내 블렌더 스캔</button>
+          <select id="bp-version" style="padding:8px 12px;border-radius:8px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.4);font-size:13px;">
+            <option value="">자동 감지</option>
+          </select>
+          <button id="bp-toggle-all-btn" class="button button-quiet" type="button">☑️ 전체 선택/해제</button>
+          <label style="font-size:13px;display:inline-flex;align-items:center;gap:6px;margin-left:auto;">
+            <input id="bp-include-cfg" type="checkbox" checked> 환경설정(userpref·프리셋) 포함
+          </label>
+        </div>
+        <div id="bp-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px;max-height:220px;overflow:auto;padding:10px;border-radius:10px;background:rgba(24,21,18,0.65);border:1px solid rgba(212,136,78,0.25);font-size:12.5px;text-align:left;">
+          <span style="opacity:0.75;">앱 실행 후 <b>내 블렌더 스캔</b>을 누르면 커스텀 애드온과 익스텐션 목록이 표시됩니다.</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+          <button id="bp-export-btn" class="button button-primary" type="button">📤 선택 항목 Export (.zip)</button>
+          <button id="bp-ai-btn" class="button button-quiet" type="button">🤖 AI 호환성 분석</button>
+          <button id="bp-open-folder-btn" class="button button-quiet" type="button">📁 번들 폴더 열기</button>
+          <label class="button button-primary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin-left:auto;">
+            📥 .zip 번들 바로 적용
+            <input id="bp-import-file" type="file" accept=".zip" style="display:none;">
+          </label>
+        </div>
+        <pre id="bp-status" style="margin-top:10px;padding:10px;border-radius:8px;background:rgba(24,21,18,0.8);border:1px solid rgba(212,136,78,0.2);font-size:12.5px;white-space:pre-wrap;display:none;text-align:left;color:#f5efe6;"></pre>
+      </article>
     </section>
 
     <section id="how" class="section shell">
@@ -157,10 +202,18 @@
       const status = document.getElementById("install-dcc-status");
       const oceanBtn = document.getElementById("launch-ocean-btn");
       const chkUpdInit = document.getElementById("check-update-btn");
+      const updPluginMode = document.getElementById("update-plugin-mode");
+      const pendingBanner = document.getElementById("pending-update-banner");
       if (isLocalApp) {
         if (dlBtn) dlBtn.hidden = true;
         if (oceanBtn) oceanBtn.hidden = false;
         if (chkUpdInit) chkUpdInit.hidden = false;
+        if (updPluginMode) updPluginMode.hidden = false;
+        fetch("/__api/pending_plugin_review").then(r => r.json()).then(d => {
+          if (d && d.pending && pendingBanner) {
+            pendingBanner.hidden = false;
+          }
+        }).catch(() => {});
       }
       if (oceanBtn) {
         oceanBtn.addEventListener("click", async () => {
@@ -180,27 +233,49 @@
           }
         });
       }
-      if (!btn || !status) return;
-      btn.addEventListener("click", async () => {
-        btn.disabled = true;
-        btn.textContent = "⏳ 플러그인 연결 중...";
+      const allBtn = document.getElementById("install-all-dcc-btn");
+      async function runPluginInstall(pluginsCsv, triggerBtn, origLabel) {
+        if (!status) return;
+        triggerBtn.disabled = true;
+        triggerBtn.textContent = "⏳ 설치·활성화 중...";
         status.textContent = "";
         try {
           let res;
           if (window.pywebview && window.pywebview.api && window.pywebview.api.install_dcc_bridges) {
             res = await window.pywebview.api.install_dcc_bridges();
           } else {
-            const r = await fetch("/__api/install_plugins");
+            const url = "/__api/install_plugins" + (pluginsCsv ? "?plugins=" + encodeURIComponent(pluginsCsv) : "");
+            const r = await fetch(url);
             res = await r.json();
           }
           status.textContent = (res && res.ok ? "✅ " : "❌ ") + (res && res.message ? res.message : "완료");
+          if (res && res.ok) {
+            if (pendingBanner) pendingBanner.hidden = true;
+            fetch("/__api/pending_plugin_review?clear=1").catch(() => {});
+          }
         } catch (err) {
           status.textContent = "❌ 오류: " + err;
         } finally {
-          btn.disabled = false;
-          btn.textContent = "🔌 Blender 추가 기능 원클릭 설치";
+          triggerBtn.disabled = false;
+          triggerBtn.textContent = origLabel;
         }
-      });
+      }
+      if (btn && status) {
+        btn.addEventListener("click", () => {
+          const checked = Array.from(document.querySelectorAll("#plugin-checklist input[type=checkbox]:checked")).map(el => el.value);
+          if (!checked.length) {
+            status.textContent = "⚠️ 설치할 플러그인을 1개 이상 선택하세요.";
+            return;
+          }
+          runPluginInstall(checked.join(","), btn, "✅ 선택 설치/활성화");
+        });
+      }
+      if (allBtn && status) {
+        allBtn.addEventListener("click", () => {
+          document.querySelectorAll("#plugin-checklist input[type=checkbox]").forEach(el => { el.checked = true; });
+          runPluginInstall("all", allBtn, "📦 전체 일괄 설치");
+        });
+      }
 
       const chkUpd = document.getElementById("check-update-btn");
       const appUpd = document.getElementById("apply-update-btn");
@@ -209,7 +284,7 @@
         if (!chkUpd) return;
         if (manual) chkUpd.textContent = "⏳ 확인 중...";
         try {
-          const r = await fetch("/__api/check_update");
+          const r = await fetch("/__api/check_update" + (manual ? "?force=1" : ""));
           const d = await r.json();
           if (d && d.ok) {
             if (d.has_update && d.download_url) {
@@ -232,6 +307,7 @@
       if (chkUpd) {
         chkUpd.addEventListener("click", () => runUpdateCheck(true));
         runUpdateCheck(false);
+        setInterval(() => runUpdateCheck(false), 6 * 3600 * 1000);
       }
       if (appUpd) {
         appUpd.addEventListener("click", async () => {
@@ -239,7 +315,8 @@
           appUpd.disabled = true;
           appUpd.textContent = "⏳ 다운로드 & 설치 중...";
           try {
-            const r = await fetch("/__api/apply_update?url=" + encodeURIComponent(latestZipUrl));
+            const pMode = updPluginMode ? updPluginMode.value : "selective";
+            const r = await fetch("/__api/apply_update?url=" + encodeURIComponent(latestZipUrl) + "&plugin_mode=" + encodeURIComponent(pMode));
             const d = await r.json();
             appUpd.textContent = (d && d.ok ? "✅ " : "❌ ") + (d && d.message ? d.message : "완료");
           } catch (err) {
@@ -249,6 +326,156 @@
           }
         });
       }
+
+      // Blender Custom Profile Export & Import
+      const bpScanBtn = document.getElementById("bp-scan-btn");
+      const bpVerSel = document.getElementById("bp-version");
+      const bpToggleBtn = document.getElementById("bp-toggle-all-btn");
+      const bpList = document.getElementById("bp-list");
+      const bpExportBtn = document.getElementById("bp-export-btn");
+      const bpAiBtn = document.getElementById("bp-ai-btn");
+      const bpFolderBtn = document.getElementById("bp-open-folder-btn");
+      const bpImportInput = document.getElementById("bp-import-file");
+      const bpIncludeCfg = document.getElementById("bp-include-cfg");
+      const bpStatus = document.getElementById("bp-status");
+
+      function showBpStatus(txt) {
+        if (!bpStatus) return;
+        bpStatus.style.display = "block";
+        bpStatus.textContent = txt;
+      }
+
+      function getSelectedBpKeys() {
+        return Array.from(document.querySelectorAll("#bp-list input[type=checkbox]:checked")).map(el => el.value);
+      }
+
+      async function scanBlenderProfile() {
+        if (!bpList || !isLocalApp) return;
+        if (bpScanBtn) { bpScanBtn.disabled = true; bpScanBtn.textContent = "⏳ 스캔 중..."; }
+        try {
+          const ver = bpVerSel ? bpVerSel.value : "";
+          const q = ver ? "?version=" + encodeURIComponent(ver) : "";
+          const r = await fetch("/__api/blender_profile/scan" + q);
+          const d = await r.json();
+          if (!d || !d.ok) {
+            showBpStatus("❌ 스캔 실패: " + (d && d.message ? d.message : "알 수 없는 오류"));
+            return;
+          }
+          if (bpVerSel && Array.isArray(d.versions) && d.versions.length) {
+            const prev = d.version || "";
+            bpVerSel.innerHTML = d.versions.map(v => `<option value="${v}" ${v === prev ? "selected" : ""}>Blender ${v}</option>`).join("");
+          }
+          const items = Array.isArray(d.items) ? d.items : [];
+          if (!items.length) {
+            bpList.innerHTML = `<span style="opacity:0.8;">Blender ${d.version || ""}에 설치된 커스텀 애드온/익스텐션이 없습니다.</span>`;
+          } else {
+            bpList.innerHTML = items.map(it => {
+              const tag = it.kind === "extension" ? "EXT" : "ADDON";
+              const verTxt = it.version ? `v${it.version}` : "";
+              return `<label style="display:flex;align-items:flex-start;gap:6px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,0.03);cursor:pointer;">
+                <input type="checkbox" value="${it.key}" checked style="margin-top:3px;">
+                <span><b>${it.name}</b> <small style="opacity:0.7;">[${tag} ${verTxt} · ${it.size_kb}KB]</small></span>
+              </label>`;
+            }).join("");
+          }
+          showBpStatus(`✅ Blender ${d.version} 스캔 완료: 커스텀 항목 ${items.length}개 발견 (userpref=${d.has_userpref ? "있음" : "없음"})`);
+        } catch (err) {
+          showBpStatus("❌ 스캔 오류: " + err);
+        } finally {
+          if (bpScanBtn) { bpScanBtn.disabled = false; bpScanBtn.textContent = "🔍 내 블렌더 스캔"; }
+        }
+      }
+
+      if (bpScanBtn) bpScanBtn.addEventListener("click", scanBlenderProfile);
+      if (bpVerSel) bpVerSel.addEventListener("change", scanBlenderProfile);
+      if (bpToggleBtn) {
+        bpToggleBtn.addEventListener("click", () => {
+          const boxes = Array.from(document.querySelectorAll("#bp-list input[type=checkbox]"));
+          const allChecked = boxes.length > 0 && boxes.every(b => b.checked);
+          boxes.forEach(b => { b.checked = !allChecked; });
+        });
+      }
+      if (bpExportBtn) {
+        bpExportBtn.addEventListener("click", async () => {
+          const keys = getSelectedBpKeys();
+          if (!keys.length) { showBpStatus("⚠️ Export할 플러그인을 1개 이상 선택하세요."); return; }
+          bpExportBtn.disabled = true;
+          bpExportBtn.textContent = "⏳ 번들 생성 중...";
+          try {
+            const ver = bpVerSel ? bpVerSel.value : "";
+            const cfg = bpIncludeCfg ? bpIncludeCfg.checked : true;
+            const url = `/__api/blender_profile/export?version=${encodeURIComponent(ver)}&items=${encodeURIComponent(keys.join(","))}&config=${cfg}`;
+            const r = await fetch(url);
+            const d = await r.json();
+            if (d && d.ok) {
+              showBpStatus(`✅ Export 완료! (${d.count}개 항목, ${d.size_kb} KB)\n📦 저장 위치: ${d.out_path}\n🤖 분석(${d.ai_model}):\n${d.analysis}`);
+            } else {
+              showBpStatus("❌ Export 실패: " + (d && d.message ? d.message : "오류"));
+            }
+          } catch (err) {
+            showBpStatus("❌ Export 오류: " + err);
+          } finally {
+            bpExportBtn.disabled = false;
+            bpExportBtn.textContent = "📤 선택 항목 Export (.zip)";
+          }
+        });
+      }
+      if (bpAiBtn) {
+        bpAiBtn.addEventListener("click", async () => {
+          const keys = getSelectedBpKeys();
+          bpAiBtn.disabled = true;
+          bpAiBtn.textContent = "⏳ AI 분석 중...";
+          try {
+            const ver = bpVerSel ? bpVerSel.value : "";
+            const url = `/__api/blender_profile/ai_analyze?version=${encodeURIComponent(ver)}&items=${encodeURIComponent(keys.join(","))}`;
+            const r = await fetch(url);
+            const d = await r.json();
+            if (d && d.ok) {
+              showBpStatus(`🤖 AI 호환성 분석 (${d.model}, 대상 ${d.count}개):\n${d.analysis}`);
+            } else {
+              showBpStatus("❌ 분석 실패: " + (d && d.message ? d.message : "오류"));
+            }
+          } catch (err) {
+            showBpStatus("❌ 분석 오류: " + err);
+          } finally {
+            bpAiBtn.disabled = false;
+            bpAiBtn.textContent = "🤖 AI 호환성 분석";
+          }
+        });
+      }
+      if (bpFolderBtn) {
+        bpFolderBtn.addEventListener("click", () => { fetch("/__api/blender_profile/open_folder"); });
+      }
+      if (bpImportInput) {
+        bpImportInput.addEventListener("change", async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          showBpStatus(`⏳ '${file.name}' 번들 적용 및 Blender 자동 활성화 중...`);
+          try {
+            const ver = bpVerSel ? bpVerSel.value : "";
+            const cfg = bpIncludeCfg ? bpIncludeCfg.checked : true;
+            const buf = await file.arrayBuffer();
+            const r = await fetch(`/__api/blender_profile/import?version=${encodeURIComponent(ver)}&config=${cfg}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/octet-stream" },
+              body: buf
+            });
+            const d = await r.json();
+            if (d && d.ok) {
+              const summary = d.ai_summary ? `\n🤖 번들 요약:\n${d.ai_summary}` : "";
+              showBpStatus(`✅ Blender ${d.target_version}에 ${d.applied_count}개 플러그인 적용 완료! (자동 활성화: ${d.auto_enabled ? "성공" : "수동 확인"})\n적용 목록: ${(d.applied || []).join(", ")}${summary}`);
+              scanBlenderProfile();
+            } else {
+              showBpStatus("❌ 적용 실패: " + (d && d.message ? d.message : "오류"));
+            }
+          } catch (err) {
+            showBpStatus("❌ 적용 오류: " + err);
+          } finally {
+            bpImportInput.value = "";
+          }
+        });
+      }
+      if (isLocalApp) { scanBlenderProfile(); }
     })();
   </script>
 </body>

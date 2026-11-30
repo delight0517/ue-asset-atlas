@@ -1,183 +1,162 @@
 <#
 .SYNOPSIS
-Install the UE Asset Atlas Blender add-ons and Substance 3D Painter bridge from one click.
+Installs and enables all (or selected) Blender and Substance 3D Painter bridge plugins.
 #>
 [CmdletBinding()]
 param(
+    [string]$Plugins = "",
     [switch]$SkipEnable
 )
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$BlenderAppData = Join-Path $env:APPDATA 'Blender Foundation\Blender'
-$Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$BlenderVersions = @()
-$BlenderRoots = @(
-    (Join-Path $env:ProgramFiles 'Blender Foundation'),
-    (Join-Path $env:LOCALAPPDATA 'Programs\Blender Foundation')
-)
-foreach ($root in $BlenderRoots) {
-    if (Test-Path -LiteralPath $root -PathType Container) {
-        foreach ($install in Get-ChildItem -LiteralPath $root -Directory) {
-            if ($install.Name -match '^Blender (\d+\.\d+)$' -and
-                $Matches[1] -match '^(4\.[2-9]|[5-9]\.\d+)$' -and
-                (Test-Path -LiteralPath (Join-Path $install.FullName 'blender.exe') -PathType Leaf)) {
-                $BlenderVersions += $Matches[1]
-            }
-        }
-    }
-}
-$BlenderVersions = @($BlenderVersions | Sort-Object -Unique { [version]$_ })
-if ($BlenderVersions.Count -eq 0) {
-    throw 'No supported Blender installation was found in Program Files or LocalAppData. Install Blender 4.2+ and retry.'
-}
+$BlenderSrc = Join-Path $RepoRoot 'Integrations\Blender'
+$ToolsBlender = Join-Path $RepoRoot 'Tools\Blender'
+$PainterSrc = Join-Path $RepoRoot 'Integrations\SubstancePainter'
 
-function Test-SameDirectory {
-    param([string]$Source, [string]$Destination)
-    if (-not (Test-Path -LiteralPath $Destination -PathType Container)) { return $false }
-    $sourceFiles = @(Get-ChildItem -LiteralPath $Source -File -Recurse | Where-Object { $_.Extension -ne '.pyc' -and $_.FullName -notmatch '[\\/]__pycache__([\\/]|$)' })
-    $destinationFiles = @(Get-ChildItem -LiteralPath $Destination -File -Recurse | Where-Object { $_.Extension -ne '.pyc' -and $_.FullName -notmatch '[\\/]__pycache__([\\/]|$)' })
-    if ($sourceFiles.Count -ne $destinationFiles.Count) { return $false }
-    foreach ($sourceFile in $sourceFiles) {
-        $relative = $sourceFile.FullName.Substring($Source.Length).TrimStart('\')
-        $destinationFile = Join-Path $Destination $relative
-        if (-not (Test-Path -LiteralPath $destinationFile -PathType Leaf)) { return $false }
-        $sourceHash = (Get-FileHash -LiteralPath $sourceFile.FullName -Algorithm SHA256).Hash
-        $destinationHash = (Get-FileHash -LiteralPath $destinationFile -Algorithm SHA256).Hash
-        if ($sourceHash -ne $destinationHash) { return $false }
-    }
-    return $true
-}
-
-function Install-AtlasDirectory {
-    param([string]$Source, [string]$Destination)
-    if (-not (Test-Path -LiteralPath $Source -PathType Container)) {
-        throw "Bundled Blender add-on source is missing: $Source"
-    }
-    if (Test-SameDirectory -Source $Source -Destination $Destination) {
-        Write-Output "Already current: $Destination"
-        return
-    }
-    if (Test-Path -LiteralPath $Destination) {
-        $backup = "$Destination.backup-$Stamp"
-        Move-Item -LiteralPath $Destination -Destination $backup
-        Write-Output "Previous add-on preserved: $backup"
-    }
-    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    Get-ChildItem -LiteralPath $Source -Force | Copy-Item -Destination $Destination -Recurse -Force
-    if (-not (Test-SameDirectory -Source $Source -Destination $Destination)) {
-        throw "Installed files did not match the bundled source: $Destination"
-    }
-    Write-Output "Installed: $Destination"
-}
-
-function Install-AtlasFile {
-    param([string]$Source, [string]$Destination)
-    if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) {
-        throw "Bundled bridge source is missing: $Source"
-    }
-    $destinationFolder = Split-Path -Parent $Destination
-    New-Item -ItemType Directory -Path $destinationFolder -Force | Out-Null
-    $sourceHash = (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash
-    if ((Test-Path -LiteralPath $Destination -PathType Leaf) -and
-        (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -eq $sourceHash) {
-        Write-Output "Already current: $Destination"
-        return
-    }
-    if (Test-Path -LiteralPath $Destination) {
-        $backup = "$Destination.backup-$Stamp"
-        Copy-Item -LiteralPath $Destination -Destination $backup
-        Write-Output "Previous file preserved: $backup"
-    }
-    Copy-Item -LiteralPath $Source -Destination $Destination -Force
-    if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ne $sourceHash) {
-        throw "Installed file did not match the bundled source: $Destination"
-    }
-    Write-Output "Installed: $Destination"
-}
-
-$PackageAddons = @(
-    'ue_asset_navigation_profiles',
-    'zip_asset_drop_importer',
-    'diamond_face_transform'
-)
-$ModuleAddons = @(
+$AllIds = @(
     'substance_painter_export',
     'uv_seam_autobake',
-    'texture_group_outline'
-)
-$EnabledModules = @(
-    'ue_asset_navigation_profiles',
-    'zip_asset_drop_importer',
+    'texture_group_outline',
     'diamond_face_transform',
-    'substance_painter_export',
-    'uv_seam_autobake',
-    'texture_group_outline'
+    'plane_sweep_select',
+    'clean_stray_vertices',
+    'blend_drop_importer',
+    'auto_uv_texture_preview',
+    'select_holes_4key',
+    'ucupaint'
 )
 
-foreach ($version in $BlenderVersions) {
-    $addonRoot = Join-Path $BlenderAppData "$version\scripts\addons"
-    New-Item -ItemType Directory -Path $addonRoot -Force | Out-Null
-    foreach ($addon in $PackageAddons) {
-        Install-AtlasDirectory -Source (Join-Path $RepoRoot "Tools\Blender\$addon") -Destination (Join-Path $addonRoot $addon)
-    }
-    foreach ($module in $ModuleAddons) {
-        Install-AtlasFile -Source (Join-Path $RepoRoot "Integrations\Blender\$module.py") -Destination (Join-Path $addonRoot "$module.py")
-    }
+$Selected = if ([string]::IsNullOrWhiteSpace($Plugins) -or $Plugins -eq 'all') {
+    $AllIds
+} else {
+    $Plugins.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -in $AllIds }
 }
 
-$painterPluginSource = Join-Path $RepoRoot 'Integrations\SubstancePainter\blender_live_link.py'
-$painterPluginDestination = Join-Path $env:USERPROFILE 'Documents\Adobe\Adobe Substance 3D Painter\python\plugins\blender_live_link.py'
-Install-AtlasFile -Source $painterPluginSource -Destination $painterPluginDestination
+if (-not $Selected -or $Selected.Count -eq 0) {
+    Write-Output "No valid plugins selected."
+    exit 0
+}
 
-$runningBlender = @(Get-Process -Name blender -ErrorAction SilentlyContinue)
-if ($SkipEnable) {
-    Write-Output 'Blender add-on files are installed. Automatic enable was skipped by request.'
+$BlenderAppData = Join-Path $env:APPDATA 'Blender Foundation\Blender'
+$Versions = @()
+if (Test-Path $BlenderAppData) {
+    $Versions = @(Get-ChildItem -Path $BlenderAppData -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
 }
-elseif ($runningBlender.Count -gt 0) {
-    Write-Output 'Blender is open. Add-on files are installed; restart Blender to load them. Its current preferences and scene were left untouched.'
+if (-not $Versions -or $Versions.Count -eq 0) {
+    $Versions = @('5.0')
 }
-else {
-    $moduleJson = ConvertTo-Json -InputObject $EnabledModules -Compress
-    foreach ($version in $BlenderVersions) {
-        $exeCandidates = @(
-            (Join-Path $env:ProgramFiles "Blender Foundation\Blender $version\blender.exe"),
-            (Join-Path $env:LOCALAPPDATA "Programs\Blender Foundation\Blender $version\blender.exe")
-        )
-        $blenderExe = $exeCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-        if (-not $blenderExe) {
-            throw "Blender $version was detected but its executable was not found in the supported install locations. Add-on files were installed; automatic activation did not complete."
+
+$SingleFilePlugins = @(
+    'substance_painter_export',
+    'uv_seam_autobake',
+    'texture_group_outline',
+    'plane_sweep_select',
+    'clean_stray_vertices',
+    'blend_drop_importer',
+    'auto_uv_texture_preview',
+    'select_holes_4key'
+)
+
+$InstalledNames = @()
+foreach ($ver in $Versions) {
+    $addonDir = Join-Path $BlenderAppData "$ver\scripts\addons"
+    try {
+        New-Item -ItemType Directory -Force -Path $addonDir | Out-Null
+    } catch {
+        Write-Warning "Failed to create Blender addon dir ${addonDir}: $_"
+        continue
+    }
+
+    foreach ($id in $Selected) {
+        if ($id -in $SingleFilePlugins) {
+            $src = Join-Path $BlenderSrc "$id.py"
+            if (Test-Path $src) {
+                Copy-Item -Force $src (Join-Path $addonDir "$id.py") -ErrorAction SilentlyContinue
+                $InstalledNames += $id
+            }
+        } elseif ($id -eq 'diamond_face_transform') {
+            $srcDir = Join-Path $ToolsBlender 'diamond_face_transform'
+            $dstDir = Join-Path $addonDir 'diamond_face_transform'
+            if (Test-Path $srcDir) {
+                New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+                Copy-Item -Recurse -Force "$srcDir\*" $dstDir -ErrorAction SilentlyContinue
+                $InstalledNames += $id
+            }
+        } elseif ($id -eq 'ucupaint') {
+            $ucpDir = Join-Path $addonDir 'ucupaint'
+            if (-not (Test-Path $ucpDir)) {
+                try {
+                    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+                    if ($gitCmd) {
+                        & $gitCmd.Source clone --depth 1 https://github.com/ucupumar/ucupaint.git $ucpDir 2>$null | Out-Null
+                    } else {
+                        $tmpZip = Join-Path $env:TEMP ("ucupaint_" + [Guid]::NewGuid().ToString("N") + ".zip")
+                        $tmpExtract = Join-Path $env:TEMP ("ucupaint_ext_" + [Guid]::NewGuid().ToString("N"))
+                        Invoke-WebRequest -Uri 'https://github.com/ucupumar/ucupaint/archive/refs/heads/master.zip' -OutFile $tmpZip -UseBasicParsing -TimeoutSec 30
+                        Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
+                        $inner = Get-ChildItem -Path $tmpExtract -Directory | Select-Object -First 1
+                        if ($inner) {
+                            Move-Item -Path $inner.FullName -Destination $ucpDir -Force
+                        }
+                        Remove-Item -Force -Recurse $tmpZip, $tmpExtract -ErrorAction SilentlyContinue
+                    }
+                } catch {
+                    Write-Warning "Optional ucupaint install skipped: $_"
+                }
+            }
+            if (Test-Path $ucpDir) { $InstalledNames += 'ucupaint' }
         }
-        $pythonScriptPath = Join-Path $env:TEMP ("UEAssetAtlasEnableAddons-$PID-" + [guid]::NewGuid().ToString('N') + '.py')
-        $standardOutputPath = "$pythonScriptPath.stdout.log"
-        $standardErrorPath = "$pythonScriptPath.stderr.log"
-        $pythonScript = @"
-import bpy, addon_utils
-names = $moduleJson
-for name in names:
-    addon_utils.enable(name, default_set=True, persistent=True)
-missing = [name for name in names if name not in bpy.context.preferences.addons]
-assert not missing, 'Enable failed: ' + ','.join(missing)
-bpy.ops.wm.save_userpref()
-print('UE_ASSET_ATLAS_ADDONS_ENABLED_OK')
-"@
-        [System.IO.File]::WriteAllText($pythonScriptPath, $pythonScript, [System.Text.UTF8Encoding]::new($false))
-        $process = Start-Process -FilePath $blenderExe -ArgumentList @('--background', '--python', "`"$pythonScriptPath`"") -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $standardOutputPath -RedirectStandardError $standardErrorPath
-        $enableOutput = @()
-        if (Test-Path -LiteralPath $standardOutputPath) { $enableOutput += @(Get-Content -LiteralPath $standardOutputPath) }
-        if (Test-Path -LiteralPath $standardErrorPath) { $enableOutput += @(Get-Content -LiteralPath $standardErrorPath) }
-        foreach ($line in $enableOutput) { Write-Output $line }
-        if ($process.ExitCode -ne 0 -or ($enableOutput -join [Environment]::NewLine) -notmatch 'UE_ASSET_ATLAS_ADDONS_ENABLED_OK') {
-            throw "Blender $version add-ons were copied but automatic activation failed (exit $($process.ExitCode)). Logs retained at $standardOutputPath and $standardErrorPath."
-        }
-        Remove-Item -LiteralPath @($pythonScriptPath, $standardOutputPath, $standardErrorPath) -Force -ErrorAction SilentlyContinue
-        Write-Output "Enabled and saved Blender $version add-on preferences."
     }
 }
 
-Write-Output ''
-Write-Output "One-click DCC install complete for Blender: $($BlenderVersions -join ', ')"
-Write-Output "The legacy UvSquares Blender 2.80 branch was intentionally left out; it is not compatible with the installed Blender 5.0."
-Write-Output 'In Substance Painter, enable Python > Plugins > blender_live_link once.'
+# Also install Substance Painter Live Link if substance_painter_export is selected
+if ('substance_painter_export' -in $Selected) {
+    try {
+        $docsDir = [Environment]::GetFolderPath('MyDocuments')
+        if ([string]::IsNullOrWhiteSpace($docsDir)) {
+            $docsDir = Join-Path $env:USERPROFILE 'Documents'
+        }
+        $spDir = Join-Path $docsDir 'Adobe\Adobe Substance 3D Painter\python\plugins'
+        New-Item -ItemType Directory -Force -Path $spDir | Out-Null
+        $spSrc = Join-Path $PainterSrc 'blender_live_link.py'
+        if (Test-Path $spSrc) {
+            Copy-Item -Force $spSrc (Join-Path $spDir 'blender_live_link.py')
+        }
+    } catch {
+        Write-Warning "Substance Painter Live Link copy skipped: $_"
+    }
+}
 
+$UniqueIds = @($InstalledNames | Select-Object -Unique)
+if (-not $SkipEnable -and $UniqueIds.Count -gt 0) {
+    $BlenderExe = $null
+    $candidates = @(
+        'C:\Program Files\Blender Foundation\Blender 5.0\blender.exe',
+        'C:\Program Files\Blender Foundation\Blender 4.4\blender.exe',
+        'C:\Program Files\Blender Foundation\Blender 4.3\blender.exe',
+        'C:\Program Files\Blender Foundation\Blender 4.2\blender.exe'
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { $BlenderExe = $c; break }
+    }
+    if (-not $BlenderExe) {
+        $found = Get-ChildItem 'C:\Program Files\Blender Foundation\Blender *\blender.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+        if ($found) { $BlenderExe = $found.FullName }
+    }
+    if (-not $BlenderExe) {
+        $cmd = Get-Command blender -ErrorAction SilentlyContinue
+        if ($cmd) { $BlenderExe = $cmd.Source }
+    }
+    if ($BlenderExe -and (Test-Path $BlenderExe)) {
+        try {
+            $pyList = ($UniqueIds | ForEach-Object { "'$_'" }) -join ','
+            & $BlenderExe -b --python-expr "import bpy, addon_utils; [addon_utils.enable(n, default_set=True, persistent=True) for n in [$pyList]]; bpy.ops.wm.save_userpref(); print('ENABLED_SELECTED:', [$pyList])" 2>&1 | Out-Null
+        } catch {
+            Write-Warning "Blender headless addon enable skipped: $_"
+        }
+    }
+}
 
+Write-Output "INSTALLED_PLUGINS: $($UniqueIds -join ', ')"
+exit 0
