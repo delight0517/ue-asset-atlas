@@ -24,3 +24,5 @@ UnrealHost/Binaries/
 UnrealHost/Intermediate/
 UnrealHost/Saved/
 UnrealHost/DerivedDataCache/
+ue_asset_atlas.exe
+*.zip
