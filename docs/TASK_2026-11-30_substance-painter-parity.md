@@ -599,3 +599,12 @@
 - The add-on file was installed by audited BBS binary apply to Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 Portable. All three post-install hashes match source `29b47a3ca6aea1f35b1ec1c9a8156201426591bbe5dcfb94ea2270711888bffa`; all three target preimages were `3eb5fe00f14a54d56b4140f91a5def92b951c731ab661168a2dca8b0eaef927b` and BBS retained rollback backups. After installation, Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, and a targeted harness imported the installed add-on and passed `INSTALLED_STENCIL_SNAP_MODAL_OK` for quarter-turn snap, free rotation, and restore. Isolated GUI/real pointer-drag acceptance remains unavailable because VDM's operator pipe is unavailable; no physical desktop input was used. Do not claim full interactive parity.
 - Next: verify the three drag outcomes in an isolated Blender GUI, then continue screenshot-by-screenshot review and Atlas save/export handoff. Keep the goal active.
 
+
+
+
+## Painter brush pressure controls — 2026-12-02
+
+- Added visible minimum size and minimum stroke opacity controls backed by the low endpoint of Blender's native pressure response curves. Added flow-pressure, pressure-jitter, size/spacing space, jitter-space, and alpha hardness controls; newly localized Painter brushes initialize size/strength response floors to 5% when unset. The opacity floor is a Blender strength-curve mapping, not an exact separate Painter minimum-flow model.
+- Audited BBS install synchronized source and Blender 5.0 Roaming, 5.2 Roaming, 5.2.5 Portable add-on files to SHA-256 `96a92cf776f3867945a717ebf201eac61610f9557a7f9a5ba912a2127267e47b`; 5.2 and 5.2.5 Open Painter bridges to `b6f69ad6abe870575faba4f7b160d98c4bc8d70f7fee49335912974f3eb6e5f0`.
+- Focused Blender 5.0.1 and 5.2.5 LTS checks passed curve read/write and clean unregister. Blender 5.2.5 also drew the bridge into a layout stub and confirmed all seven newly exposed controls. Source syntax parsed successfully.
+- The full headless acceptance was not rerun because its native brush-asset activation path has a recorded Blender background crash. These focused checks avoid that path. GUI/pressure-stylus feel and exact parity remain unverified; whole Painter parity remains open.
