@@ -528,3 +528,11 @@ Total output lines: 458
 - Blender 5.2.5 headless acceptance verifies axis selection, the L toggle state, and keymap registration in both editors: `CHECK_6C_PAINTER_SYMMETRY_TOGGLE_OK`. The full parity suite passed `ALL_PARITY_CHECKS_PASSED`.
 - Canonical add-on and Blender 5.0 Roaming / 5.2 Roaming / 5.2.5 Portable copies match SHA-256 `49c1101b7c09d128e994b06ee0cf62e53fc3ce5b3e12f5b9a3ae09a354b98719`.
 - Adobe documents L as enabling symmetry along the chosen axis: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts). Visible toolbar and live keyboard behavior still need GUI confirmation; full Painter parity remains open.
+
+
+## Painter environment rotation gesture — 2026-12-02
+
+- Added Substance Painter's **Shift+right-drag** environment rotation in Open Painter 3D views. Horizontal motion rotates Blender's viewport studio environment; Escape restores the drag's starting rotation. The binding is limited to registered Open Painter 3D areas.
+- Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6D_PAINTER_ENVIRONMENT_ROTATION_OK`. The verifier checks keymap scoping, degree-to-radian conversion, wrapping and restore-to-start behavior.
+- Canonical add-on and Blender 5.0 Roaming / 5.2 Roaming / 5.2.5 Portable copies match SHA-256 `d03918f0fd89f340979dfeac2d2412d516bf9edfbab6da9a5360b49f526df9d8`.
+- Adobe reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts). Headless behavior and keymap scope are verified; live drag feel and viewport lighting response still need GUI confirmation. Full parity remains open.

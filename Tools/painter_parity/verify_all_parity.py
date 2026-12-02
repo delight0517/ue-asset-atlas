@@ -459,6 +459,31 @@ expected_stencil_bindings = {
     ("RIGHTMOUSE", "S", False, "STENCIL_SCALE"),
 }
 assert stencil_bindings == expected_stencil_bindings, f"Bad S+mouse stencil bindings: {stencil_bindings}"
+# Painter Shift+RMB rotates the Open Painter 3D viewport environment.
+environment_bindings = [
+    kmi
+    for kmi in km3d.keymap_items
+    if kmi.idname == "paint.open_painter_environment_rotate"
+]
+assert len(environment_bindings) == 1
+assert environment_bindings[0].type == "RIGHTMOUSE" and environment_bindings[0].shift
+assert not any(
+    kmi.idname == "paint.open_painter_environment_rotate"
+    for kmi in kmimg.keymap_items
+), "Environment rotation should be limited to the 3D viewport"
+environment_shading = area.spaces.active.shading
+saved_environment_rotation = environment_shading.studiolight_rotate_z
+try:
+    environment_start = 0.25
+    environment_shading.studiolight_rotate_z = environment_start
+    spm._apply_open_painter_environment_rotation(environment_shading, environment_start, 90)
+    assert abs(environment_shading.studiolight_rotate_z - 1.8207963267948966) < 1e-5
+    spm._apply_open_painter_environment_rotation(environment_shading, environment_start, 0)
+    assert abs(environment_shading.studiolight_rotate_z - environment_start) < 1e-5
+finally:
+    environment_shading.studiolight_rotate_z = saved_environment_rotation
+print("CHECK_6D_PAINTER_ENVIRONMENT_ROTATION_OK")
+
 # Painter L toggles the last axis selected in the top brush/symmetry bar.
 for keymap in (km3d, kmimg):
     assert any(

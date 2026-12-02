@@ -2445,6 +2445,57 @@ def _toggle_open_painter_symmetry(context, axis=None):
     return axis, enabled
 
 
+def _apply_open_painter_environment_rotation(shading, start_rotation, delta_x):
+    """Rotate the Open Painter viewport environment from a horizontal drag."""
+    shading.studiolight_rotate_z = (
+        float(start_rotation) + float(delta_x) * 0.017453292519943295
+    ) % 6.283185307179586
+
+
+class PAINT_OT_open_painter_environment_rotate(bpy.types.Operator):
+    """Rotate viewport lighting with Substance Painter's Shift+right-drag gesture."""
+
+    bl_idname = "paint.open_painter_environment_rotate"
+    bl_label = "Rotate Open Painter Environment"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        area = getattr(context, "area", None)
+        return (
+            getattr(area, "type", None) == "VIEW_3D"
+            and _open_painter_area_registered(area)
+        )
+
+    def invoke(self, context, event):
+        shading = getattr(getattr(context.area.spaces, "active", None), "shading", None)
+        if shading is None or not hasattr(shading, "studiolight_rotate_z"):
+            self.report({"WARNING"}, "The Open Painter viewport has no rotatable environment.")
+            return {"CANCELLED"}
+        self._shading = shading
+        self._start_rotation = float(shading.studiolight_rotate_z)
+        self._start_x = event.mouse_x
+        self._area = context.area
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "WINDOW_DEACTIVATE"}:
+            _apply_open_painter_environment_rotation(
+                self._shading, self._start_rotation, 0
+            )
+            return {"CANCELLED"}
+        if event.type == "MOUSEMOVE":
+            _apply_open_painter_environment_rotation(
+                self._shading, self._start_rotation, event.mouse_x - self._start_x
+            )
+            self._area.tag_redraw()
+            return {"RUNNING_MODAL"}
+        if event.type == "RIGHTMOUSE" and event.value == "RELEASE":
+            return {"FINISHED"}
+        return {"RUNNING_MODAL"}
+
+
 class PAINT_OT_open_painter_symmetry_axis(bpy.types.Operator):
     """Toggle the selected mirror axis; Painter L toggles the last chosen axis."""
 
@@ -4733,6 +4784,7 @@ _CLASSES = (
     PAINT_OT_open_painter_view_layout,
     PAINT_OT_open_painter_shortcut,
     PAINT_OT_open_painter_symmetry_axis,
+    PAINT_OT_open_painter_environment_rotate,
     PAINT_OT_open_painter_brush_adjust,
     PAINT_OT_open_painter_stencil_bypass,
     PAINT_OT_swap_mask_color,
@@ -4953,6 +5005,15 @@ def register():
                 )
                 kmi_stencil.properties.action = action
                 _addon_keymaps.append((keymap, kmi_stencil))
+
+        # Substance Painter Shift+RMB rotates the viewport lighting environment.
+        kmi_environment = km.keymap_items.new(
+            PAINT_OT_open_painter_environment_rotate.bl_idname,
+            type="RIGHTMOUSE",
+            value="PRESS",
+            shift=True,
+        )
+        _addon_keymaps.append((km, kmi_environment))
 
         # Painter L toggles the last selected symmetry axis in Open Painter views.
         for keymap in (km, km_image):
