@@ -343,6 +343,46 @@ assert bent_bake.image.name in scene.substance_view_status, (
 scene.substance_2d_channel = "ACTIVE"
 print("CHECK_5E_BAKED_2D_MAP_SELECTION_OK", height_bake.image.name, bent_bake.image.name)
 
+# 5F. Ordinary Substance Mode's 3D selector previews the active Open Painter texture set's baked maps.
+scene.substance_painter_mode = True
+scene.open_painter.active_texture_set = 0
+target_material = ts.material if ts.material is not None else low.active_material
+base_color_snapshot = importlib.import_module(
+    "bl_ext.user_default.open_painter.evaluation.composite_snapshot"
+).request(scene, ts, "BASE_COLOR")
+scene.substance_view_mode = "BASE_COLOR"
+assert "Open Painter Base Color preview" in scene.substance_view_status, (
+    "Substance Mode 3D Base Color did not use the active Open Painter layer composite: "
+    + scene.substance_view_status
+)
+base_preview_images = [
+    node.image for node in target_material.node_tree.nodes
+    if node.type == "TEX_IMAGE" and node.get(spm._PREVIEW_MARKER)
+]
+assert base_color_snapshot in base_preview_images, (
+    "Substance Mode 3D Base Color preview did not display the active layer composite"
+)
+scene.substance_view_mode = "MATERIAL"
+for view_mode, baked_image in (("HEIGHT", height_bake.image), ("BENT_NORMAL", bent_bake.image)):
+    scene.substance_view_mode = view_mode
+    assert baked_image.name in scene.substance_view_status, (
+        f"Substance Mode 3D {view_mode} selector did not resolve the active baked map: "
+        + scene.substance_view_status
+    )
+    preview_images = [
+        node.image for node in target_material.node_tree.nodes
+        if node.type == "TEX_IMAGE" and node.get(spm._PREVIEW_MARKER)
+    ]
+    assert baked_image in preview_images, (
+        f"Substance Mode 3D {view_mode} preview did not display its baked image"
+    )
+scene.substance_view_mode = "MATERIAL"
+assert not any(node.get(spm._PREVIEW_MARKER) for node in target_material.node_tree.nodes), (
+    "Returning to Material did not restore the original material graph"
+)
+scene.substance_painter_mode = False
+print("CHECK_5F_SUBSTANCE_3D_BAKED_MAP_SELECTION_OK", height_bake.image.name, bent_bake.image.name)
+
 # 6. Keymaps audit + clean unregister
 kc = bpy.context.window_manager.keyconfigs.addon
 km3d = kc.keymaps.get("3D View")

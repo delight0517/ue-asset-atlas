@@ -495,3 +495,11 @@ Total output lines: 458
 - Blender 5.2.5 acceptance: `ALL_PARITY_CHECKS_PASSED`; focused output: `CHECK_5E_BAKED_2D_MAP_SELECTION_OK TestProp_low_Bake_HEIGHT TestProp_low_Bake_BENT_NORMAL`. Existing bake, layer, shortcut, asset-preview and eight export-preset checks also passed.
 - Canonical and installed Blender 5.0, 5.2 and 5.2.5 Portable add-on SHA-256: `5f4624382f9f56ffcda7533a312e2c7940fc67e99e69b070b99e9eac1b23df02`.
 - Live GUI appearance and drag interaction remain unverified: VDM reports the isolated Blender backend available, but both task-start requests were rejected as invalid params and no isolated session was created. No physical desktop input or capture was used. Full Painter parity remains open.
+
+## Substance Mode 3D previews from the active Open Painter texture set — 2026-12-02
+
+- The standard Blender 3D viewport in Substance Painter Mode now resolves the active Open Painter texture set even when the area is not an Open Painter-owned editor. 3D Base Color uses the evaluated layer composite; baked Height, Bent Normal and other registered mesh maps use their exact baked images.
+- The baked-map preview status now includes the selected image name. Switching back to Material removes temporary preview nodes and restores the original surface link.
+- Blender 5.2.5 `verify_all_parity.py` passed, including new checks that the ordinary Substance Mode 3D selector displays the active Base Color composite and actual baked Height/Bent Normal images, then restores the material graph: `CHECK_5F_SUBSTANCE_3D_BAKED_MAP_SELECTION_OK`.
+- Canonical and installed Blender 5.0, 5.2 and 5.2.5 Portable source hash: `dde0c2b57bfa6d63d25f16b0ccc6e5bc2a0287b3193ee6ae869e4f6b22417deb`.
+- This is headless runtime evidence. Interactive menu appearance, map switching with a real user session, and the full seven-screenshot review remain unverified. Full Painter parity remains open.

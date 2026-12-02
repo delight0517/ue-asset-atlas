@@ -1764,8 +1764,11 @@ def _apply_substance_view_mode(context):
         "EMISSIVE": "EMISSION",
     }
     is_open_painter_area = _open_painter_area_registered(getattr(context, "area", None))
+    uses_open_painter_data = is_open_painter_area or bool(
+        getattr(scene, "substance_painter_mode", False)
+    )
     texture_set = None
-    if is_open_painter_area:
+    if uses_open_painter_data:
         try:
             import importlib
             texture_set = importlib.import_module(
@@ -1810,7 +1813,7 @@ def _apply_substance_view_mode(context):
                 if _apply_material_substance_preview(mat, mode, obj, payload_override=payload)
             )
             scene.substance_view_status = (
-                f"Open Painter baked {baked_kind.replace('_', ' ').title()} preview: "
+                f"Open Painter baked {baked_kind.replace('_', ' ').title()} preview [{baked_map.image.name}]: "
                 f"{applied}/{len(materials)} material(s)"
                 if applied
                 else f"No material target for Open Painter {baked_kind.lower()} preview"
@@ -1829,7 +1832,7 @@ def _apply_substance_view_mode(context):
         normal_payload = None
         height_payload = None
         ao_payload = None
-        if is_open_painter_area and texture_set is not None:
+        if uses_open_painter_data and texture_set is not None:
             try:
                 import importlib
                 request_snapshot = importlib.import_module(
@@ -1865,7 +1868,7 @@ def _apply_substance_view_mode(context):
                 mat, obj, normal_payload, height_payload, ao_payload
             )
         )
-        source = "Open Painter" if is_open_painter_area and texture_set is not None else "material"
+        source = "Open Painter" if uses_open_painter_data and texture_set is not None else "material"
         scene.substance_view_status = (
             f"{source} Normal + Height + Mesh preview: {applied}/{len(materials)} material(s)"
             if applied
@@ -1879,7 +1882,7 @@ def _apply_substance_view_mode(context):
         return
 
     channel = open_painter_channels.get(mode)
-    if channel and is_open_painter_area:
+    if channel and uses_open_painter_data and texture_set is not None:
         try:
             import importlib
             image = importlib.import_module(
