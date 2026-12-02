@@ -208,6 +208,7 @@ class OP_BakeSettings(bpy.types.PropertyGroup):
     )
     height: bpy.props.BoolProperty(name="Height (Atlas)", default=False)
     atlas_height_source: bpy.props.EnumProperty(name="Height Source", items=[
+        ("HIGH_POLY", "High-Poly Geometric Raycast", "Cast 3D BVH rays from low-poly UVs against high-poly geometry"),
         ("MATERIAL", "Material Height Input", "Bake the active material's Bump Height input"),
         ("MULTIRES", "Multires Displacement", "Bake the assigned target's Multires displacement"),
     ], default="MATERIAL")

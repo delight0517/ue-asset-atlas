@@ -2586,6 +2586,47 @@ class PAINT_OT_open_painter_shortcut(bpy.types.Operator):
             self.report({"INFO"}, "Start painting a paint layer or painted mask (1) before sampling with 7.")
             return {"CANCELLED"}
 
+        if self.action in {"STENCIL_PAN", "STENCIL_ROTATE", "STENCIL_SCALE"}:
+            paint_settings = getattr(getattr(scene, "tool_settings", None), "image_paint", None)
+            brush = getattr(paint_settings, "brush", None)
+            if brush is None or getattr(brush, "library", None):
+                try:
+                    import importlib
+                    brush_bridge = importlib.import_module(
+                        "bl_ext.user_default.open_painter.painting.brush_bridge"
+                    )
+                    brush = brush_bridge.ensure_brush(context)
+                except Exception as exc:
+                    self.report({"WARNING"}, f"Stencil brush unavailable: {exc}")
+                    return {"CANCELLED"}
+            if getattr(brush, "mask_texture", None) is None:
+                self.report({"INFO"}, "Assign or import a Brush Alpha / Stencil texture first.")
+                return {"CANCELLED"}
+            try:
+                brush.mask_texture_slot.mask_map_mode = "STENCIL"
+            except Exception:
+                pass
+            stencil_mode = {
+                "STENCIL_PAN": "TRANSLATION",
+                "STENCIL_ROTATE": "ROTATION",
+                "STENCIL_SCALE": "SCALE",
+            }[self.action]
+            region = next((item for item in area.regions if item.type == "WINDOW"), None)
+            override = {"area": area, "screen": context.screen}
+            if getattr(context, "window", None) is not None:
+                override["window"] = context.window
+            if region is not None:
+                override["region"] = region
+            try:
+                with bpy.context.temp_override(**override):
+                    if bpy.ops.brush.stencil_control.poll():
+                        return bpy.ops.brush.stencil_control("INVOKE_DEFAULT", mode=stencil_mode)
+            except Exception as exc:
+                self.report({"WARNING"}, f"Stencil transform failed: {exc}")
+                return {"CANCELLED"}
+            self.report({"INFO"}, "Enter Texture Paint / Image Paint mode to transform Stencil.")
+            return {"CANCELLED"}
+
         if self.action in {"SPLIT_3D_2D", "VIEW_TOGGLE"}:
             return bpy.ops.paint.open_painter_view_layout(mode="SPLIT_3D_2D")
         if self.action in {"ONLY_3D", "VIEW_3D"}:
@@ -3071,6 +3112,7 @@ class SubstanceBakeSettings(bpy.types.PropertyGroup):
     height_source: EnumProperty(
         name="Height Source",
         items=[
+            ("HIGH_POLY", "High-Poly Geometric Raycast", "Cast 3D BVH rays against high-poly geometry"),
             ("MATERIAL_BUMP", "Material Bump", "Bake the material's Bump node height input"),
             ("MULTIRES", "Multires Displacement", "Bake displacement between Multires levels as grayscale height"),
         ],
@@ -3417,38 +3459,98 @@ def _bent_atlas_shift(field, dx, dy):
     return shifted
 
 
-def _bake_bent_normal_map(context, obj, img, cfg):
-    """Generate a tangent-space bent-normal approximation from Position/World Normal atlases."""
-    import math
+def _build_world_bvh(context, objs):
+    """Build a world-space BVHTree from evaluated mesh objects."""
+    from mathutils.bvhtree import BVHTree
+
+    depsgraph = context.evaluated_depsgraph_get()
+    bm = bmesh.new()
+    try:
+        valid_objs = [o for o in objs if o is not None and o.type == "MESH"]
+        if len(valid_objs) == 1:
+            src = valid_objs[0]
+            eval_obj = src.evaluated_get(depsgraph)
+            me = eval_obj.to_mesh()
+            if me is not None:
+                try:
+                    bm.from_mesh(me)
+                    bmesh.ops.transform(bm, matrix=src.matrix_world, verts=bm.verts)
+                finally:
+                    eval_obj.to_mesh_clear()
+        else:
+            for src in valid_objs:
+                eval_obj = src.evaluated_get(depsgraph)
+                me = eval_obj.to_mesh()
+                if me is None:
+                    continue
+                try:
+                    temp_bm = bmesh.new()
+                    temp_bm.from_mesh(me)
+                    bmesh.ops.transform(temp_bm, matrix=src.matrix_world, verts=temp_bm.verts)
+                    tmp_me = bpy.data.meshes.new("__atlas_bvh_tmp")
+                    try:
+                        temp_bm.to_mesh(tmp_me)
+                        bm.from_mesh(tmp_me)
+                    finally:
+                        temp_bm.free()
+                        bpy.data.meshes.remove(tmp_me)
+                finally:
+                    eval_obj.to_mesh_clear()
+        if not bm.faces:
+            return None
+        return BVHTree.FromBMesh(bm, epsilon=1e-5)
+    finally:
+        bm.free()
+
+
+def _dilate_rgba(rgba, valid_mask, passes):
+    """Propagate valid RGB pixels into margin areas outside UV coverage."""
     import numpy as np
 
+    if passes <= 0:
+        return rgba
+    out = rgba.copy()
+    mask = valid_mask.copy()
+    for _ in range(min(32, int(passes))):
+        if np.all(mask):
+            break
+        acc = np.zeros_like(out)
+        cnt = np.zeros(mask.shape, dtype=np.float32)
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nb = _bent_atlas_shift(out, dx, dy)
+            nb_m = _bent_atlas_shift(mask, dx, dy)
+            acc += np.where(nb_m[..., None], nb, 0.0)
+            cnt += nb_m.astype(np.float32)
+        fill = (~mask) & (cnt > 0.0)
+        if not np.any(fill):
+            break
+        out[fill] = acc[fill] / cnt[fill, None]
+        out[fill, 3] = 1.0
+        mask |= fill
+    return out
+
+
+def _ensure_target_pos_nrm(context, obj, cfg):
     pos_img = bpy.data.images.get(f"{obj.name}_Bake_POSITION")
     nrm_img = bpy.data.images.get(f"{obj.name}_Bake_WS_NORMAL")
-    if pos_img is None or nrm_img is None:
+    size = int(cfg.output_size)
+    need_pos = pos_img is None or int(pos_img.size[0]) != size or int(pos_img.size[1]) != size or not pos_img.is_float
+    need_nrm = nrm_img is None or int(nrm_img.size[0]) != size or int(nrm_img.size[1]) != size or not nrm_img.is_float
+    if need_pos or need_nrm:
         from types import SimpleNamespace
         atlas_cfg = SimpleNamespace(**vars(cfg))
         atlas_cfg.high_poly_obj = None
         atlas_cfg.use_cage = False
         atlas_cfg.cage_object = None
-        if pos_img is None:
+        if need_pos:
             pos_img = _bake_single_mesh_map(context, obj, "POSITION", atlas_cfg)
-        if nrm_img is None:
+        if need_nrm:
             nrm_img = _bake_single_mesh_map(context, obj, "WS_NORMAL", atlas_cfg)
-    width, height = int(pos_img.size[0]), int(pos_img.size[1])
-    if width < 3 or height < 3:
-        raise RuntimeError("Bent Normal needs a UV atlas at least 3 pixels wide and high.")
-    pflat = np.empty(width * height * 4, dtype=np.float32)
-    nflat = np.empty(width * height * 4, dtype=np.float32)
-    pos_img.pixels.foreach_get(pflat)
-    nrm_img.pixels.foreach_get(nflat)
-    position = pflat.reshape((height, width, 4))[..., :3].copy()
-    normal = nflat.reshape((height, width, 4))[..., :3].copy()
-    nlen = np.linalg.norm(normal, axis=-1)
-    valid = np.isfinite(position).all(axis=-1) & np.isfinite(normal).all(axis=-1) & (nlen > 0.25)
-    if not np.any(valid):
-        raise RuntimeError("Bent Normal could not find valid baked surface pixels.")
-    normal /= np.maximum(nlen[..., None], 1e-6)
-    normal[~valid] = 0.0
+    return pos_img, nrm_img
+
+
+def _compute_tangent_frame(position, normal, valid):
+    import numpy as np
 
     left, right = _bent_atlas_shift(position, -1, 0), _bent_atlas_shift(position, 1, 0)
     down, up = _bent_atlas_shift(position, 0, -1), _bent_atlas_shift(position, 0, 1)
@@ -3474,63 +3576,205 @@ def _bake_bent_normal_map(context, obj, img, cfg):
         tangent[degenerate] = fallback[degenerate]
     bitangent = np.cross(normal, tangent)
     bitangent /= np.maximum(np.linalg.norm(bitangent, axis=-1, keepdims=True), 1e-6)
+    return tangent, bitangent
 
-    du_len, dv_len = np.linalg.norm(du, axis=-1), np.linalg.norm(vv, axis=-1)
-    use_u, use_v = valid & (du_len > 1e-6), valid & (dv_len > 1e-6)
-    scale_u = max(float(np.mean(du_len[use_u])) if np.any(use_u) else 1.0, 1e-6)
-    scale_v = max(float(np.mean(dv_len[use_v])) if np.any(use_v) else 1.0, 1e-6)
-    count, steps, radius = max(8, int(cfg.bent_sample_count)), max(2, int(cfg.bent_step_count)), float(cfg.bent_radius_world)
+
+def _bake_bent_normal_map(context, obj, img, cfg):
+    """Generate a tangent-space Bent Normal using 3D BVH hemisphere ray-tracing."""
+    import math
+    import numpy as np
+    from mathutils import Vector
+
+    pos_img, nrm_img = _ensure_target_pos_nrm(context, obj, cfg)
+    width, height = int(pos_img.size[0]), int(pos_img.size[1])
+    if width < 3 or height < 3:
+        raise RuntimeError("Bent Normal needs a UV atlas at least 3 pixels wide and high.")
+    pflat = np.empty(width * height * 4, dtype=np.float32)
+    nflat = np.empty(width * height * 4, dtype=np.float32)
+    pos_img.pixels.foreach_get(pflat)
+    nrm_img.pixels.foreach_get(nflat)
+    position = pflat.reshape((height, width, 4))[..., :3].copy()
+    normal = nflat.reshape((height, width, 4))[..., :3].copy()
+    nlen = np.linalg.norm(normal, axis=-1)
+    valid = np.isfinite(position).all(axis=-1) & np.isfinite(normal).all(axis=-1) & (nlen > 0.25)
+    if not np.any(valid):
+        raise RuntimeError("Bent Normal could not find valid baked surface pixels.")
+    normal /= np.maximum(nlen[..., None], 1e-6)
+    normal[~valid] = 0.0
+
+    tangent, bitangent = _compute_tangent_frame(position, normal, valid)
+    ray_source = getattr(cfg, "high_poly_obj", None)
+    bvh_objs = [ray_source] if (ray_source is not None and ray_source.type == "MESH") else [obj]
+    bvh = _build_world_bvh(context, bvh_objs)
+    if bvh is None:
+        raise RuntimeError("Bent Normal could not build BVH from target/high-poly geometry.")
+
+    count = max(8, int(cfg.bent_sample_count))
+    radius = max(1e-3, float(cfg.bent_radius_world))
+    eps = max(1e-4, radius * 0.01)
     golden = math.pi * (3.0 - math.sqrt(5.0))
-    bent_sum = np.zeros((height, width, 3), dtype=np.float32)
-    bent_count = np.zeros((height, width), dtype=np.float32)
-
+    local_dirs = []
     for index in range(count):
         z = 1.0 - ((index + 0.5) / count)
         radial = math.sqrt(max(0.0, 1.0 - z * z))
         theta = golden * index
-        cx, sy = math.cos(theta), math.sin(theta)
-        direction = cx * radial * tangent + sy * radial * bitangent + z * normal
-        direction /= np.maximum(np.linalg.norm(direction, axis=-1, keepdims=True), 1e-6)
-        blocked = np.zeros((height, width), dtype=bool)
-        for step in range(1, steps + 1):
-            distance = radius * step / steps
-            dx, dy = int(round(cx * distance / scale_u)), int(round(sy * distance / scale_v))
-            if dx == 0 and dy == 0:
-                if abs(cx) >= abs(sy): dx = 1 if cx >= 0.0 else -1
-                else: dy = 1 if sy >= 0.0 else -1
-            p = _bent_atlas_shift(position, dx, dy)
-            neighbor_valid = _bent_atlas_shift(valid, dx, dy)
-            delta = p - position
-            dlen = np.linalg.norm(delta, axis=-1)
-            ddir = delta / np.maximum(dlen[..., None], 1e-6)
-            alignment = np.sum(ddir * direction, axis=-1)
-            blocked |= valid & neighbor_valid & (dlen > 1e-6) & (dlen <= radius) & (alignment > 0.97)
-        visible = valid & ~blocked
-        bent_sum += np.where(visible[..., None], direction, 0.0)
-        bent_count += visible.astype(np.float32)
+        local_dirs.append((math.cos(theta) * radial, math.sin(theta) * radial, z))
 
-    bent_world = np.where(bent_count[..., None] > 0.0,
-                          bent_sum / np.maximum(bent_count[..., None], 1e-6), normal)
-    bent_world /= np.maximum(np.linalg.norm(bent_world, axis=-1, keepdims=True), 1e-6)
-    local = np.stack((np.sum(bent_world * tangent, axis=-1),
-                      np.sum(bent_world * bitangent, axis=-1),
-                      np.sum(bent_world * normal, axis=-1)), axis=-1)
-    local /= np.maximum(np.linalg.norm(local, axis=-1, keepdims=True), 1e-6)
+    step = max(1, (max(width, height) + 255) // 256)
+    ys = np.arange(0, height, step)
+    xs = np.arange(0, width, step)
+    sub_valid = valid[np.ix_(ys, xs)]
+    sub_local = np.zeros((len(ys), len(xs), 3), dtype=np.float32)
+    sub_local[..., 2] = 1.0
+
+    ray_cast = bvh.ray_cast
+    valid_iy, valid_ix = np.where(sub_valid)
+    for iy, ix in zip(valid_iy.tolist(), valid_ix.tolist()):
+        py, px = int(ys[iy]), int(xs[ix])
+        p_vec = Vector(position[py, px].tolist())
+        n_vec = Vector(normal[py, px].tolist())
+        t_vec = Vector(tangent[py, px].tolist())
+        b_vec = Vector(bitangent[py, px].tolist())
+        origin = p_vec + n_vec * eps
+        sx = sy = sz = 0.0
+        unoccluded = 0
+        for lx, ly, lz in local_dirs:
+            wdir = t_vec * lx + b_vec * ly + n_vec * lz
+            hit_loc, _, _, _ = ray_cast(origin, wdir, radius)
+            if hit_loc is None:
+                sx += lx
+                sy += ly
+                sz += lz
+                unoccluded += 1
+        if unoccluded > 0:
+            norm_len = math.sqrt(sx * sx + sy * sy + sz * sz)
+            if norm_len > 1e-6:
+                sub_local[iy, ix, 0] = sx / norm_len
+                sub_local[iy, ix, 1] = sy / norm_len
+                sub_local[iy, ix, 2] = sz / norm_len
+
+    if step == 1:
+        local = sub_local
+    else:
+        fy = np.clip(np.arange(height, dtype=np.float32) / step, 0.0, max(0, len(ys) - 1))
+        fx = np.clip(np.arange(width, dtype=np.float32) / step, 0.0, max(0, len(xs) - 1))
+        y0 = np.floor(fy).astype(np.int32)
+        x0 = np.floor(fx).astype(np.int32)
+        y1 = np.minimum(y0 + 1, len(ys) - 1)
+        x1 = np.minimum(x0 + 1, len(xs) - 1)
+        wy = (fy - y0)[:, None, None]
+        wx = (fx - x0)[None, :, None]
+        c00 = sub_local[y0[:, None], x0[None, :]]
+        c01 = sub_local[y0[:, None], x1[None, :]]
+        c10 = sub_local[y1[:, None], x0[None, :]]
+        c11 = sub_local[y1[:, None], x1[None, :]]
+        local = (c00 * (1.0 - wx) + c01 * wx) * (1.0 - wy) + (c10 * (1.0 - wx) + c11 * wx) * wy
+        llen = np.linalg.norm(local, axis=-1, keepdims=True)
+        local /= np.maximum(llen, 1e-6)
+
     rgba = np.zeros((height, width, 4), dtype=np.float32)
     rgba[..., :3] = np.clip(local * 0.5 + 0.5, 0.0, 1.0)
     rgba[..., 3] = 1.0
     rgba[~valid] = 0.0
+    if getattr(cfg, "apply_diffusion", False):
+        rgba = _dilate_rgba(rgba, valid, min(16, int(getattr(cfg, "dilation", 4))))
     img.pixels.foreach_set(rgba.reshape(-1))
     img.update()
     img.pack()
+    img["atlas_bent_method"] = "3D_BVH_RAYTRACE"
     if cfg.live_preview and context.screen:
         for area in context.screen.areas:
             if area.type == "IMAGE_EDITOR":
                 for space in area.spaces:
-                    if space.type == "IMAGE_EDITOR": space.image = img
+                    if space.type == "IMAGE_EDITOR":
+                        space.image = img
                 area.tag_redraw()
             elif area.type == "VIEW_3D":
                 area.tag_redraw()
+    return img
+
+
+def _bake_highpoly_height_map(context, obj, high_obj, img, cfg):
+    """Bake geometric High-Poly Height using directional 3D BVH raycasts within [rear, frontal]."""
+    import numpy as np
+    from mathutils import Vector
+
+    pos_img, nrm_img = _ensure_target_pos_nrm(context, obj, cfg)
+    width, height = int(pos_img.size[0]), int(pos_img.size[1])
+    pflat = np.empty(width * height * 4, dtype=np.float32)
+    nflat = np.empty(width * height * 4, dtype=np.float32)
+    pos_img.pixels.foreach_get(pflat)
+    nrm_img.pixels.foreach_get(nflat)
+    position = pflat.reshape((height, width, 4))[..., :3].copy()
+    normal = nflat.reshape((height, width, 4))[..., :3].copy()
+    nlen = np.linalg.norm(normal, axis=-1)
+    valid = np.isfinite(position).all(axis=-1) & np.isfinite(normal).all(axis=-1) & (nlen > 0.25)
+    if not np.any(valid):
+        raise RuntimeError("High-Poly Height could not find valid target UV pixels.")
+    normal /= np.maximum(nlen[..., None], 1e-6)
+
+    target_objs = [high_obj] if (high_obj is not None and high_obj.type == "MESH") else [obj]
+    bvh = _build_world_bvh(context, target_objs)
+    if bvh is None:
+        raise RuntimeError("High-Poly Height could not build BVH from target/high-poly geometry.")
+
+    frontal = max(1e-5, float(getattr(cfg, "max_frontal_distance", getattr(cfg, "cage_extrusion", 0.01))))
+    rear = max(1e-5, float(getattr(cfg, "max_rear_distance", getattr(cfg, "ray_distance", 0.01))))
+    span = frontal + rear
+    neutral = rear / span
+
+    step = max(1, (max(width, height) + 511) // 512)
+    ys = np.arange(0, height, step)
+    xs = np.arange(0, width, step)
+    sub_valid = valid[np.ix_(ys, xs)]
+    sub_h = np.full((len(ys), len(xs)), neutral, dtype=np.float32)
+
+    ray_cast = bvh.ray_cast
+    valid_iy, valid_ix = np.where(sub_valid)
+    for iy, ix in zip(valid_iy.tolist(), valid_ix.tolist()):
+        py, px = int(ys[iy]), int(xs[ix])
+        p_vec = Vector(position[py, px].tolist())
+        n_vec = Vector(normal[py, px].tolist())
+        hit_loc, _, _, _ = ray_cast(p_vec + n_vec * frontal, -n_vec, span)
+        if hit_loc is None:
+            # Bidirectional check from surface if cage start skipped an internal layer
+            hit_f, _, _, _ = ray_cast(p_vec - n_vec * 1e-4, n_vec, frontal)
+            hit_b, _, _, _ = ray_cast(p_vec + n_vec * 1e-4, -n_vec, rear)
+            if hit_f is not None and hit_b is not None:
+                df = (hit_f - p_vec).length
+                db = (hit_b - p_vec).length
+                hit_loc = hit_f if df <= db else hit_b
+            else:
+                hit_loc = hit_f if hit_f is not None else hit_b
+        if hit_loc is not None:
+            signed_h = (hit_loc - p_vec).dot(n_vec)
+            sub_h[iy, ix] = min(1.0, max(0.0, (signed_h + rear) / span))
+
+    if step == 1:
+        h_grid = sub_h
+    else:
+        fy = np.clip(np.arange(height, dtype=np.float32) / step, 0.0, max(0, len(ys) - 1))
+        fx = np.clip(np.arange(width, dtype=np.float32) / step, 0.0, max(0, len(xs) - 1))
+        y0 = np.floor(fy).astype(np.int32)
+        x0 = np.floor(fx).astype(np.int32)
+        y1 = np.minimum(y0 + 1, len(ys) - 1)
+        x1 = np.minimum(x0 + 1, len(xs) - 1)
+        wy = (fy - y0)[:, None]
+        wx = (fx - x0)[None, :]
+        h_grid = (sub_h[y0[:, None], x0[None, :]] * (1.0 - wx) + sub_h[y0[:, None], x1[None, :]] * wx) * (1.0 - wy) +                  (sub_h[y1[:, None], x0[None, :]] * (1.0 - wx) + sub_h[y1[:, None], x1[None, :]] * wx) * wy
+
+    rgba = np.zeros((height, width, 4), dtype=np.float32)
+    rgba[..., 0] = h_grid
+    rgba[..., 1] = h_grid
+    rgba[..., 2] = h_grid
+    rgba[..., 3] = 1.0
+    rgba[~valid] = (neutral, neutral, neutral, 0.0)
+    if getattr(cfg, "apply_diffusion", False):
+        rgba = _dilate_rgba(rgba, valid, min(16, int(getattr(cfg, "dilation", 4))))
+    img.pixels.foreach_set(rgba.reshape(-1))
+    img.update()
+    img.pack()
+    img["atlas_height_method"] = "3D_BVH_HIGH_POLY"
     return img
 
 
@@ -3557,6 +3801,8 @@ def _bake_single_mesh_map_impl(context, obj, map_type: str, cfg):
 
     if map_type == "ID" and cfg.id_map_source == "MATERIAL_SLOTS":
         return _bake_material_slot_id_map(context, obj, img, cfg)
+    if map_type == "HEIGHT" and cfg.height_source == "HIGH_POLY":
+        return _bake_highpoly_height_map(context, obj, cfg.high_poly_obj, img, cfg)
     if map_type == "HEIGHT" and cfg.height_source == "MULTIRES":
         return _bake_multires_height_map(context, obj, img, cfg)
     if map_type == "BENT_NORMAL":
@@ -3776,19 +4022,27 @@ def _atlas_open_painter_map_baker(context, texture_set, kind):
             raise ValueError("Relative projection distance needs an assigned mesh bounding box.")
         distance_scale = max(float(value) for value in dimensions)
     relative = bool(getattr(native, "relative_to_bounds", False))
-    ray_ratio = (
-        float(native.relative_ray_distance_factor) if relative
-        else float(native.ray_distance)
-    )
-    ray_distance = ray_ratio * distance_scale
     separate_cage = bool(getattr(native, "separate_cage_distance", False))
-    cage_ratio = (
-        float(native.relative_cage_extrusion_factor)
-        if relative and separate_cage
-        else float(native.cage_extrusion) if separate_cage
-        else ray_ratio
-    )
-    extrusion_distance = cage_ratio * distance_scale
+    raw_frontal = float(getattr(native, "max_frontal_distance", 0.01))
+    raw_rear = float(getattr(native, "max_rear_distance", 0.01))
+    if separate_cage:
+        ray_ratio = float(native.relative_ray_distance_factor) if relative else float(native.ray_distance)
+        cage_ratio = float(native.relative_cage_extrusion_factor) if relative else float(native.cage_extrusion)
+        extrusion_distance = cage_ratio * distance_scale
+        ray_distance = ray_ratio * distance_scale
+        max_frontal = extrusion_distance
+        max_rear = max(1e-5, ray_distance - extrusion_distance) if ray_distance > extrusion_distance else ray_distance
+    elif abs(raw_frontal - 0.01) > 1e-6 or abs(raw_rear - 0.01) > 1e-6:
+        max_frontal = raw_frontal * distance_scale
+        max_rear = raw_rear * distance_scale
+        extrusion_distance = max_frontal
+        ray_distance = max_frontal + max_rear
+    else:
+        ray_ratio = float(native.relative_ray_distance_factor) if relative else float(native.ray_distance)
+        extrusion_distance = ray_ratio * distance_scale
+        ray_distance = ray_ratio * distance_scale
+        max_frontal = raw_frontal * distance_scale
+        max_rear = raw_rear * distance_scale
 
     sources = [ref for ref in native.high_objects if ref.object and ref.object.type == "MESH"]
     if native.selected_to_active and len(sources) > 1:
@@ -3799,12 +4053,14 @@ def _atlas_open_painter_map_baker(context, texture_set, kind):
         output_size=str(int(texture_set.resolution)),
         samples=int(native.samples),
         dilation=int(native.margin),
-        apply_diffusion=True,
-        dilation_mode="EXTEND",
+        apply_diffusion=bool(getattr(native, "apply_diffusion", True)),
+        dilation_mode="ADJACENT_FACES" if getattr(native, "apply_diffusion", False) else "EXTEND",
         high_poly_obj=high.object if high else None,
         use_cage=bool(high and native.cage_mode == "CUSTOM" and cage),
         cage_object=cage,
         ray_distance=ray_distance,
+        max_frontal_distance=max_frontal,
+        max_rear_distance=max_rear,
         live_preview=False,
         height_source=native.atlas_height_source,
         bent_sample_count=int(native.atlas_bent_samples),
@@ -3982,14 +4238,16 @@ class PAINT_OT_substance_bake_window(bpy.types.Operator):
         left.prop(cfg, "bake_height")
         if cfg.bake_height:
             left.prop(cfg, "height_source")
-            if cfg.height_source == "MULTIRES":
+            if cfg.height_source == "HIGH_POLY":
+                left.label(text="3D BVH raycast against High-Poly mesh.", icon="INFO")
+            elif cfg.height_source == "MULTIRES":
                 left.label(text="Requires a Multires modifier with a detail level.", icon="INFO")
             else:
                 left.label(text="Uses the material Bump node height input.", icon="INFO")
         left.prop(cfg, "bake_opacity")
         left.prop(cfg, "bake_bent_normal")
         if cfg.bake_bent_normal:
-            left.label(text="CPU UV-atlas hemisphere approximation; uses Position + World Normal.", icon="INFO")
+            left.label(text="3D BVH geometric hemisphere ray-trace against high-poly or target mesh.", icon="INFO")
 
         right = split.box()
         right.label(text="Common Parameters", icon="PREFERENCES")
@@ -4031,11 +4289,150 @@ class PAINT_OT_substance_bake_window(bpy.types.Operator):
         btn_row.operator(PAINT_OT_substance_bake_run.bl_idname, text="🔥 Bake Selected Textures (실시간)", icon="RENDER_STILL")
 
 
+class PAINT_OT_import_pbr_material_folder(bpy.types.Operator):
+    """Import a folder of PBR texture maps (BaseColor/Roughness/Metallic/Normal/Height/AO) as a Fill Layer."""
+
+    bl_idname = "paint.import_pbr_material_folder"
+    bl_label = "Import PBR Material Folder"
+    bl_options = {"REGISTER", "UNDO"}
+
+    directory: bpy.props.StringProperty(subtype="DIR_PATH")
+    layer_name: bpy.props.StringProperty(name="Layer Name", default="")
+
+    def invoke(self, context, event):
+        if self.directory and os.path.isdir(self.directory):
+            return self.execute(context)
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        folder = os.path.abspath(self.directory) if self.directory else ""
+        if not folder or not os.path.isdir(folder):
+            self.report({"ERROR"}, "Choose a valid PBR texture folder.")
+            return {"CANCELLED"}
+        exts = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".exr", ".tga", ".bmp"}
+        files = sorted(
+            f for f in os.listdir(folder)
+            if os.path.splitext(f)[1].lower() in exts and os.path.isfile(os.path.join(folder, f))
+        )
+        if not files:
+            self.report({"WARNING"}, "No image textures found in that folder.")
+            return {"CANCELLED"}
+
+        tokens = {
+            "BASE_COLOR": ("basecolor", "base_color", "albedo", "diffuse", "diff", "col", "color"),
+            "ROUGHNESS": ("roughness", "rough", "rgh"),
+            "METALLIC": ("metallic", "metalness", "metal", "met"),
+            "NORMAL": ("normal", "nrm", "norm", "nor"),
+            "HEIGHT": ("height", "displacement", "disp", "bump"),
+            "AO": ("ambient_occlusion", "ao", "occlusion"),
+            "OPACITY": ("opacity", "alpha"),
+            "EMISSION": ("emissive", "emission", "emit"),
+        }
+        matched = {}
+        for fname in files:
+            stem = os.path.splitext(fname)[0].lower()
+            for ch, keys in tokens.items():
+                if ch in matched:
+                    continue
+                if any(k in stem for k in keys):
+                    matched[ch] = os.path.join(folder, fname)
+        if not matched:
+            self.report({"WARNING"}, "Could not match any PBR channel names (albedo/roughness/metallic/normal/height/ao).")
+            return {"CANCELLED"}
+
+        name = self.layer_name.strip() or os.path.basename(os.path.normpath(folder)) or "PBR Material"
+        try:
+            import importlib
+            pm = importlib.import_module("bl_ext.user_default.open_painter.core.project_manager")
+            ls = importlib.import_module("bl_ext.user_default.open_painter.core.layer_stack")
+            sp = importlib.import_module("bl_ext.user_default.open_painter.evaluation.shader_preview")
+            ts = pm.active_set(context)
+            if ts is not None:
+                layer = ls.add(ts, "FILL", name)
+                for ch_name, img_path in matched.items():
+                    ch = ls.channel_for(layer, ch_name)
+                    if ch is None:
+                        continue
+                    img = bpy.data.images.load(img_path, check_existing=True)
+                    if ch_name != "BASE_COLOR" and hasattr(img, "colorspace_settings"):
+                        img.colorspace_settings.name = "Non-Color"
+                    ch.enabled = True
+                    ch.image = img
+                ls.invalidate(ts)
+                sp.notify(ts, context)
+                self.report({"INFO"}, f"Imported PBR layer '{name}' ({len(matched)} channels).")
+                return {"FINISHED"}
+        except Exception:
+            pass
+
+        obj = getattr(context, "active_object", None)
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Select a mesh or create an Open Painter Texture Set first.")
+            return {"CANCELLED"}
+        mat = _ensure_material(obj)
+        mat.name = name
+        nt = mat.node_tree
+        bsdf = next((n for n in nt.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None)
+        if bsdf is None:
+            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        for ch_name, img_path in matched.items():
+            img = bpy.data.images.load(img_path, check_existing=True)
+            if ch_name != "BASE_COLOR" and hasattr(img, "colorspace_settings"):
+                img.colorspace_settings.name = "Non-Color"
+            tex = nt.nodes.new("ShaderNodeTexImage")
+            tex.image = img
+            tex.label = ch_name
+            if ch_name == "BASE_COLOR" and "Base Color" in bsdf.inputs:
+                nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+            elif ch_name == "ROUGHNESS" and "Roughness" in bsdf.inputs:
+                nt.links.new(tex.outputs["Color"], bsdf.inputs["Roughness"])
+            elif ch_name == "METALLIC" and "Metallic" in bsdf.inputs:
+                nt.links.new(tex.outputs["Color"], bsdf.inputs["Metallic"])
+            elif ch_name == "NORMAL" and "Normal" in bsdf.inputs:
+                nmap = nt.nodes.new("ShaderNodeNormalMap")
+                nt.links.new(tex.outputs["Color"], nmap.inputs["Color"])
+                nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+        self.report({"INFO"}, f"Imported PBR material '{name}' ({len(matched)} channels).")
+        return {"FINISHED"}
+
+
+def _draw_open_painter_brush_bar(self, context):
+    """Show Painter-style Size / Flow / Opacity / Spacing / Symmetry bar in the tool header."""
+    area = getattr(context, "area", None)
+    if not _open_painter_area_registered(area):
+        return
+    scene = getattr(context, "scene", None)
+    ip = getattr(getattr(scene, "tool_settings", None), "image_paint", None)
+    brush = getattr(ip, "brush", None) if ip is not None else None
+    if brush is None:
+        return
+    unified = getattr(ip, "unified_paint_settings", None)
+    size_owner = unified if unified and getattr(unified, "use_unified_size", False) else brush
+    str_owner = unified if unified and getattr(unified, "use_unified_strength", False) else brush
+
+    row = self.layout.row(align=True)
+    space = getattr(getattr(area, "spaces", None), "active", None)
+    is_paint_header = getattr(context, "mode", "") == "PAINT_TEXTURE" or (
+        getattr(area, "type", "") == "IMAGE_EDITOR" and getattr(space, "mode", "") == "PAINT"
+    )
+    if not is_paint_header:
+        row.prop(size_owner, "size", text="Size")
+    if hasattr(brush, "flow"):
+        row.prop(brush, "flow", text="Flow")
+    if not is_paint_header:
+        row.prop(str_owner, "strength", text="Opacity")
+    row.prop(brush, "spacing", text="Spacing")
+    sym = self.layout.row(align=True)
+    for axis, prop in (("X", "use_symmetry_x"), ("Y", "use_symmetry_y"), ("Z", "use_symmetry_z")):
+        if hasattr(ip, prop):
+            sym.prop(ip, prop, text=axis, toggle=True)
+
+
 def _draw_view3d_header_substance_btn(self, context):
     scene = getattr(context, "scene", None)
     if scene is None or not hasattr(scene, "substance_painter_mode"):
         return
-    is_on = scene.substance_painter_mode
     row = self.layout.row(align=True)
     row.operator(
         PAINT_OT_launch_open_painter_52.bl_idname,
@@ -4046,6 +4443,11 @@ def _draw_view3d_header_substance_btn(self, context):
         PAINT_OT_substance_bake_window.bl_idname,
         text="Bake",
         icon="RENDER_STILL",
+    )
+    row.operator(
+        PAINT_OT_import_pbr_material_folder.bl_idname,
+        text="PBR",
+        icon="FILE_FOLDER",
     )
 
 
@@ -4058,6 +4460,7 @@ _CLASSES = (
     VIEW3D_PT_substance_layers_and_masks,
     PAINT_OT_painter_shortcut,
     PAINT_OT_quick_mask_shortcut,
+    PAINT_OT_import_pbr_material_folder,
     PAINT_OT_open_painter_view_layout,
     PAINT_OT_open_painter_shortcut,
     PAINT_OT_swap_mask_color,
@@ -4134,6 +4537,8 @@ def register():
     bpy.types.VIEW3D_HT_header.append(_draw_view3d_header_substance_btn)
     bpy.types.VIEW3D_HT_header.prepend(_draw_open_painter_3d_channel_selector)
     bpy.types.IMAGE_HT_header.prepend(_draw_open_painter_channel_selector)
+    bpy.types.VIEW3D_HT_tool_header.append(_draw_open_painter_brush_bar)
+    bpy.types.IMAGE_HT_tool_header.append(_draw_open_painter_brush_bar)
     _subscribe_open_painter_channel_refresh()
 
     wm = bpy.context.window_manager
@@ -4220,38 +4625,42 @@ def register():
             kmi_quick.properties.action = key
             _addon_keymaps.append((km_image, kmi_quick))
         open_painter_shortcuts = (
-            ("F", False, False, "FOCUS_VIEW"),
-            ("ONE", False, False, "TOOL_PAINT"),
-            ("TWO", False, False, "TOOL_ERASER"),
-            ("FOUR", False, False, "TOOL_FILL"),
-            ("FIVE", False, False, "TOOL_SMEAR"),
-            ("SIX", False, False, "TOOL_CLONE"),
-            ("SEVEN", False, False, "TOOL_EYEDROPPER"),
-            ("LEFT_BRACKET", False, False, "BRUSH_SMALLER"),
-            ("RIGHT_BRACKET", False, False, "BRUSH_LARGER"),
-            ("X", False, False, "INVERT_MASK_VALUE"),
-            ("F1", False, False, "SPLIT_3D_2D"),
-            ("F2", False, False, "ONLY_3D"),
-            ("F3", False, False, "ONLY_2D"),
-            ("F4", False, False, "SWAP_VIEWS"),
-            ("C", False, False, "CHANNEL_NEXT"),
-            ("C", True, False, "CHANNEL_PREVIOUS"),
-            ("B", False, False, "MAP_NEXT"),
-            ("B", True, False, "MAP_PREVIOUS"),
-            ("M", False, False, "MATERIAL"),
-            ("B", True, True, "BAKE"),  # Substance Painter: Ctrl+Shift+B opens bake settings.
-            ("F8", False, False, "BAKE"),
-            ("F9", False, False, "PAINTING"),
-            ("E", True, True, "EXPORT"),
+            ("F", False, False, False, "FOCUS_VIEW"),
+            ("ONE", False, False, False, "TOOL_PAINT"),
+            ("TWO", False, False, False, "TOOL_ERASER"),
+            ("FOUR", False, False, False, "TOOL_FILL"),
+            ("FIVE", False, False, False, "TOOL_SMEAR"),
+            ("SIX", False, False, False, "TOOL_CLONE"),
+            ("SEVEN", False, False, False, "TOOL_EYEDROPPER"),
+            ("S", False, False, False, "STENCIL_PAN"),
+            ("S", True, False, False, "STENCIL_ROTATE"),
+            ("S", False, False, True, "STENCIL_SCALE"),
+            ("LEFT_BRACKET", False, False, False, "BRUSH_SMALLER"),
+            ("RIGHT_BRACKET", False, False, False, "BRUSH_LARGER"),
+            ("X", False, False, False, "INVERT_MASK_VALUE"),
+            ("F1", False, False, False, "SPLIT_3D_2D"),
+            ("F2", False, False, False, "ONLY_3D"),
+            ("F3", False, False, False, "ONLY_2D"),
+            ("F4", False, False, False, "SWAP_VIEWS"),
+            ("C", False, False, False, "CHANNEL_NEXT"),
+            ("C", True, False, False, "CHANNEL_PREVIOUS"),
+            ("B", False, False, False, "MAP_NEXT"),
+            ("B", True, False, False, "MAP_PREVIOUS"),
+            ("M", False, False, False, "MATERIAL"),
+            ("B", True, True, False, "BAKE"),  # Substance Painter: Ctrl+Shift+B opens bake settings.
+            ("F8", False, False, False, "BAKE"),
+            ("F9", False, False, False, "PAINTING"),
+            ("E", True, True, False, "EXPORT"),
         )
         for keymap in (km, km_image):
-            for key, shift, ctrl, action in open_painter_shortcuts:
+            for key, shift, ctrl, alt, action in open_painter_shortcuts:
                 kmi_open = keymap.keymap_items.new(
                     PAINT_OT_open_painter_shortcut.bl_idname,
                     type=key,
                     value="PRESS",
                     shift=shift,
                     ctrl=ctrl,
+                    alt=alt,
                 )
                 kmi_open.properties.action = action
                 _addon_keymaps.append((keymap, kmi_open))
@@ -4274,6 +4683,8 @@ def unregister():
     bpy.types.VIEW3D_HT_header.remove(_draw_view3d_header_substance_btn)
     bpy.types.VIEW3D_HT_header.remove(_draw_open_painter_3d_channel_selector)
     bpy.types.IMAGE_HT_header.remove(_draw_open_painter_channel_selector)
+    bpy.types.VIEW3D_HT_tool_header.remove(_draw_open_painter_brush_bar)
+    bpy.types.IMAGE_HT_tool_header.remove(_draw_open_painter_brush_bar)
     if hasattr(bpy.types.Scene, "substance_bake_settings"):
         del bpy.types.Scene.substance_bake_settings
     if hasattr(bpy.types.Scene, "substance_painter_mode"):

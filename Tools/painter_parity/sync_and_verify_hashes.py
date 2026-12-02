@@ -16,6 +16,8 @@ op_rels = [
     "baking/maps/utility.py",
     "geometry/provenance.py",
     "ui/bake_view.py",
+    "ui/native.py",
+    "ui/inspector.py",
     "painting/brush_bridge.py",
 ]
 

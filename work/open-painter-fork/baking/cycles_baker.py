@@ -215,7 +215,7 @@ def effective_projection_distances(ts, parts):
         )
         return cage_ratio * distance_scale, ray_ratio * distance_scale
     if abs(frontal - 0.01) > 1e-6 or abs(rear - 0.01) > 1e-6:
-        return frontal * distance_scale, max(frontal, rear) * distance_scale
+        return frontal * distance_scale, (frontal + rear) * distance_scale
     ray_ratio = float(settings.relative_ray_distance_factor) if settings.relative_to_bounds else float(settings.ray_distance)
     ray_distance = ray_ratio * distance_scale
     return ray_distance, ray_distance
