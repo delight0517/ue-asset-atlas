@@ -459,6 +459,38 @@ expected_stencil_bindings = {
     ("RIGHTMOUSE", "S", False, "STENCIL_SCALE"),
 }
 assert stencil_bindings == expected_stencil_bindings, f"Bad S+mouse stencil bindings: {stencil_bindings}"
+# Painter Alt+Shift+LMB snaps orbit in 90-degree increments.
+snap_bindings = [
+    kmi
+    for kmi in km3d.keymap_items
+    if kmi.idname == "paint.open_painter_camera_snap"
+]
+assert len(snap_bindings) == 1
+assert snap_bindings[0].type == "LEFTMOUSE" and snap_bindings[0].alt and snap_bindings[0].shift
+assert not any(
+    kmi.idname == "paint.open_painter_camera_snap"
+    for kmi in kmimg.keymap_items
+), "Camera snap should only exist in 3D View"
+from mathutils import Quaternion
+identity_rotation = Quaternion()
+region_3d = area.spaces.active.region_3d
+window_region = next(region for region in area.regions if region.type == "WINDOW")
+quarter_turn = spm._painter_camera_snap_rotation(
+    identity_rotation, window_region.width * 0.25, 0, window_region.width, window_region.height
+)
+assert abs(quarter_turn.angle - math.pi / 2.0) < 1e-5
+assert abs(quarter_turn.axis.z - 1.0) < 1e-5
+quarter_pitch = spm._painter_camera_snap_rotation(
+    identity_rotation, 0, -window_region.height * 0.25, window_region.width, window_region.height
+)
+assert abs(quarter_pitch.angle - math.pi / 2.0) < 1e-5
+assert abs(quarter_pitch.axis.x - 1.0) < 1e-5
+restored_rotation = spm._painter_camera_snap_rotation(
+    identity_rotation, 0, 0, window_region.width, window_region.height
+)
+assert abs(restored_rotation.dot(identity_rotation)) > 0.99999
+print("CHECK_6F_PAINTER_CAMERA_SNAP_OK")
+
 # Painter Alt+mouse camera controls are confined to the mounted Open Painter 3D view.
 camera_bindings = {
     (kmi.type, bool(kmi.alt), bool(kmi.shift), kmi.properties.action)
