@@ -2425,6 +2425,52 @@ class PAINT_OT_open_painter_view_layout(bpy.types.Operator):
         return _open_painter_switch_area(area, desired)
 
 
+_OPEN_PAINTER_SYMMETRY_AXIS = "X"
+
+
+def _toggle_open_painter_symmetry(context, axis=None):
+    """Toggle a selected mirror axis and remember it for Painter's L shortcut."""
+    global _OPEN_PAINTER_SYMMETRY_AXIS
+    tool_settings = getattr(getattr(context, "scene", None), "tool_settings", None)
+    image_paint = getattr(tool_settings, "image_paint", None)
+    axis = str(axis or _OPEN_PAINTER_SYMMETRY_AXIS).upper()
+    if axis not in {"X", "Y", "Z"} or image_paint is None:
+        raise ValueError("Open Painter symmetry needs an Image Paint X, Y, or Z axis.")
+    prop = f"use_symmetry_{axis.lower()}"
+    if not hasattr(image_paint, prop):
+        raise ValueError(f"Blender does not expose Image Paint {axis} symmetry.")
+    _OPEN_PAINTER_SYMMETRY_AXIS = axis
+    enabled = not bool(getattr(image_paint, prop))
+    setattr(image_paint, prop, enabled)
+    return axis, enabled
+
+
+class PAINT_OT_open_painter_symmetry_axis(bpy.types.Operator):
+    """Toggle the selected mirror axis; Painter L toggles the last chosen axis."""
+
+    bl_idname = "paint.open_painter_symmetry_axis"
+    bl_label = "Toggle Open Painter Symmetry"
+    bl_options = {"INTERNAL"}
+
+    action: bpy.props.StringProperty(default="TOGGLE_ACTIVE")
+    axis: bpy.props.StringProperty(default="")
+
+    @classmethod
+    def poll(cls, context):
+        return _open_painter_area_registered(getattr(context, "area", None))
+
+    def execute(self, context):
+        try:
+            axis, enabled = _toggle_open_painter_symmetry(
+                context, self.axis if self.action == "TOGGLE_AXIS" else None
+            )
+        except Exception as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Symmetry {axis}: {'on' if enabled else 'off'}")
+        return {"FINISHED"}
+
+
 def _apply_open_painter_brush_drag(brush, action, start, delta_x, delta_y):
     """Apply Painter's paired horizontal/vertical brush adjustment gesture."""
     if action == "SIZE_HARDNESS":
@@ -4644,8 +4690,13 @@ def _draw_open_painter_brush_bar(self, context):
     sym = self.layout.row(align=True)
     for axis, prop in (("X", "use_symmetry_x"), ("Y", "use_symmetry_y"), ("Z", "use_symmetry_z")):
         if hasattr(ip, prop):
-            sym.prop(ip, prop, text=axis, toggle=True)
-
+            button = sym.operator(
+                PAINT_OT_open_painter_symmetry_axis.bl_idname,
+                text=axis,
+                depress=bool(getattr(ip, prop)),
+            )
+            button.action = "TOGGLE_AXIS"
+            button.axis = axis
 
 def _draw_view3d_header_substance_btn(self, context):
     scene = getattr(context, "scene", None)
@@ -4681,6 +4732,7 @@ _CLASSES = (
     PAINT_OT_import_pbr_material_folder,
     PAINT_OT_open_painter_view_layout,
     PAINT_OT_open_painter_shortcut,
+    PAINT_OT_open_painter_symmetry_axis,
     PAINT_OT_open_painter_brush_adjust,
     PAINT_OT_open_painter_stencil_bypass,
     PAINT_OT_swap_mask_color,
@@ -4901,6 +4953,16 @@ def register():
                 )
                 kmi_stencil.properties.action = action
                 _addon_keymaps.append((keymap, kmi_stencil))
+
+        # Painter L toggles the last selected symmetry axis in Open Painter views.
+        for keymap in (km, km_image):
+            kmi_symmetry = keymap.keymap_items.new(
+                PAINT_OT_open_painter_symmetry_axis.bl_idname,
+                type="L",
+                value="PRESS",
+            )
+            kmi_symmetry.properties.action = "TOGGLE_ACTIVE"
+            _addon_keymaps.append((keymap, kmi_symmetry))
 
         # Painter Ctrl-drag gestures adjust brush parameters only in mounted Open Painter views.
         for keymap in (km, km_image):

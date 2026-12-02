@@ -422,7 +422,7 @@ kmimg = kc.keymaps.get("Image")
 assert km3d is not None and kmimg is not None
 assert any(kmi.idname == "paint.open_painter_stencil_bypass" and kmi.type == "N" for kmi in km3d.keymap_items)
 assert any(kmi.idname == "paint.open_painter_stencil_bypass" and kmi.type == "N" for kmi in kmimg.keymap_items)
-expected_keys = {"F1", "F2", "F3", "F4", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "F", "M", "C", "B", "X", "Y", "U", "I", "LEFT_BRACKET", "RIGHT_BRACKET", "F8"}
+expected_keys = {"F1", "F2", "F3", "F4", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "F", "M", "L", "C", "B", "X", "Y", "U", "I", "LEFT_BRACKET", "RIGHT_BRACKET", "F8"}
 found_3d = {kmi.type for kmi in km3d.keymap_items if kmi.idname.startswith("paint.")}
 missing_3d = expected_keys - found_3d
 assert not missing_3d, f"Missing 3D keymaps: {missing_3d}"
@@ -459,6 +459,37 @@ expected_stencil_bindings = {
     ("RIGHTMOUSE", "S", False, "STENCIL_SCALE"),
 }
 assert stencil_bindings == expected_stencil_bindings, f"Bad S+mouse stencil bindings: {stencil_bindings}"
+# Painter L toggles the last axis selected in the top brush/symmetry bar.
+for keymap in (km3d, kmimg):
+    assert any(
+        kmi.idname == "paint.open_painter_symmetry_axis"
+        and kmi.type == "L"
+        and kmi.properties.action == "TOGGLE_ACTIVE"
+        for kmi in keymap.keymap_items
+    ), f"Missing Painter L symmetry binding in {keymap.name}"
+
+symmetry_settings = scene.tool_settings.image_paint
+saved_symmetry = (
+    symmetry_settings.use_symmetry_x,
+    symmetry_settings.use_symmetry_y,
+    symmetry_settings.use_symmetry_z,
+    spm._OPEN_PAINTER_SYMMETRY_AXIS,
+)
+try:
+    symmetry_settings.use_symmetry_x = False
+    symmetry_settings.use_symmetry_y = False
+    symmetry_settings.use_symmetry_z = False
+    axis, enabled = spm._toggle_open_painter_symmetry(bpy.context, "Y")
+    assert axis == "Y" and enabled and symmetry_settings.use_symmetry_y
+    axis, enabled = spm._toggle_open_painter_symmetry(bpy.context)
+    assert axis == "Y" and not enabled and not symmetry_settings.use_symmetry_y
+    axis, enabled = spm._toggle_open_painter_symmetry(bpy.context, "Z")
+    assert axis == "Z" and enabled and symmetry_settings.use_symmetry_z
+finally:
+    symmetry_settings.use_symmetry_x, symmetry_settings.use_symmetry_y, symmetry_settings.use_symmetry_z = saved_symmetry[:3]
+    spm._OPEN_PAINTER_SYMMETRY_AXIS = saved_symmetry[3]
+print("CHECK_6C_PAINTER_SYMMETRY_TOGGLE_OK")
+
 # Painter Ctrl-drag brush parameter gestures in both Open Painter editors.
 expected_adjust_bindings = {
     ("RIGHTMOUSE", True, "SIZE_HARDNESS"),

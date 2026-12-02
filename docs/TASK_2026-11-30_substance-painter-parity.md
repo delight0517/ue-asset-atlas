@@ -520,3 +520,11 @@ Total output lines: 458
 - Full `Tools/painter_parity/verify_all_parity.py` acceptance passed `ALL_PARITY_CHECKS_PASSED`, including the existing bake, map preview, 222 Asset Shelf previews, and eight export presets (33 outputs).
 - Canonical add-on and Blender 5.0 Roaming / 5.2 Roaming / 5.2.5 Portable copies match SHA-256 `38dc9d0d52b517df773932113edee7607a78000354dd1d05973ad9decd198ffd`.
 - Adobe reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts). Headless interaction logic and keymap registration are verified; live pointer-drag feel and visible values still need GUI confirmation. Full Painter parity remains open.
+
+
+## Painter symmetry shortcut and axis selection — 2026-12-02
+
+- Added Painter-style **L** to toggle the currently selected symmetry axis. The X/Y/Z controls in the Open Painter brush header now remember which axis was last selected, and the same L shortcut is registered in both Open Painter 3D and 2D views. X is the default selected axis.
+- Blender 5.2.5 headless acceptance verifies axis selection, the L toggle state, and keymap registration in both editors: `CHECK_6C_PAINTER_SYMMETRY_TOGGLE_OK`. The full parity suite passed `ALL_PARITY_CHECKS_PASSED`.
+- Canonical add-on and Blender 5.0 Roaming / 5.2 Roaming / 5.2.5 Portable copies match SHA-256 `49c1101b7c09d128e994b06ee0cf62e53fc3ce5b3e12f5b9a3ae09a354b98719`.
+- Adobe documents L as enabling symmetry along the chosen axis: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts). Visible toolbar and live keyboard behavior still need GUI confirmation; full Painter parity remains open.
