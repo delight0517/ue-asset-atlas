@@ -1,0 +1,209 @@
+import importlib
+import math
+import bpy
+import addon_utils
+
+# 1. Enable addons cleanly
+addon_utils.enable("bl_ext.user_default.open_painter", default_set=False, persistent=False)
+addon_utils.enable("substance_painter_mode", default_set=False, persistent=False)
+
+assert hasattr(bpy.types.Scene, "open_painter"), "open_painter missing"
+assert hasattr(bpy.types.Scene, "substance_painter_mode"), "substance_painter_mode missing"
+print("CHECK_1_REGISTER_OK")
+
+# Clear default scene
+bpy.ops.wm.read_factory_settings(use_empty=True)
+addon_utils.enable("bl_ext.user_default.open_painter", default_set=False, persistent=False)
+addon_utils.enable("substance_painter_mode", default_set=False, persistent=False)
+
+scene = bpy.context.scene
+
+def make_uv_cube(name, size=1.0, subdivisions=0, loc=(0, 0, 0)):
+    bpy.ops.mesh.primitive_cube_add(size=size, location=loc)
+    obj = bpy.context.active_object
+    obj.name = name
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66.0))
+    bpy.ops.object.mode_set(mode="OBJECT")
+    if subdivisions > 0:
+        mod = obj.modifiers.new("Sub", "SUBSURF")
+        mod.levels = subdivisions
+        mod.render_levels = subdivisions
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    mat = bpy.data.materials.new(f"{name}_Mat")
+    mat.use_nodes = True
+    obj.data.materials.append(mat)
+    return obj
+
+low = make_uv_cube("TestProp_low", size=1.0)
+high = make_uv_cube("TestProp_high", size=1.04, subdivisions=2)
+
+# 2. Create Open Painter Texture Set + Fill & Paint layers + blend/opacity
+bpy.ops.object.select_all(action="DESELECT")
+low.select_set(True)
+bpy.context.view_layer.objects.active = low
+
+bpy.ops.open_painter.texture_set(action="ADD")
+ts = scene.open_painter.texture_sets[scene.open_painter.active_texture_set]
+ts.name = "M_TestProp"
+ts.resolution = "512"
+
+bpy.ops.open_painter.layer(action="FILL")
+bpy.ops.open_painter.layer(action="PAINT")
+ls = importlib.import_module("bl_ext.user_default.open_painter.core.layer_stack")
+active_layer = ls.active(ts)
+assert active_layer is not None and active_layer.type == "PAINT"
+active_layer.blend_mode = "MULTIPLY"
+active_layer.opacity = 0.75
+assert active_layer.blend_mode == "MULTIPLY"
+assert abs(active_layer.opacity - 0.75) < 1e-5
+print("CHECK_2_LAYERS_OK")
+
+# 3. Native Open Painter Quick Mask (Y -> U -> I -> Y)
+import substance_painter_mode as spm
+op_editor = importlib.import_module("bl_ext.user_default.open_painter.ui.editor")
+win = bpy.context.window
+area = next(a for a in win.screen.areas if a.type == "VIEW_3D")
+op_editor.mount(win, area)
+assert spm._open_painter_area_registered(area)
+
+with bpy.context.temp_override(window=win, screen=win.screen, area=area):
+    ok, msg = spm._op_quick_mask_handle(bpy.context, "Y")
+    assert ok, f"QM Y create failed: {msg}"
+    assert scene.open_painter.paint_mask is True
+    qm_id = scene.open_painter.paint_mask_id
+    qm = next(m for m in active_layer.masks if m.id == qm_id)
+    assert qm.name == spm._OP_QUICK_MASK_NAME
+    assert low.mode == "TEXTURE_PAINT"
+
+    ok, msg = spm._op_quick_mask_handle(bpy.context, "U")
+    assert ok and scene.open_painter.paint_mask is False, f"QM U exit failed: {msg}"
+
+    ok, msg = spm._op_quick_mask_handle(bpy.context, "U")
+    assert ok and scene.open_painter.paint_mask is True, f"QM U resume failed: {msg}"
+
+    ok, msg = spm._op_quick_mask_handle(bpy.context, "I")
+    assert ok and qm.invert is True, f"QM I invert on failed: {msg}"
+
+    ok, msg = spm._op_quick_mask_handle(bpy.context, "I")
+    assert ok and qm.invert is False, f"QM I invert off failed: {msg}"
+
+    # Verify brush_bridge.draw RNA safety while painting mask
+    class _LayoutStub:
+        def __init__(self):
+            self.props_checked = 0
+        def label(self, **kw): pass
+        def operator(self, *a, **kw):
+            return type("Op", (), {})()
+        def template_ID(self, data, prop, **kw):
+            assert hasattr(data, prop), f"Missing template_ID prop {prop}"
+            self.props_checked += 1
+        def prop(self, data, prop, **kw):
+            assert hasattr(data, prop), f"Missing RNA prop {prop} on {type(data).__name__}"
+            self.props_checked += 1
+        def box(self): return self
+        def row(self, **kw): return self
+        def column(self, **kw): return self
+
+    bb = importlib.import_module("bl_ext.user_default.open_painter.painting.brush_bridge")
+    stub = _LayoutStub()
+    bb.draw(stub, bpy.context)
+    assert stub.props_checked >= 10, f"Too few props drawn: {stub.props_checked}"
+    print(f"CHECK_3B_BRUSH_BRIDGE_OK props={stub.props_checked}")
+
+    ok, msg = spm._op_quick_mask_handle(bpy.context, "Y")
+    assert ok and scene.open_painter.paint_mask is False, f"QM Y clear failed: {msg}"
+    assert not any(m.name == spm._OP_QUICK_MASK_NAME for m in active_layer.masks)
+
+print("CHECK_3_QUICK_MASK_OK")
+
+# 4. Bake settings, custom suffixes, Max Frontal/Rear, Restore Defaults, Bake Viz
+custom_low = make_uv_cube("Widget_LP", size=1.0, loc=(5, 0, 0))
+custom_high = make_uv_cube("Widget_HP", size=1.02, subdivisions=1, loc=(5, 0, 0))
+bpy.ops.object.select_all(action="DESELECT")
+custom_low.select_set(True)
+bpy.context.view_layer.objects.active = custom_low
+bpy.ops.open_painter.texture_set(action="ADD")
+ts_custom = scene.open_painter.texture_sets[scene.open_painter.active_texture_set]
+ts_custom.bake.low_poly_suffix = "_LP"
+ts_custom.bake.high_poly_suffix = "_HP"
+bpy.ops.open_painter.bake(action="MATCH_SOURCES")
+assert len(ts_custom.bake.high_objects) == 1 and ts_custom.bake.high_objects[0].object == custom_high
+
+# Restore defaults check
+ts_custom.bake.margin = 4
+ts_custom.bake.max_frontal_distance = 0.05
+with bpy.context.temp_override(window=win, screen=win.screen, area=area):
+    bpy.ops.open_painter.bake_restore_defaults(section="OUTPUT")
+    bpy.ops.open_painter.bake_restore_defaults(section="HIGH_POLY")
+assert ts_custom.resolution == "1024" and ts_custom.bake.margin == 32
+assert abs(ts_custom.bake.max_frontal_distance - 0.01) < 1e-6
+assert ts_custom.bake.low_poly_suffix == "_low" and ts_custom.bake.high_poly_suffix == "_high"
+assert ts_custom.bake.average_normals is True and ts_custom.bake.ignore_backface is True
+
+# Effective distances test
+cb = importlib.import_module("bl_ext.user_default.open_painter.baking.cycles_baker")
+pairing = importlib.import_module("bl_ext.user_default.open_painter.baking.pairing")
+ts.bake.selected_to_active = True
+ts.bake.relative_to_bounds = False
+ts.bake.separate_cage_distance = False
+ts.bake.max_frontal_distance = 0.04
+ts.bake.max_rear_distance = 0.08
+bpy.ops.object.select_all(action="DESELECT")
+low.select_set(True)
+bpy.context.view_layer.objects.active = low
+scene.open_painter.active_texture_set = 0
+with bpy.context.temp_override(window=win, screen=win.screen, area=area):
+    bpy.ops.open_painter.bake(action="MATCH_SOURCES")
+parts = pairing.groups(ts)
+ext_d, ray_d = cb.effective_projection_distances(ts, parts)
+assert abs(ext_d - 0.04) < 1e-6 and abs(ray_d - 0.08) < 1e-6, (ext_d, ray_d)
+
+# Baking Visualization cage overlay + cleanup
+bv = importlib.import_module("bl_ext.user_default.open_painter.ui.bake_view")
+ts.bake.viz_cage_surface = True
+ts.bake.viz_cage_wireframe = True
+ts.bake.viz_show_uv_seams = True
+bv.sync_bake_visualization(bpy.context, ts)
+viz_objs = [o for o in bpy.data.objects if bv._VIZ_CAGE_TAG in o]
+assert len(viz_objs) == 1 and any(m.type in {"DISPLACE", "SOLIDIFY"} for m in viz_objs[0].modifiers)
+with bpy.context.temp_override(window=win, screen=win.screen, area=area):
+    bpy.ops.open_painter.bake_viz_clear()
+assert not [o for o in bpy.data.objects if bv._VIZ_CAGE_TAG in o]
+print("CHECK_4_BAKE_VIZ_AND_SETTINGS_OK")
+
+# 5. Actual 512px bake (Normal, AO, Height, Bent Normal, Opacity)
+ts.resolution = "512"
+ts.bake.margin = 16
+ts.bake.samples = 4
+ts.bake.normal = True
+ts.bake.ao = True
+ts.bake.curvature = False
+ts.bake.height = True
+ts.bake.bent_normal = True
+ts.bake.opacity = True
+bm = importlib.import_module("bl_ext.user_default.open_painter.baking.bake_manager")
+bm.bake_selected(bpy.context, ts)
+baked = {m.kind: m.image for m in ts.baked_maps if m.image is not None}
+for req_kind in ("NORMAL", "AO", "HEIGHT", "BENT_NORMAL", "OPACITY"):
+    assert req_kind in baked, f"Missing baked map {req_kind} in {list(baked.keys())}"
+    assert tuple(baked[req_kind].size) == (512, 512), f"Bad size for {req_kind}: {baked[req_kind].size}"
+print("CHECK_5_ACTUAL_BAKE_OK maps=", sorted(baked.keys()))
+
+# 6. Keymaps audit + clean unregister
+kc = bpy.context.window_manager.keyconfigs.addon
+km3d = kc.keymaps.get("3D View")
+kmimg = kc.keymaps.get("Image")
+assert km3d is not None and kmimg is not None
+expected_keys = {"F1", "F2", "F3", "F4", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "F", "M", "C", "B", "X", "Y", "U", "I", "LEFT_BRACKET", "RIGHT_BRACKET", "F8"}
+found_3d = {kmi.type for kmi in km3d.keymap_items if kmi.idname.startswith("paint.")}
+missing_3d = expected_keys - found_3d
+assert not missing_3d, f"Missing 3D keymaps: {missing_3d}"
+
+addon_utils.disable("substance_painter_mode", default_set=False)
+addon_utils.disable("bl_ext.user_default.open_painter", default_set=False)
+remaining = [kmi.idname for kmi in km3d.keymap_items if kmi.idname.startswith("paint.") and "painter" in kmi.idname]
+assert not remaining, f"Leftover keymaps after unregister: {remaining}"
+print("CHECK_6_KEYMAPS_AND_UNREGISTER_OK")
+print("ALL_PARITY_CHECKS_PASSED")
