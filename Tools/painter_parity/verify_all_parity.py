@@ -214,6 +214,8 @@ with tempfile.TemporaryDirectory() as tmpdir:
     assert ls.channel_for(pbr_layer, "NORMAL").image is not None
     assert ls.channel_for(pbr_layer, "HEIGHT").image is not None
 print("CHECK_5B_PBR_IMPORTER_OK")
+pbr_layer_index = next(i for i, layer in enumerate(ts.layers) if layer.id == pbr_layer.id)
+ls.remove(ts, pbr_layer_index)  # The importer fixture lived in a TemporaryDirectory; keep it out of export evaluation.
 
 # 5C. Read-only Open Painter Asset Shelf library and thumbnail acceptance
 shelf_library = importlib.import_module("bl_ext.user_default.open_painter.ui.shelf_library")
@@ -234,6 +236,84 @@ rich_materials = [
  ]
 assert len(rich_materials) >= 20, f"Expected rendered material thumbnails, got {len(rich_materials)}"
 print("CHECK_5C_ASSET_SHELF_PREVIEWS_OK", len(shelf_images), "items", len(rich_materials), "256px material previews")
+
+# 5D. Export every installed destination preset to disposable task-owned folders
+from pathlib import Path
+export_plan = importlib.import_module("bl_ext.user_default.open_painter.export.plan")
+export_presets = ("BLENDER", "UNREAL", "UNITY", "CUSTOM", "GODOT", "GLTF", "UNITY_URP", "UNITY_HDRP")
+expected_export_labels = {
+    "UNREAL": {"BaseColor", "Normal", "ORM"},
+    "UNITY": {"BaseColor", "Normal", "MetallicSmoothness", "Occlusion"},
+    "CUSTOM": {"Custom"},
+    "GODOT": {"BaseColorOpacity", "Normal", "ORM", "Emission"},
+    "GLTF": {"BaseColorOpacity", "Normal", "OcclusionRoughnessMetallic", "Emissive"},
+    "UNITY_URP": {"BaseMap", "Normal", "MetallicGlossMap", "OcclusionMap", "EmissionMap"},
+    "UNITY_HDRP": {"BaseColorMap", "NormalMap", "MaskMap", "EmissiveColorMap"},
+}
+saved_export = {
+    key: getattr(ts.export, key)
+    for key in ("preset", "file_format", "bit_depth", "follow_target")
+}
+task_root = Path(__file__).resolve().parents[2]
+temp_parent = task_root / "work" / "open-painter-fork"
+old_tempdir = tempfile.tempdir
+total_exported = 0
+try:
+    ts.export.follow_target = False
+    # The exporter and its transaction use TemporaryDirectory internally.
+    # Keep every transient file under the BBS-reserved acceptance root.
+    tempfile.tempdir = str(temp_parent)
+    with tempfile.TemporaryDirectory(prefix="atlas-export-preset-acceptance-", dir=str(temp_parent)) as export_root:
+        for index, preset in enumerate(export_presets):
+            ts.export.preset = preset
+            ts.export.file_format = "TIFF" if index == 0 else "PNG"
+            ts.export.bit_depth = "16" if index == 0 else "8"
+            output_dir = Path(export_root) / preset
+            output_dir.mkdir()
+            plan = export_plan.resolve(
+                bpy.context, contents="TEXTURES", scope="ACTIVE", directory=output_dir
+            )
+            assert plan.ready and len(plan.sets) == 1, f"{preset}: export plan not ready: {plan.problems}"
+            output_set = plan.sets[0]
+            labels = {output.label for output in output_set.outputs}
+            if preset in expected_export_labels:
+                assert labels == expected_export_labels[preset], f"{preset}: wrong channels {labels}"
+            else:
+                expected_blender_labels = {"BaseColor", "Normal", "Height", "Emission", "Opacity", "Roughness", "AO", "Metallic"}
+                assert labels == expected_blender_labels, f"BLENDER: wrong channels {labels}"
+            assert all(output.size == 512 for output in output_set.outputs)
+            assert all(output.file_format == ts.export.file_format for output in output_set.outputs)
+            written = export_plan.execute(bpy.context, plan)
+            expected_paths = {path.resolve() for path in plan.files}
+            assert {Path(path).resolve() for path in written} == expected_paths, f"{preset}: plan/write path mismatch"
+            for path in plan.files:
+                assert path.is_file() and path.stat().st_size > 64, f"{preset}: missing/empty {path.name}"
+                with path.open("rb") as stream:
+                    header = stream.read(26)
+                if ts.export.file_format == "PNG":
+                    assert header[:8] == b"\x89PNG\r\n\x1a\n", f"{preset}: invalid PNG {path.name}"
+                    assert header[24] == int(output_set.bit_depth), f"{preset}: wrong PNG bit depth {header[24]}"
+                else:
+                    assert header[:4] == b"II*\x00", f"{preset}: invalid TIFF {path.name}"
+                    import struct
+                    tiff = path.read_bytes()
+                    count = struct.unpack_from("<H", tiff, 8)[0]
+                    bits_entry = next(struct.unpack_from("<HHII", tiff, 10 + index * 12)
+                                      for index in range(count)
+                                      if struct.unpack_from("<H", tiff, 10 + index * 12)[0] == 258)
+                    tiff_bits = struct.unpack_from("<4H", tiff, bits_entry[3])
+                    assert tiff_bits == (int(output_set.bit_depth),) * 4, f"{preset}: wrong TIFF bit depth {tiff_bits}"
+                loaded = bpy.data.images.load(str(path), check_existing=False)
+                try:
+                    assert tuple(loaded.size) == (512, 512), f"{preset}: wrong dimensions {path.name}: {loaded.size}"
+                finally:
+                    bpy.data.images.remove(loaded)
+            total_exported += len(written)
+finally:
+    tempfile.tempdir = old_tempdir
+    for key, value in saved_export.items():
+        setattr(ts.export, key, value)
+print("CHECK_5D_EXPORT_PRESETS_E2E_OK", len(export_presets), "presets", total_exported, "files")
 
 # 6. Keymaps audit + clean unregister
 kc = bpy.context.window_manager.keyconfigs.addon
