@@ -503,3 +503,11 @@ Total output lines: 458
 - Blender 5.2.5 `verify_all_parity.py` passed, including new checks that the ordinary Substance Mode 3D selector displays the active Base Color composite and actual baked Height/Bent Normal images, then restores the material graph: `CHECK_5F_SUBSTANCE_3D_BAKED_MAP_SELECTION_OK`.
 - Canonical and installed Blender 5.0, 5.2 and 5.2.5 Portable source hash: `dde0c2b57bfa6d63d25f16b0ccc6e5bc2a0287b3193ee6ae869e4f6b22417deb`.
 - This is headless runtime evidence. Interactive menu appearance, map switching with a real user session, and the full seven-screenshot review remain unverified. Full Painter parity remains open.
+
+## Stencil bypass with hold-N — 2026-12-02
+
+- Added the Adobe Painter behavior where holding **N** temporarily ignores the current stencil, scoped to Open Painter-owned 3D View and Image Editor areas. The modal shortcut removes the brush's stencil texture during the hold, restores it on key release/cancel or add-on unregister, and preserves a different stencil assigned by the user during the hold.
+- Blender 5.2.5 runtime acceptance checks `CHECK_6A_STENCIL_BYPASS_RESTORE_OK`: temporary disable, release restoration, and protection against overwriting a replacement stencil. Keymap presence and unregister cleanup are checked in both editor contexts.
+- Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, including actual 512px bakes, combined Normal + Height + Mesh preview, all eight export presets, and the new stencil bypass checks.
+- Canonical add-on and Blender 5.0, 5.2, and 5.2.5 Portable installs all match SHA-256 `39629267f6a53da293c19c61a851dcd150f6614364a27daadb56e890020d9c95`.
+- Adobe reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts) lists N as “Ignore stencil mask”. Live key-hold painting and screen appearance remain unverified because VDM refused to create the isolated app profile (`ISOLATED_APP_PROFILE_REQUIRED`); no physical desktop input was used.
