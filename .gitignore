@@ -26,3 +26,10 @@ UnrealHost/Saved/
 UnrealHost/DerivedDataCache/
 ue_asset_atlas.exe
 *.zip
+
+work/texturecraft-build/
+work/texturecraft-source/
+work/open-painter-acceptance-*/
+work/rollback-*
+work/handoff-*
+work/substance-painter-mode-baseline.json

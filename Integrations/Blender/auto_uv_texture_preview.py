@@ -26,6 +26,14 @@ CHANNEL_KEYWORDS = {
     "ROUGHNESS": ("roughness", "rough"),
     "METALLIC": ("metallic", "metalness", "metal"),
     "EMISSIVE": ("emissive", "emission", "emit"),
+    "HEIGHT": ("height", "bump", "displacement"),
+    "MASK": ("mask", "opacity", "alpha"),
+    "AO": ("ambientocclusion", "ambient_occlusion", "occlusion", "_ao", " ao"),
+    "CURVATURE": ("curvature", "curv"),
+    "POSITION": ("position", "pos"),
+    "THICKNESS": ("thickness", "thick"),
+    "ID": ("_id", "idmap", "id_map"),
+    "MESH_MAP": ("ambientocclusion", "ambient_occlusion", "occlusion", "_ao", " ao", "curvature", "position", "thickness", "idmap", "id_map"),
 }
 
 BSDF_SOCKET_MAP = {
@@ -71,6 +79,11 @@ def _pick_object_texture(obj, mode: str = "AUTO"):
 
         # 1. Trace directly from Principled BSDF socket (handles Normal Map / Bump / ColorRamp chains)
         if bsdf is not None:
+            if target_mode == "HEIGHT":
+                bump = next((n for n in nodes if n.type == "BUMP"), None)
+                img = _trace_tex_image(bump.inputs.get("Height")) if bump is not None else None
+                if img is not None:
+                    return img
             if target_mode == "NORMAL" and "Normal" in bsdf.inputs:
                 img = _trace_tex_image(bsdf.inputs["Normal"])
                 if img is not None:
@@ -92,7 +105,7 @@ def _pick_object_texture(obj, mode: str = "AUTO"):
                 if fallback_img is None:
                     fallback_img = n.image
 
-    return fallback_img if mode == "AUTO" else fallback_img
+    return fallback_img if mode == "AUTO" else None
 
 
 def sync_uv_editors_to_active(scene=None, force: bool = False):
@@ -129,6 +142,12 @@ def sync_uv_editors_to_active(scene=None, force: bool = False):
     _last_signature = sig
     img = _pick_object_texture(obj, mode)
     if img is None:
+        # Do not leave a different channel visible when the selected channel is absent.
+        for area in uv_areas:
+            for space in area.spaces:
+                if space.type == "IMAGE_EDITOR":
+                    space.image = None
+            area.tag_redraw()
         return
 
     for area in uv_areas:
@@ -576,10 +595,18 @@ def register():
         name="Channel",
         items=[
             ("AUTO", "Auto", "Prefer Base Color, fallback to first texture"),
-            ("BASE_COLOR", "Color", "Show Base Color / Albedo map"),
-            ("NORMAL", "Normal", "Show Normal map"),
-            ("ROUGHNESS", "Roughness", "Show Roughness map"),
+            ("BASE_COLOR", "Base Color", "Show Base Color / Albedo map"),
             ("METALLIC", "Metallic", "Show Metallic map"),
+            ("ROUGHNESS", "Roughness", "Show Roughness map"),
+            ("NORMAL", "Normal", "Show Normal map"),
+            ("HEIGHT", "Height", "Show an image connected to a Bump height input or named as a height map"),
+            ("MASK", "Mask / Opacity", "Show mask, opacity or alpha texture"),
+            ("MESH_MAP", "Normal + Height + Mesh", "Show an available mesh map image such as AO, curvature, position, thickness or ID"),
+            ("AO", "Ambient Occlusion", "Show an ambient occlusion map"),
+            ("CURVATURE", "Curvature", "Show a curvature map"),
+            ("POSITION", "Position", "Show a position map"),
+            ("THICKNESS", "Thickness", "Show a thickness map"),
+            ("ID", "ID", "Show an ID map"),
             ("EMISSIVE", "Emissive", "Show Emissive map"),
         ],
         default="AUTO",

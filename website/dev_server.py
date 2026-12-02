@@ -48,6 +48,11 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def guess_type(self, path):
+        if Path(path).suffix.lower() == ".wasm":
+            return "application/wasm"
+        return super().guess_type(path)
+
     def do_GET(self):
         if urlsplit(self.path).path == "/__dev__/manifest":
             try:
