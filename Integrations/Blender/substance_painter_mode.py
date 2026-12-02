@@ -1398,6 +1398,37 @@ _SUBSTANCE_2D_MAP_MODES = {
     "EMISSIVE": "EMISSIVE",
 }
 
+_SUBSTANCE_2D_BAKED_MAP_KINDS = {
+    "HEIGHT": "HEIGHT",
+    "AO": "AO",
+    "CURVATURE": "CURVATURE",
+    "POSITION": "POSITION",
+    "THICKNESS": "THICKNESS",
+    "ID": "ID",
+    "BENT_NORMAL": "BENT_NORMAL",
+    "OPACITY": "OPACITY",
+}
+
+
+def _open_painter_baked_2d_image(context, channel):
+    """Resolve a registered Open Painter bake for the ordinary Blender 2D map picker."""
+    kind = _SUBSTANCE_2D_BAKED_MAP_KINDS.get(channel)
+    if not kind:
+        return None
+    try:
+        import importlib
+        texture_set = importlib.import_module(
+            "bl_ext.user_default.open_painter.core.project_manager"
+        ).active_set(context)
+        baked_map = next(
+            (entry for entry in getattr(texture_set, "baked_maps", ())
+             if entry.kind == kind and entry.image is not None),
+            None,
+        )
+        return baked_map.image if baked_map is not None else None
+    except Exception:
+        return None
+
 
 def _update_substance_2d_channel(self, context):
     """Show a selected material channel image in the Substance workspace's 2D editor."""
@@ -1415,13 +1446,17 @@ def _update_substance_2d_channel(self, context):
     else:
         obj = getattr(context, "active_object", None)
         mat = getattr(obj, "active_material", None) if obj and obj.type == "MESH" else None
-        mode = _SUBSTANCE_2D_MAP_MODES.get(channel)
-        payload = _resolve_substance_preview_payload(mat, mode, obj) if mat and mode else None
-        if payload:
-            if payload[0] == "IMAGE":
-                image = payload[1]
-            elif payload[0] == "SOCKET":
-                image = _preview_image_from_socket(payload[1])
+        baked_image = _open_painter_baked_2d_image(context, channel)
+        if baked_image is not None:
+            image = baked_image
+        else:
+            mode = _SUBSTANCE_2D_MAP_MODES.get(channel)
+            payload = _resolve_substance_preview_payload(mat, mode, obj) if mat and mode else None
+            if payload:
+                if payload[0] == "IMAGE":
+                    image = payload[1]
+                elif payload[0] == "SOCKET":
+                    image = _preview_image_from_socket(payload[1])
 
     if image is None:
         scene.substance_view_status = (
@@ -4523,6 +4558,7 @@ def register():
             ("ROUGHNESS", "Roughness", "Show the connected Roughness image"),
             ("NORMAL", "Normal", "Show the connected Normal image"),
             ("HEIGHT", "Height", "Show the connected Height image"),
+            ("BENT_NORMAL", "Bent Normal", "Show the registered Open Painter baked Bent Normal map"),
             ("AO", "Ambient Occlusion", "Show a connected AO image"),
             ("CURVATURE", "Curvature", "Show a connected Curvature image"),
             ("POSITION", "Position", "Show a connected Position image"),
