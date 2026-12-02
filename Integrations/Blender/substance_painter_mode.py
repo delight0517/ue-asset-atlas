@@ -2452,6 +2452,51 @@ def _apply_open_painter_environment_rotation(shading, start_rotation, delta_x):
     ) % 6.283185307179586
 
 
+class PAINT_OT_open_painter_camera_control(bpy.types.Operator):
+    """Route Painter Alt+mouse camera gestures to Blender's native viewport controls."""
+
+    bl_idname = "paint.open_painter_camera_control"
+    bl_label = "Open Painter Camera Control"
+    bl_options = {"INTERNAL"}
+
+    action: bpy.props.StringProperty()
+
+    @classmethod
+    def poll(cls, context):
+        area = getattr(context, "area", None)
+        return (
+            getattr(area, "type", None) == "VIEW_3D"
+            and _open_painter_area_registered(area)
+        )
+
+    def invoke(self, context, event):
+        area = context.area
+        region = next((item for item in area.regions if item.type == "WINDOW"), None)
+        override = {"area": area, "screen": context.screen}
+        if context.window is not None:
+            override["window"] = context.window
+        if region is not None:
+            override["region"] = region
+        try:
+            with bpy.context.temp_override(**override):
+                if self.action == "CAMERA_ORBIT":
+                    return bpy.ops.view3d.rotate("INVOKE_DEFAULT", use_cursor_init=True)
+                if self.action == "CAMERA_PAN":
+                    return bpy.ops.view3d.move("INVOKE_DEFAULT", use_cursor_init=True)
+                if self.action == "CAMERA_ZOOM":
+                    return bpy.ops.view3d.zoom(
+                        "INVOKE_DEFAULT",
+                        mx=event.mouse_x,
+                        my=event.mouse_y,
+                        use_cursor_init=True,
+                    )
+        except Exception as exc:
+            self.report({"WARNING"}, f"Open Painter camera control failed: {exc}")
+            return {"CANCELLED"}
+        self.report({"WARNING"}, f"Unknown Open Painter camera action: {self.action}")
+        return {"CANCELLED"}
+
+
 class PAINT_OT_open_painter_environment_rotate(bpy.types.Operator):
     """Rotate viewport lighting with Substance Painter's Shift+right-drag gesture."""
 
@@ -4784,6 +4829,7 @@ _CLASSES = (
     PAINT_OT_open_painter_view_layout,
     PAINT_OT_open_painter_shortcut,
     PAINT_OT_open_painter_symmetry_axis,
+    PAINT_OT_open_painter_camera_control,
     PAINT_OT_open_painter_environment_rotate,
     PAINT_OT_open_painter_brush_adjust,
     PAINT_OT_open_painter_stencil_bypass,
@@ -5005,6 +5051,21 @@ def register():
                 )
                 kmi_stencil.properties.action = action
                 _addon_keymaps.append((keymap, kmi_stencil))
+
+        # Painter Alt+mouse orbit, pan, and zoom are scoped to mounted Open Painter 3D views.
+        for mouse_button, action in (
+            ("LEFTMOUSE", "CAMERA_ORBIT"),
+            ("MIDDLEMOUSE", "CAMERA_PAN"),
+            ("RIGHTMOUSE", "CAMERA_ZOOM"),
+        ):
+            kmi_camera = km.keymap_items.new(
+                PAINT_OT_open_painter_camera_control.bl_idname,
+                type=mouse_button,
+                value="PRESS",
+                alt=True,
+            )
+            kmi_camera.properties.action = action
+            _addon_keymaps.append((km, kmi_camera))
 
         # Substance Painter Shift+RMB rotates the viewport lighting environment.
         kmi_environment = km.keymap_items.new(

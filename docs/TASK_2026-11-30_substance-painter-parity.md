@@ -536,3 +536,11 @@ Total output lines: 458
 - Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6D_PAINTER_ENVIRONMENT_ROTATION_OK`. The verifier checks keymap scoping, degree-to-radian conversion, wrapping and restore-to-start behavior.
 - Canonical add-on and Blender 5.0 Roaming / 5.2 Roaming / 5.2.5 Portable copies match SHA-256 `d03918f0fd89f340979dfeac2d2412d516bf9edfbab6da9a5360b49f526df9d8`.
 - Adobe reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts). Headless behavior and keymap scope are verified; live drag feel and viewport lighting response still need GUI confirmation. Full parity remains open.
+
+
+## Painter viewport camera gestures — 2026-12-02
+
+- Added Open Painter 3D-view-only camera bindings: **Alt+left-drag** orbit, **Alt+middle-drag** pan, and **Alt+right-drag** zoom. The wrapper delegates to Blender's native View3D rotate/move/zoom operators, and its poll keeps these bindings out of ordinary Blender viewports.
+- Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6E_PAINTER_CAMERA_BINDINGS_OK`. The check confirms the exact three shortcuts, their 3D-only scope, and the native operator availability; it does not synthesize mouse movement.
+- Canonical add-on and Blender 5.0 Roaming / 5.2 Roaming / 5.2.5 Portable copies match SHA-256 `6dc026a9f4c9e6ea1d9003ee7b91b2ad736ace5fc5e29aa9ce43e74ff567115e`.
+- Adobe reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts). Live orbit/pan/zoom feel remains unverified without an isolated Painter-mode GUI session. Alt+Shift+left snap rotation is still an outstanding interaction.

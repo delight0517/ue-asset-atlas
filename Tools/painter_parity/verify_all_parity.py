@@ -459,6 +459,25 @@ expected_stencil_bindings = {
     ("RIGHTMOUSE", "S", False, "STENCIL_SCALE"),
 }
 assert stencil_bindings == expected_stencil_bindings, f"Bad S+mouse stencil bindings: {stencil_bindings}"
+# Painter Alt+mouse camera controls are confined to the mounted Open Painter 3D view.
+camera_bindings = {
+    (kmi.type, bool(kmi.alt), bool(kmi.shift), kmi.properties.action)
+    for kmi in km3d.keymap_items
+    if kmi.idname == "paint.open_painter_camera_control"
+}
+expected_camera_bindings = {
+    ("LEFTMOUSE", True, False, "CAMERA_ORBIT"),
+    ("MIDDLEMOUSE", True, False, "CAMERA_PAN"),
+    ("RIGHTMOUSE", True, False, "CAMERA_ZOOM"),
+}
+assert camera_bindings == expected_camera_bindings, f"Unexpected Painter camera bindings: {camera_bindings}"
+assert not any(
+    kmi.idname == "paint.open_painter_camera_control"
+    for kmi in kmimg.keymap_items
+), "Painter camera bindings should only exist in 3D View"
+assert all(hasattr(bpy.ops.view3d, name) for name in ("rotate", "move", "zoom"))
+print("CHECK_6E_PAINTER_CAMERA_BINDINGS_OK")
+
 # Painter Shift+RMB rotates the Open Painter 3D viewport environment.
 environment_bindings = [
     kmi
