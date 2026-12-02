@@ -1450,7 +1450,7 @@ _SUBSTANCE_2D_BAKED_MAP_KINDS = {
     "CURVATURE": "CURVATURE",
     "POSITION": "POSITION",
     "THICKNESS": "THICKNESS",
-    "ID": "ID",
+    "ID": ("ID", "MATERIAL_ID", "OBJECT_ID"),
     "BENT_NORMAL": "BENT_NORMAL",
     "OPACITY": "OPACITY",
 }
@@ -1458,9 +1458,11 @@ _SUBSTANCE_2D_BAKED_MAP_KINDS = {
 
 def _open_painter_baked_2d_image(context, channel):
     """Resolve a registered Open Painter bake for the ordinary Blender 2D map picker."""
-    kind = _SUBSTANCE_2D_BAKED_MAP_KINDS.get(channel)
-    if not kind:
+    kinds = _SUBSTANCE_2D_BAKED_MAP_KINDS.get(channel)
+    if not kinds:
         return None
+    if isinstance(kinds, str):
+        kinds = (kinds,)
     try:
         import importlib
         texture_set = importlib.import_module(
@@ -1468,7 +1470,7 @@ def _open_painter_baked_2d_image(context, channel):
         ).active_set(context)
         baked_map = next(
             (entry for entry in getattr(texture_set, "baked_maps", ())
-             if entry.kind == kind and entry.image is not None),
+             if entry.kind in kinds and entry.image is not None),
             None,
         )
         return baked_map.image if baked_map is not None else None
@@ -1837,11 +1839,14 @@ def _apply_substance_view_mode(context):
             "CURVATURE": "CURVATURE",
             "POSITION": "POSITION",
             "THICKNESS": "THICKNESS",
-            "ID": "ID",
+            "ID": ("ID", "MATERIAL_ID", "OBJECT_ID"),
         }.get(mode)
+        baked_kinds = (
+            baked_kind if isinstance(baked_kind, tuple) else (baked_kind,)
+        )
         baked_map = next(
             (entry for entry in getattr(texture_set, "baked_maps", ())
-             if entry.kind == baked_kind and entry.image is not None),
+             if entry.kind in baked_kinds and entry.image is not None),
             None,
         ) if texture_set is not None and baked_kind else None
         if baked_map is not None:
@@ -1859,10 +1864,10 @@ def _apply_substance_view_mode(context):
                 if _apply_material_substance_preview(mat, mode, obj, payload_override=payload)
             )
             scene.substance_view_status = (
-                f"Open Painter baked {baked_kind.replace('_', ' ').title()} preview [{baked_map.image.name}]: "
+                f"Open Painter baked {mode.replace('_', ' ').title()} preview [{baked_map.image.name}]: "
                 f"{applied}/{len(materials)} material(s)"
                 if applied
-                else f"No material target for Open Painter {baked_kind.lower()} preview"
+                else f"No material target for Open Painter {mode.lower()} preview"
             )
             if context.window_manager:
                 for window in context.window_manager.windows:
