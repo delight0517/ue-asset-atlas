@@ -34,6 +34,15 @@ load_canonical_selector_functions(importlib.import_module("substance_painter_mod
 
 assert hasattr(bpy.types.Scene, "open_painter"), "open_painter missing"
 assert hasattr(bpy.types.Scene, "substance_painter_mode"), "substance_painter_mode missing"
+curve_probe = bpy.data.brushes.new("AtlasPainterCurveProbe", mode="TEXTURE_PAINT")
+try:
+    curve_probe.atlas_painter_minimum_size = 37.0
+    curve_probe.atlas_painter_minimum_opacity = 23.0
+    assert abs(curve_probe.curve_size.curves[0].points[0].location[1] - 0.37) < 1e-5
+    assert abs(curve_probe.curve_strength.curves[0].points[0].location[1] - 0.23) < 1e-5
+finally:
+    bpy.data.brushes.remove(curve_probe)
+print("CHECK_1B_BRUSH_PRESSURE_CURVE_CONTROLS_OK")
 print("CHECK_1_REGISTER_OK")
 
 # Clear default scene
@@ -119,6 +128,7 @@ with bpy.context.temp_override(window=win, screen=win.screen, area=area):
     class _LayoutStub:
         def __init__(self):
             self.props_checked = 0
+            self.props_drawn = []
         def label(self, **kw): pass
         def operator(self, *a, **kw):
             return type("Op", (), {})()
@@ -128,6 +138,7 @@ with bpy.context.temp_override(window=win, screen=win.screen, area=area):
         def prop(self, data, prop, **kw):
             assert hasattr(data, prop), f"Missing RNA prop {prop} on {type(data).__name__}"
             self.props_checked += 1
+            self.props_drawn.append((data, prop))
         def box(self): return self
         def row(self, **kw): return self
         def column(self, **kw): return self
@@ -136,6 +147,19 @@ with bpy.context.temp_override(window=win, screen=win.screen, area=area):
     stub = _LayoutStub()
     bb.draw(stub, bpy.context)
     assert stub.props_checked >= 10, f"Too few props drawn: {stub.props_checked}"
+    drawn = {name for _, name in stub.props_drawn}
+    expected_bridge_controls = {
+        "atlas_painter_minimum_size",
+        "atlas_painter_minimum_opacity",
+        "use_flow_pressure",
+        "use_locked_size",
+        "use_scene_spacing",
+        "jitter_unit",
+        "hardness",
+    }
+    assert expected_bridge_controls.issubset(drawn), (
+        f"Painter controls missing from bridge: {expected_bridge_controls - drawn}"
+    )
     print(f"CHECK_3B_BRUSH_BRIDGE_OK props={stub.props_checked}")
 
     ok, msg = spm._op_quick_mask_handle(bpy.context, "Y")
@@ -870,4 +894,5 @@ remaining += [kmi.idname for kmi in kmimg.keymap_items if kmi.idname == "paint.o
 assert not remaining, f"Leftover keymaps after unregister: {remaining}"
 print("CHECK_6_KEYMAPS_AND_UNREGISTER_OK")
 print("ALL_PARITY_CHECKS_PASSED")
+
 

@@ -20,10 +20,69 @@ import addon_utils
 from colorsys import hsv_to_rgb
 from math import atan2, floor, pi
 from random import Random
-from bpy.props import BoolProperty, EnumProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty
 
 _addon_keymaps = []
 _active_stencil_bypass = {}
+
+
+def _brush_curve_floor_get(brush, curve_name):
+    mapping = getattr(brush, curve_name, None)
+    if mapping is None:
+        return 0.0
+    try:
+        mapping.update()
+        points = list(mapping.curves[0].points)
+        if not points:
+            return 0.0
+        point = min(points, key=lambda item: float(item.location[0]))
+        return max(0.0, min(100.0, float(point.location[1]) * 100.0))
+    except (AttributeError, IndexError, TypeError, ValueError, ReferenceError):
+        return 0.0
+
+
+def _brush_curve_floor_set(brush, curve_name, value):
+    mapping = getattr(brush, curve_name, None)
+    if mapping is None:
+        return
+    try:
+        mapping.update()
+        points = list(mapping.curves[0].points)
+        if not points:
+            return
+        point = min(points, key=lambda item: float(item.location[0]))
+        point.location[1] = max(0.0, min(100.0, float(value))) / 100.0
+        mapping.update()
+        brush.update_tag()
+    except (AttributeError, IndexError, TypeError, ValueError, ReferenceError):
+        return
+
+
+def _register_painter_brush_curve_controls():
+    if not hasattr(bpy.types.Brush, "atlas_painter_minimum_size"):
+        bpy.types.Brush.atlas_painter_minimum_size = FloatProperty(
+            name="Minimum Size (%)",
+            min=0.0,
+            max=100.0,
+            subtype="PERCENTAGE",
+            get=lambda brush: _brush_curve_floor_get(brush, "curve_size"),
+            set=lambda brush, value: _brush_curve_floor_set(brush, "curve_size", value),
+        )
+    if not hasattr(bpy.types.Brush, "atlas_painter_minimum_opacity"):
+        bpy.types.Brush.atlas_painter_minimum_opacity = FloatProperty(
+            name="Minimum Stroke Opacity (%)",
+            min=0.0,
+            max=100.0,
+            subtype="PERCENTAGE",
+            get=lambda brush: _brush_curve_floor_get(brush, "curve_strength"),
+            set=lambda brush, value: _brush_curve_floor_set(brush, "curve_strength", value),
+        )
+
+
+def _unregister_painter_brush_curve_controls():
+    for name in ("atlas_painter_minimum_size", "atlas_painter_minimum_opacity"):
+        if hasattr(bpy.types.Brush, name):
+            delattr(bpy.types.Brush, name)
 
 
 def _disable_stencil_temporarily(brush):
@@ -5021,6 +5080,7 @@ _CLASSES = (
 
 def register():
     bpy.app.driver_namespace["ATLAS_OPEN_PAINTER_MAP_BAKER"] = _atlas_open_painter_map_baker
+    _register_painter_brush_curve_controls()
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.substance_painter_mode = BoolProperty(
@@ -5327,12 +5387,14 @@ def unregister():
         del bpy.types.Scene.substance_2d_baked_map
     if hasattr(bpy.types.Scene, "substance_2d_channel"):
         del bpy.types.Scene.substance_2d_channel
+    _unregister_painter_brush_curve_controls()
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
 
 
 if __name__ == "__main__":
     register()
+
 
 
 

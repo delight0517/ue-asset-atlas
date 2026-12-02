@@ -39,6 +39,17 @@ def ensure_brush(context):
             local[OWNER] = True
             local["open_painter_brush_source"] = source_key
             local.use_fake_user = True
+            # Match Painter's 5% minimum tablet response for newly localized brushes.
+            for curve_name in ("curve_size", "curve_strength"):
+                try:
+                    mapping = getattr(local, curve_name, None)
+                    if mapping and mapping.curves and mapping.curves[0].points:
+                        point = min(mapping.curves[0].points, key=lambda item: float(item.location[0]))
+                        if abs(float(point.location[1])) < 1e-6:
+                            point.location[1] = 0.05
+                            mapping.update()
+                except (AttributeError, IndexError, TypeError, ValueError, ReferenceError):
+                    pass
             local.asset_mark()
         bpy.ops.brush.asset_activate(
             asset_library_type="LOCAL", relative_asset_identifier="Brush/" + local.name
@@ -75,13 +86,25 @@ def draw(layout, context):
     row = brush_box.row(align=True)
     row.prop(size_owner, "size", text="Size")
     row.prop(brush, "use_pressure_size", text="", icon="STYLUS_PRESSURE")
+    if hasattr(brush, "atlas_painter_minimum_size"):
+        brush_box.prop(brush, "atlas_painter_minimum_size", text="Minimum Size (%)", slider=True)
 
     if hasattr(brush, "flow"):
-        brush_box.prop(brush, "flow", text="Flow")
+        flow_row = brush_box.row(align=True)
+        flow_row.prop(brush, "flow", text="Flow")
+        if hasattr(brush, "use_flow_pressure"):
+            flow_row.prop(brush, "use_flow_pressure", text="", icon="STYLUS_PRESSURE")
 
     row = brush_box.row(align=True)
     row.prop(strength_owner, "strength", text="Stroke opacity")
     row.prop(brush, "use_pressure_strength", text="", icon="STYLUS_PRESSURE")
+    if hasattr(brush, "atlas_painter_minimum_opacity"):
+        brush_box.prop(
+            brush,
+            "atlas_painter_minimum_opacity",
+            text="Minimum Stroke Opacity (%)",
+            slider=True,
+        )
 
     brush_box.prop(color_targ, "color", text="Color")
     brush_box.prop(brush, "spacing", text="Spacing")
@@ -97,13 +120,22 @@ def draw(layout, context):
         if getattr(slot, "use_random", False) and hasattr(slot, "random_angle"):
             brush_box.prop(slot, "random_angle", text="Angle Jitter")
 
-    brush_box.prop(brush, "jitter", text="Position Jitter")
+    jitter_row = brush_box.row(align=True)
+    jitter_row.prop(brush, "jitter", text="Position Jitter")
+    if hasattr(brush, "use_pressure_jitter"):
+        jitter_row.prop(brush, "use_pressure_jitter", text="", icon="STYLUS_PRESSURE")
+    if hasattr(brush, "jitter_unit"):
+        brush_box.prop(brush, "jitter_unit", text="Jitter Space")
+    if hasattr(brush, "use_scene_spacing"):
+        brush_box.prop(brush, "use_scene_spacing", text="Spacing Space")
     cull_row = brush_box.row(align=True)
     if hasattr(paint, "use_occlude"):
         cull_row.prop(paint, "use_occlude", text="Occlude")
     if hasattr(paint, "use_backface_culling"):
         cull_row.prop(paint, "use_backface_culling", text="Backface culling")
-    if hasattr(brush, "use_scene_size"):
+    if hasattr(brush, "use_locked_size"):
+        brush_box.prop(brush, "use_locked_size", text="Size Space")
+    elif hasattr(brush, "use_scene_size"):
         brush_box.prop(brush, "use_scene_size", text="Size Space (World)")
     brush_box.prop(brush, "use_smooth_stroke", text="Stabilize Stroke")
     if brush.use_smooth_stroke:
@@ -115,6 +147,8 @@ def draw(layout, context):
     alpha_box = layout.box()
     alpha_box.label(text="ALPHA", icon="TEXTURE")
     alpha_box.template_ID(brush, "mask_texture", new="texture.new")
+    if hasattr(brush, "hardness"):
+        alpha_box.prop(brush, "hardness", text="Hardness", slider=True)
     row = alpha_box.row(align=True)
     row.operator("open_painter.import_alpha", text="Import Alpha", icon="IMAGE_DATA")
     row.operator("open_painter.brush_action", text="", icon="X").action = "CLEAR_ALPHA"
@@ -177,3 +211,4 @@ def set_value(project, value):
     owner = color_owner(project.id_data)
     if owner:
         owner.color = (value, value, value)
+
