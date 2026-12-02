@@ -215,6 +215,26 @@ with tempfile.TemporaryDirectory() as tmpdir:
     assert ls.channel_for(pbr_layer, "HEIGHT").image is not None
 print("CHECK_5B_PBR_IMPORTER_OK")
 
+# 5C. Read-only Open Painter Asset Shelf library and thumbnail acceptance
+shelf_library = importlib.import_module("bl_ext.user_default.open_painter.ui.shelf_library")
+assert shelf_library.current(), "Open Painter asset library is missing or stale"
+shelf_manifest = shelf_library.manifest()
+assert shelf_manifest and shelf_manifest.get("names"), "Asset Shelf manifest is empty"
+with bpy.data.libraries.load(str(shelf_library.library_path()), link=True) as (shelf_from, shelf_to):
+    expected_shelf_images = list(shelf_from.images)
+    shelf_to.images = expected_shelf_images
+shelf_images = [image for image in shelf_to.images if image is not None]
+assert len(shelf_images) == len(expected_shelf_images) == len(shelf_manifest["names"])
+preview_sizes = [tuple(image.preview.image_size) if image.preview else (0, 0) for image in shelf_images]
+assert all(width >= 48 and height >= 48 for width, height in preview_sizes), "Missing or undersized shelf preview"
+rich_materials = [
+    image for image, size in zip(shelf_images, preview_sizes)
+    if image.get("open_painter_asset_category") in {"MATERIALS", "SMART_MATERIALS"}
+    and size[0] >= 256 and size[1] >= 256
+ ]
+assert len(rich_materials) >= 20, f"Expected rendered material thumbnails, got {len(rich_materials)}"
+print("CHECK_5C_ASSET_SHELF_PREVIEWS_OK", len(shelf_images), "items", len(rich_materials), "256px material previews")
+
 # 6. Keymaps audit + clean unregister
 kc = bpy.context.window_manager.keyconfigs.addon
 km3d = kc.keymaps.get("3D View")
