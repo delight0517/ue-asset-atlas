@@ -8,6 +8,7 @@
 - **Prior verified slices:** `885a8f1` Stencil chords; `4ac9852` Asset Shelf previews; `96b7bd8` export presets; `b91bbda` baked 2D maps; `77e8bdd` standard Substance Mode 3D maps; `a94f72c` stencil bypass; `8cfe7d0` brush gestures; `60a3b20` symmetry; `021061d` environment rotation; `d08941b` camera modifiers; `94c5e14` camera snap.
 - **Preserved user state:** baseline `work/painter-parity-stencil-s-baseline-20261202.txt` (211 paths; inventory SHA-256 `9ed6829340d6daa7c6aa8188f985912f079b8e428f27e654737e97f5f2a56168`). Do not stage or alter unrelated `ue_asset_atlas.exe.WebView2/**` profile churn, `website/dist/texture-paint/`, or the baseline file.
 - **UI boundary:** no verified isolated Blender GUI session is available; prior private-desktop start returned `ISOLATED_APP_PROFILE_REQUIRED`. No physical monitor input/capture was used. Current evidence is source, headless runtime, and installed hashes; interactive controls and appearance are not visually confirmed.
+- **Recent incident:** a separate Blender 5.2.5 background native-paint attempt crashed in brush asset activation (`EXCEPTION_ACCESS_VIOLATION`); do not repeat that headless route. It does not show a defect in interactive painting.
 - **Outstanding goal:** screenshot-by-screenshot parity audit; live stencil/camera drags; brush/layer/mask painting; bake interactions; save/export and Atlas handoff. Keep the full parity goal active.
 - **Next:** audit remaining screenshot-visible controls, prioritize 3D/UV painting interactions and texture-map presentation, and verify GUI behavior only through a verified isolated session or user-returned screenshots. Commit each verified feature slice.
 
@@ -25,4 +26,5 @@
 - Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6C_PAINTER_SYMMETRY_TOGGLE_OK`. Canonical plus Blender 5.0/5.2/5.2.5 Portable add-on hash: `49c1101b7c09d128e994b06ee0cf62e53fc3ce5b3e12f5b9a3ae09a354b98719`.
 - Live header rendering and keypress dispatch still need GUI confirmation. VDM status reports Blender private-desktop targets, but `ue_asset_atlas_desktop` start again returned `ISOLATED_APP_PROFILE_REQUIRED`; no physical desktop input or capture was used.
 - Next: continue the screenshot-by-screenshot audit and implement remaining official Painter controls without duplicating completed slices.
+
 

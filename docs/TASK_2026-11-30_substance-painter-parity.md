@@ -553,3 +553,9 @@ Total output lines: 458
 - Live pointer-drag behavior and visible camera response remain unverified because an isolated Painter-mode GUI session is unavailable; no physical desktop input or capture was used. Full visual parity remains open.
 - Reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts).
 
+## Headless native paint-stroke verification attempt — 2026-12-02
+
+- **Symptom/evidence:** An isolated Blender 5.2.5 background process crashed with `EXCEPTION_ACCESS_VIOLATION (0xc0000005)` in `WM_toolsystem_activate_brush_and_tool` / `brush_asset_activate_exec` while trying to activate Blender's native Texture Paint brush for a synthetic stroke. The process ended; no Blender process remains.
+- **Scope:** This was an exploratory headless acceptance attempt, separate from the passing Painter parity suite. It does not demonstrate a defect in interactive painting or the installed Open Painter integration.
+- **Correction:** Stop this background operator route; do not repeat the same brush activation attempt in headless mode. Continue source-side work and verify a single paint stroke only in a confirmed isolated GUI session or with a user-operated screenshot/observation.
+
