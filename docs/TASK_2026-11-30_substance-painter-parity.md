@@ -490,7 +490,7 @@ Total output lines: 458
 
 ## Substance Mode baked 2D map picker — 2026-12-02
 
-- Fixed ordinary Blender Image Editor map selection so the 2D Map dropdown resolves the active Open Painter texture set's registered bake first, then falls back to material nodes. Covered Height, AO, Curvature, Position, Thickness, ID, Bent Normal and Opacity. Added Bent Normal to the selector.
+- Commit `b91bbda` fixes ordinary Blender Image Editor map selection so the 2D Map dropdown resolves the active Open Painter texture set's registered bake first, then falls back to material nodes. Covered Height, AO, Curvature, Position, Thickness, ID, Bent Normal and Opacity. Added Bent Normal to the selector.
 - Extended the Blender 5.2.5 headless acceptance suite to select the freshly baked Height and Bent Normal maps in Substance Mode, verify the selected image is reported, and verify ordinary Image Editors display the selected Height image when present.
 - Blender 5.2.5 acceptance: `ALL_PARITY_CHECKS_PASSED`; focused output: `CHECK_5E_BAKED_2D_MAP_SELECTION_OK TestProp_low_Bake_HEIGHT TestProp_low_Bake_BENT_NORMAL`. Existing bake, layer, shortcut, asset-preview and eight export-preset checks also passed.
 - Canonical and installed Blender 5.0, 5.2 and 5.2.5 Portable add-on SHA-256: `5f4624382f9f56ffcda7533a312e2c7940fc67e99e69b070b99e9eac1b23df02`.
