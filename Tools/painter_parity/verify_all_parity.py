@@ -459,6 +459,46 @@ expected_stencil_bindings = {
     ("RIGHTMOUSE", "S", False, "STENCIL_SCALE"),
 }
 assert stencil_bindings == expected_stencil_bindings, f"Bad S+mouse stencil bindings: {stencil_bindings}"
+# Painter Ctrl-drag brush parameter gestures in both Open Painter editors.
+expected_adjust_bindings = {
+    ("RIGHTMOUSE", True, "SIZE_HARDNESS"),
+    ("LEFTMOUSE", True, "FLOW_ROTATION"),
+}
+for keymap in (km3d, kmimg):
+    actual_adjust_bindings = {
+        (kmi.type, bool(kmi.ctrl), kmi.properties.action)
+        for kmi in keymap.keymap_items
+        if kmi.idname == "paint.open_painter_brush_adjust"
+    }
+    assert actual_adjust_bindings == expected_adjust_bindings, (
+        f"Bad Ctrl-drag brush bindings in {keymap.name}: {actual_adjust_bindings}"
+    )
+
+adjust_brush = scene.tool_settings.image_paint.brush or bb.ensure_brush(bpy.context)
+adjust_slot = adjust_brush.texture_slot
+saved_adjust_values = (
+    adjust_brush.size,
+    adjust_brush.hardness,
+    adjust_brush.flow,
+    adjust_slot.angle,
+)
+try:
+    adjust_brush.size = 100
+    adjust_brush.hardness = 0.5
+    adjust_brush.flow = 0.4
+    adjust_slot.angle = 0.0
+    size_start = {"size": 100.0, "hardness": 0.5}
+    spm._apply_open_painter_brush_drag(adjust_brush, "SIZE_HARDNESS", size_start, 240, -60)
+    assert adjust_brush.size == 200
+    assert abs(adjust_brush.hardness - 0.75) < 1e-6
+    flow_start = {"flow": 0.4, "angle": 0.0}
+    spm._apply_open_painter_brush_drag(adjust_brush, "FLOW_ROTATION", flow_start, 150, 90)
+    assert abs(adjust_brush.flow - 0.9) < 1e-6
+    assert abs(adjust_slot.angle - 4.71238898038469) < 1e-6
+finally:
+    adjust_brush.size, adjust_brush.hardness, adjust_brush.flow, adjust_slot.angle = saved_adjust_values
+print("CHECK_6B_PAINTER_BRUSH_GESTURES_OK")
+
 
 addon_utils.disable("substance_painter_mode", default_set=False)
 addon_utils.disable("bl_ext.user_default.open_painter", default_set=False)

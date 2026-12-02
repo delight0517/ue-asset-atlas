@@ -511,3 +511,12 @@ Total output lines: 458
 - Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, including actual 512px bakes, combined Normal + Height + Mesh preview, all eight export presets, and the new stencil bypass checks.
 - Canonical add-on and Blender 5.0, 5.2, and 5.2.5 Portable installs all match SHA-256 `39629267f6a53da293c19c61a851dcd150f6614364a27daadb56e890020d9c95`.
 - Adobe reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts) lists N as “Ignore stencil mask”. Live key-hold painting and screen appearance remain unverified because VDM refused to create the isolated app profile (`ISOLATED_APP_PROFILE_REQUIRED`); no physical desktop input was used.
+
+
+## Painter Ctrl-drag brush parameter gestures — 2026-12-02
+
+- Added Substance Painter's **Ctrl+right-drag** size/hardness control and **Ctrl+left-drag** flow/rotation control in Open Painter-owned 3D View and Image Editor areas. Horizontal movement scales size (doubling per 240 px) or adjusts flow; vertical movement adjusts hardness or brush texture rotation. Escape restores the values captured when the gesture began.
+- The shortcuts are registered only in the two mounted Open Painter editors and are removed during add-on unregister. Blender 5.2.5 checks the exact bindings in both editors and verifies size, hardness, flow, angle wrapping, and restoration: `CHECK_6B_PAINTER_BRUSH_GESTURES_OK`.
+- Full `Tools/painter_parity/verify_all_parity.py` acceptance passed `ALL_PARITY_CHECKS_PASSED`, including the existing bake, map preview, 222 Asset Shelf previews, and eight export presets (33 outputs).
+- Canonical add-on and Blender 5.0 Roaming / 5.2 Roaming / 5.2.5 Portable copies match SHA-256 `38dc9d0d52b517df773932113edee7607a78000354dd1d05973ad9decd198ffd`.
+- Adobe reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts). Headless interaction logic and keymap registration are verified; live pointer-drag feel and visible values still need GUI confirmation. Full Painter parity remains open.

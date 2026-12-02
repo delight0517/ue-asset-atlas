@@ -10,3 +10,11 @@
 - **Outstanding goal:** full seven-screenshot visual audit; interactive S+LMB/Shift+S+LMB/S+MMB/S+RMB stencil feel; actual brush, layer, mask and 3D/UV painting; bake workflows; save/export and Atlas handoff. Keep the full parity goal active.
 - **UI boundary:** VDM reports Blender targets with a private-desktop policy, but starting `ue_asset_atlas_desktop` failed with `ISOLATED_APP_PROFILE_REQUIRED`; no isolated session exists. Do not automate or capture the physical monitor. Existing screenshots are historical evidence only; do not claim fresh live UI acceptance.
 - **Next:** continue from current source and task doc. First resolve a valid isolated Blender target or use headless checks for the next concrete gap; then proceed screenshot-by-screenshot. Preserve one official app release and commit each verified implementation slice cleanly.
+
+
+## Painter Ctrl-drag brush adjustment — 2026-12-02
+
+- Implemented Adobe Painter Ctrl+RMB size/hardness and Ctrl+LMB flow/texture-rotation adjustments in the mounted Open Painter 3D and 2D editors. Escape restores initial brush values. Canonical plus Blender 5.0, 5.2, and 5.2.5 Portable add-on SHA-256: `38dc9d0d52b517df773932113edee7607a78000354dd1d05973ad9decd198ffd`.
+- Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including new `CHECK_6B_PAINTER_BRUSH_GESTURES_OK`. All existing map baking, texture previews, export presets and keymap cleanup checks passed.
+- Live pointer-drag appearance/feel remains unverified; no new GUI session or physical desktop interaction was used. Remaining: complete the screenshot-by-screenshot visual audit and validate the gesture with an isolated or user-operated Blender UI.
+- Reference: https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts
