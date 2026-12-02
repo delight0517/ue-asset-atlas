@@ -2425,6 +2425,98 @@ class PAINT_OT_open_painter_view_layout(bpy.types.Operator):
         return _open_painter_switch_area(area, desired)
 
 
+def _apply_open_painter_brush_drag(brush, action, start, delta_x, delta_y):
+    """Apply Painter's paired horizontal/vertical brush adjustment gesture."""
+    if action == "SIZE_HARDNESS":
+        size = float(start["size"]) * (2.0 ** (float(delta_x) / 240.0))
+        brush.size = max(1, min(5000, round(size)))
+        brush.hardness = max(0.0, min(1.0, float(start["hardness"]) - float(delta_y) / 240.0))
+    elif action == "FLOW_ROTATION":
+        brush.flow = max(0.0, min(1.0, float(start["flow"]) + float(delta_x) / 300.0))
+        slot = getattr(brush, "texture_slot", None)
+        if slot is not None:
+            slot.angle = (float(start["angle"]) - float(delta_y) * 0.017453292519943295) % 6.283185307179586
+    else:
+        raise ValueError(f"Unknown Painter brush adjustment: {action}")
+
+
+class PAINT_OT_open_painter_brush_adjust(bpy.types.Operator):
+    """Adjust Open Painter brush properties with Substance-style Ctrl-drag gestures."""
+
+    bl_idname = "paint.open_painter_brush_adjust"
+    bl_label = "Adjust Open Painter Brush"
+    bl_options = {"INTERNAL"}
+
+    action: bpy.props.StringProperty()
+
+    @classmethod
+    def poll(cls, context):
+        return _open_painter_area_registered(getattr(context, "area", None))
+
+    def invoke(self, context, event):
+        paint = getattr(getattr(context.scene, "tool_settings", None), "image_paint", None)
+        brush = getattr(paint, "brush", None)
+        if brush is None or getattr(brush, "library", None):
+            try:
+                import importlib
+                brush = importlib.import_module(
+                    "bl_ext.user_default.open_painter.painting.brush_bridge"
+                ).ensure_brush(context)
+            except Exception as exc:
+                self.report({"WARNING"}, f"Open Painter brush unavailable: {exc}")
+                return {"CANCELLED"}
+        self._brush = brush
+        if self.action == "SIZE_HARDNESS":
+            self._start_values = {
+                "size": float(brush.size),
+                "hardness": float(getattr(brush, "hardness", 0.0)),
+            }
+            self._mouse_button = "RIGHTMOUSE"
+        elif self.action == "FLOW_ROTATION":
+            slot = getattr(brush, "texture_slot", None)
+            self._start_values = {
+                "flow": float(getattr(brush, "flow", 1.0)),
+                "angle": float(getattr(slot, "angle", 0.0)),
+            }
+            self._mouse_button = "LEFTMOUSE"
+        else:
+            return {"CANCELLED"}
+        self._start_mouse = (event.mouse_x, event.mouse_y)
+        self._adjust_area = context.area
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "WINDOW_DEACTIVATE"}:
+            _apply_open_painter_brush_drag(self._brush, self.action, self._start_values, 0, 0)
+            return {"CANCELLED"}
+        if event.type == "MOUSEMOVE":
+            delta_x = event.mouse_x - self._start_mouse[0]
+            delta_y = event.mouse_y - self._start_mouse[1]
+            try:
+                _apply_open_painter_brush_drag(
+                    self._brush, self.action, self._start_values, delta_x, delta_y
+                )
+                self._adjust_area.tag_redraw()
+            except Exception as exc:
+                self.report({"WARNING"}, f"Brush adjustment failed: {exc}")
+                _apply_open_painter_brush_drag(self._brush, self.action, self._start_values, 0, 0)
+                return {"CANCELLED"}
+            return {"RUNNING_MODAL"}
+        if event.type == self._mouse_button and event.value == "RELEASE":
+            return {"FINISHED"}
+        return {"RUNNING_MODAL"}
+
+    def cancel(self, context):
+        brush = getattr(self, "_brush", None)
+        start = getattr(self, "_start_values", None)
+        if brush is not None and start is not None:
+            try:
+                _apply_open_painter_brush_drag(brush, self.action, start, 0, 0)
+            except Exception:
+                pass
+
+
 class PAINT_OT_open_painter_stencil_bypass(bpy.types.Operator):
     """Hold N to temporarily ignore the active stencil."""
 
@@ -4589,6 +4681,7 @@ _CLASSES = (
     PAINT_OT_import_pbr_material_folder,
     PAINT_OT_open_painter_view_layout,
     PAINT_OT_open_painter_shortcut,
+    PAINT_OT_open_painter_brush_adjust,
     PAINT_OT_open_painter_stencil_bypass,
     PAINT_OT_swap_mask_color,
     PAINT_OT_toggle_eraser_brush,
@@ -4808,6 +4901,21 @@ def register():
                 )
                 kmi_stencil.properties.action = action
                 _addon_keymaps.append((keymap, kmi_stencil))
+
+        # Painter Ctrl-drag gestures adjust brush parameters only in mounted Open Painter views.
+        for keymap in (km, km_image):
+            for mouse_button, action in (
+                ("RIGHTMOUSE", "SIZE_HARDNESS"),
+                ("LEFTMOUSE", "FLOW_ROTATION"),
+            ):
+                kmi_adjust = keymap.keymap_items.new(
+                    PAINT_OT_open_painter_brush_adjust.bl_idname,
+                    type=mouse_button,
+                    value="PRESS",
+                    ctrl=True,
+                )
+                kmi_adjust.properties.action = action
+                _addon_keymaps.append((keymap, kmi_adjust))
 
         # Painter N temporarily ignores the active stencil only in Open Painter views.
         for keymap in (km, km_image):
