@@ -1,9 +1,3 @@
-Warning: truncated output (original token count: 20715)
-Total output lines: 409
-
-Warning: truncated output (original token count: 23585)
-Total output lines: 458
-
 # Execution card — Atlas Painter-like mode
 
 - Task: `bb-5cced84a-2e7c-49c5-a78c-b6075a65651c`; owner: Codex current thread.
@@ -558,3 +552,11 @@ Total output lines: 458
 - **Symptom/evidence:** An isolated Blender 5.2.5 background process crashed with `EXCEPTION_ACCESS_VIOLATION (0xc0000005)` in `WM_toolsystem_activate_brush_and_tool` / `brush_asset_activate_exec` while trying to activate Blender's native Texture Paint brush for a synthetic stroke. The process ended; no Blender process remains.
 - **Scope:** This was an exploratory headless acceptance attempt, separate from the passing Painter parity suite. It does not demonstrate a defect in interactive painting or the installed Open Painter integration.
 - **Correction:** Stop this background operator route; do not repeat the same brush activation attempt in headless mode. Continue source-side work and verify a single paint stroke only in a confirmed isolated GUI session or with a user-operated screenshot/observation.
+
+
+## All Substance 2D map selector channels — 2026-12-02
+
+- Expanded `Tools/painter_parity/verify_all_parity.py` with `CHECK_5H_ALL_2D_MAP_CHANNELS_OK`: all 13 selector choices now resolve and report the expected real test image. The check covers Base Color, Metallic, Roughness, Normal, baked Height/Bent Normal/AO/Opacity, Curvature, Position, Thickness, ID and Emissive, then removes its temporary material/images.
+- Blender 5.2.5 full acceptance was rerun after the change and passed `ALL_PARITY_CHECKS_PASSED`, including actual Normal/AO/Height/Bent Normal/Opacity bakes, PBR folder import, 222 Asset Shelf previews, eight export presets/33 outputs, Stencil bypass, and camera/brush gesture checks. Blender emitted only the existing `Material.use_nodes` deprecation warning for Blender 6.0.
+- The Stencil `S`, `Shift+S`, and `Alt+S` transform bindings and 3D BVH Bent Normal/High-Poly Height are already present in ancestor commit `d3911fc`; no duplicate implementation was added. Headless keymap acceptance does not prove interactive drag feel.
+- Full screenshot-by-screenshot visual parity, real GUI painting, live stencil transforms, and Atlas save/export handoff remain open. Full parity is not claimed.
