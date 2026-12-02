@@ -23,6 +23,52 @@ from random import Random
 from bpy.props import BoolProperty, EnumProperty
 
 _addon_keymaps = []
+_active_stencil_bypass = {}
+
+
+def _disable_stencil_temporarily(brush):
+    if brush is None:
+        return False
+    try:
+        pointer = brush.as_pointer()
+        texture = brush.mask_texture
+    except (AttributeError, ReferenceError):
+        return False
+    if pointer in _active_stencil_bypass:
+        return True
+    if texture is None:
+        return False
+    _active_stencil_bypass[pointer] = (brush, texture)
+    try:
+        brush.mask_texture = None
+    except Exception:
+        _active_stencil_bypass.pop(pointer, None)
+        return False
+    return True
+
+
+def _restore_stencil_temporarily(brush=None):
+    pointers = (
+        [brush.as_pointer()]
+        if brush is not None
+        else list(_active_stencil_bypass)
+    )
+    restored = False
+    for pointer in pointers:
+        entry = _active_stencil_bypass.pop(pointer, None)
+        if entry is None:
+            continue
+        target, texture = entry
+        try:
+            # Preserve a texture the user may have assigned while the bypass was held.
+            if target.mask_texture is None:
+                target.mask_texture = texture
+                restored = True
+        except (AttributeError, ReferenceError):
+            pass
+    return restored
+
+
 
 PAINTER_OPEN_SOURCE_ADDONS = (
     "bl_ext.user_default.open_painter",
@@ -2379,6 +2425,48 @@ class PAINT_OT_open_painter_view_layout(bpy.types.Operator):
         return _open_painter_switch_area(area, desired)
 
 
+class PAINT_OT_open_painter_stencil_bypass(bpy.types.Operator):
+    """Hold N to temporarily ignore the active stencil."""
+
+    bl_idname = "paint.open_painter_stencil_bypass"
+    bl_label = "Temporarily Ignore Stencil"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return _open_painter_area_registered(getattr(context, "area", None))
+
+    def invoke(self, context, event):
+        paint = getattr(getattr(context.scene, "tool_settings", None), "image_paint", None)
+        brush = getattr(paint, "brush", None)
+        if brush is None or brush.mask_texture is None:
+            self.report({"INFO"}, "Assign a stencil texture before holding N to ignore it.")
+            return {"CANCELLED"}
+        if not _disable_stencil_temporarily(brush):
+            self.report({"WARNING"}, "Could not temporarily disable the active stencil.")
+            return {"CANCELLED"}
+        self._stencil_brush = brush
+        try:
+            context.window_manager.modal_handler_add(self)
+        except Exception as exc:
+            _restore_stencil_temporarily(brush)
+            self.report({"WARNING"}, f"Stencil bypass could not start: {exc}")
+            return {"CANCELLED"}
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type == "N" and event.value == "RELEASE":
+            _restore_stencil_temporarily(getattr(self, "_stencil_brush", None))
+            return {"FINISHED"}
+        if event.type in {"ESC", "WINDOW_DEACTIVATE"}:
+            _restore_stencil_temporarily(getattr(self, "_stencil_brush", None))
+            return {"CANCELLED"}
+        return {"PASS_THROUGH"}
+
+    def cancel(self, context):
+        _restore_stencil_temporarily(getattr(self, "_stencil_brush", None))
+
+
 class PAINT_OT_open_painter_shortcut(bpy.types.Operator):
     """Substance-style shortcuts routed to Open Painter's native Blender APIs."""
 
@@ -4501,6 +4589,7 @@ _CLASSES = (
     PAINT_OT_import_pbr_material_folder,
     PAINT_OT_open_painter_view_layout,
     PAINT_OT_open_painter_shortcut,
+    PAINT_OT_open_painter_stencil_bypass,
     PAINT_OT_swap_mask_color,
     PAINT_OT_toggle_eraser_brush,
     PAINT_OT_smart_uv_mask_from_selection,
@@ -4720,6 +4809,15 @@ def register():
                 kmi_stencil.properties.action = action
                 _addon_keymaps.append((keymap, kmi_stencil))
 
+        # Painter N temporarily ignores the active stencil only in Open Painter views.
+        for keymap in (km, km_image):
+            kmi_bypass = keymap.keymap_items.new(
+                PAINT_OT_open_painter_stencil_bypass.bl_idname,
+                type="N",
+                value="PRESS",
+            )
+            _addon_keymaps.append((keymap, kmi_bypass))
+
         # Painter E rotates the active tool. Preserve Blender's native E behavior.
         _addon_keymaps.extend([(km, kmi), (km, kmi_b), (km, kmi_f8), (km_tp, kmi_x)])
 
@@ -4729,6 +4827,7 @@ def unregister():
         del bpy.app.driver_namespace["ATLAS_OPEN_PAINTER_MAP_BAKER"]
     _unsubscribe_open_painter_channel_refresh()
     _restore_all_substance_previews(bpy.context)
+    _restore_stencil_temporarily()
     for km, kmi in _addon_keymaps:
         try:
             km.keymap_items.remove(kmi)
