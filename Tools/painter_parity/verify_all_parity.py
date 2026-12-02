@@ -363,7 +363,7 @@ assert base_color_snapshot in base_preview_images, (
     "Substance Mode 3D Base Color preview did not display the active layer composite"
 )
 scene.substance_view_mode = "MATERIAL"
-for view_mode, baked_image in (("HEIGHT", height_bake.image), ("BENT_NORMAL", bent_bake.image)):
+for view_mode, baked_image in (("HEIGHT", height_bake.image), ("BENT_NORMAL", bent_bake.image), ("OPACITY", baked["OPACITY"])):
     scene.substance_view_mode = view_mode
     assert baked_image.name in scene.substance_view_status, (
         f"Substance Mode 3D {view_mode} selector did not resolve the active baked map: "
@@ -449,7 +449,7 @@ normal_texture = make_map_image("NORMAL")
 normal_node = map_nodes.new("ShaderNodeNormalMap")
 map_links.new(normal_texture.outputs["Color"], normal_node.inputs["Color"])
 map_links.new(normal_node.outputs["Normal"], map_bsdf.inputs["Normal"])
-for channel in ("CURVATURE", "POSITION", "THICKNESS", "ID"):
+for channel in ("CURVATURE", "POSITION", "THICKNESS", "ID", "MASK", "AO"):
     make_map_image(channel)
 
 old_material_index = low.active_material_index
@@ -477,6 +477,69 @@ try:
             f"2D {channel} map selector did not resolve the expected image "
             f"{expected_image.name}: {scene.substance_view_status}"
         )
+
+    # 5I. The full 3D selector resolves each exposed material or mesh-map channel.
+    view_items = bpy.types.Scene.bl_rna.properties["substance_view_mode"].enum_items
+    expected_view_ids = {
+        "MATERIAL", "BASE_COLOR", "METALLIC", "ROUGHNESS", "NORMAL", "HEIGHT",
+        "NORMAL_HEIGHT_MESH", "MASK", "MESH_MAP", "AO", "CURVATURE", "POSITION",
+        "THICKNESS", "ID", "BENT_NORMAL", "OPACITY", "EMISSIVE",
+    }
+    view_item_ids = {item.identifier for item in view_items}
+    assert expected_view_ids.issubset(view_item_ids), (
+        f"Missing 3D channel entries: {expected_view_ids - view_item_ids}"
+    )
+    height_texture = make_map_image("HEIGHT")
+    height_bump = map_nodes.new("ShaderNodeBump")
+    map_links.new(height_texture.outputs["Color"], height_bump.inputs["Height"])
+    expected_view_images = {
+        "BASE_COLOR": map_test_images["BASE_COLOR"],
+        "METALLIC": map_test_images["METALLIC"],
+        "ROUGHNESS": map_test_images["ROUGHNESS"],
+        "NORMAL": map_test_images["NORMAL"],
+        "HEIGHT": map_test_images["HEIGHT"],
+        "MASK": map_test_images["MASK"],
+        "MESH_MAP": map_test_images["AO"],
+        "AO": map_test_images["AO"],
+        "CURVATURE": map_test_images["CURVATURE"],
+        "POSITION": map_test_images["POSITION"],
+        "THICKNESS": map_test_images["THICKNESS"],
+        "ID": map_test_images["ID"],
+        "EMISSIVE": map_test_images["EMISSIVE"],
+    }
+    scene.substance_painter_mode = False
+    expected_target_materials = []
+    for target_mat in low.data.materials:
+        if target_mat is not None and target_mat not in expected_target_materials:
+            expected_target_materials.append(target_mat)
+    expected_target_count = len(expected_target_materials)
+    for view_mode, expected_image in expected_view_images.items():
+        payload = spm._resolve_substance_preview_payload(map_material, view_mode, low)
+        assert payload is not None, f"3D {view_mode} selector did not resolve an image payload"
+        resolved_image = (
+            payload[1]
+            if payload[0] == "IMAGE"
+            else spm._preview_image_from_socket(payload[1])
+            if payload[0] == "SOCKET"
+            else None
+        )
+        assert resolved_image == expected_image, (
+            f"3D {view_mode} selector resolved the wrong image: {resolved_image}"
+        )
+        scene.substance_view_mode = view_mode
+        spm._apply_substance_view_mode(bpy.context)
+        status_counts = scene.substance_view_status.rsplit(": ", 1)[-1].split(" ", 1)[0].split("/")
+        assert len(status_counts) == 2, (
+            f"3D {view_mode} preview did not report an applied target: {scene.substance_view_status}"
+        )
+        applied_count, reported_target_count = (int(value) for value in status_counts)
+        assert 1 <= applied_count <= reported_target_count == expected_target_count, (
+            f"3D {view_mode} preview target count is wrong: {scene.substance_view_status}"
+        )
+    scene.substance_view_mode = "MATERIAL"
+    spm._apply_substance_view_mode(bpy.context)
+    assert scene.substance_view_status == "Showing material"
+    print("CHECK_5I_ALL_3D_CHANNELS_OK", len(expected_view_images), len(expected_view_ids))
 finally:
     scene.substance_2d_channel = "ACTIVE"
     low.data.materials.pop(index=len(low.data.materials) - 1)
