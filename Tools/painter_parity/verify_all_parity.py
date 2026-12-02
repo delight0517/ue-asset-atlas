@@ -1,11 +1,36 @@
+import ast
 import importlib
+import os
 import math
 import bpy
 import addon_utils
 
-# 1. Enable addons cleanly
+# 1. Enable both add-ons, then replace only the tested source functions without re-registering RNA classes.
 addon_utils.enable("bl_ext.user_default.open_painter", default_set=False, persistent=False)
 addon_utils.enable("substance_painter_mode", default_set=False, persistent=False)
+
+def load_canonical_selector_functions(spm):
+    source = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "Integrations", "Blender", "substance_painter_mode.py"))
+    source_tree = ast.parse(open(source, encoding="utf-8").read())
+    wanted = {
+        "_SUBSTANCE_2D_BAKED_MAP_KINDS",
+        "_SUBSTANCE_2D_MAP_MODES",
+        "_open_painter_baked_2d_image",
+        "_apply_substance_view_mode",
+    }
+    nodes = []
+    for node in source_tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id in wanted
+            for target in node.targets
+        ):
+            nodes.append(node)
+        elif isinstance(node, ast.FunctionDef) and node.name in wanted:
+            nodes.append(node)
+    assert len(nodes) == len(wanted), "Canonical selector functions/constants are missing"
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), source, "exec"), spm.__dict__)
+
+load_canonical_selector_functions(importlib.import_module("substance_painter_mode"))
 
 assert hasattr(bpy.types.Scene, "open_painter"), "open_painter missing"
 assert hasattr(bpy.types.Scene, "substance_painter_mode"), "substance_painter_mode missing"
@@ -15,6 +40,7 @@ print("CHECK_1_REGISTER_OK")
 bpy.ops.wm.read_factory_settings(use_empty=True)
 addon_utils.enable("bl_ext.user_default.open_painter", default_set=False, persistent=False)
 addon_utils.enable("substance_painter_mode", default_set=False, persistent=False)
+load_canonical_selector_functions(importlib.import_module("substance_painter_mode"))
 
 scene = bpy.context.scene
 
@@ -193,6 +219,41 @@ for req_kind in ("NORMAL", "AO", "HEIGHT", "BENT_NORMAL", "OPACITY"):
 assert baked["BENT_NORMAL"].get("atlas_bent_method") == "3D_BVH_RAYTRACE", "Bent Normal did not use 3D BVH"
 assert baked["HEIGHT"].get("atlas_height_method") == "3D_BVH_HIGH_POLY", "Height did not use 3D BVH High-Poly"
 print("CHECK_5_ACTUAL_BAKE_OK maps=", sorted(baked.keys()), "methods=", baked["BENT_NORMAL"].get("atlas_bent_method"), baked["HEIGHT"].get("atlas_height_method"))
+# Bake the utility mesh maps shown in Painter's mesh-map workflow.
+# These are generated from evaluated target geometry and UVs, not selector mocks.
+for prop in ("normal", "ao", "curvature", "height", "bent_normal", "opacity"):
+    setattr(ts.bake, prop, False)
+utility_bake_settings = {
+    "position": True,
+    "world_normal": True,
+    "object_normal": True,
+    "material_id": True,
+    "object_id": True,
+    "uv_island": True,
+    "uv_border": True,
+    "thickness": True,
+    "mean_curvature": True,
+    "selection": True,
+    "curvature": True,
+}
+for prop, enabled in utility_bake_settings.items():
+    setattr(ts.bake, prop, enabled)
+scene.substance_painter_mode = True
+bm.bake_selected(bpy.context, ts)
+utility_baked = {m.kind: m.image for m in ts.baked_maps if m.image is not None}
+expected_utility_maps = {
+    "POSITION", "WORLD_NORMAL", "OBJECT_NORMAL", "MATERIAL_ID", "OBJECT_ID",
+    "UV_ISLAND", "UV_BORDER", "THICKNESS", "MEAN_CURVATURE", "SELECTION",
+}
+for kind in expected_utility_maps:
+    assert kind in utility_baked, f"Missing actual utility bake {kind}: {sorted(utility_baked)}"
+    image = utility_baked[kind]
+    assert tuple(image.size) == (512, 512), f"Bad size for {kind}: {image.size}"
+    assert image.get("open_painter_mesh_map") == kind, f"{kind} lacks mesh-map provenance"
+    assert image.get("open_painter_utility_method") == "EVALUATED_TARGET_UV_V1"
+assert "CURVATURE" in utility_baked, f"Missing actual curvature bake: {sorted(utility_baked)}"
+assert tuple(utility_baked["CURVATURE"].size) == (512, 512)
+print("CHECK_5K_ACTUAL_UTILITY_BAKES_OK", len(expected_utility_maps) + 1, sorted(expected_utility_maps | {"CURVATURE"}))
 
 # 5B. PBR Folder Importer test
 import os, tempfile
@@ -362,8 +423,35 @@ base_preview_images = [
 assert base_color_snapshot in base_preview_images, (
     "Substance Mode 3D Base Color preview did not display the active layer composite"
 )
+snapshot_request = importlib.import_module(
+    "bl_ext.user_default.open_painter.evaluation.composite_snapshot"
+).request
+open_painter_channel_views = {
+    "METALLIC": "METALLIC",
+    "ROUGHNESS": "ROUGHNESS",
+    "NORMAL": "NORMAL",
+    "MASK": "OPACITY",
+    "EMISSIVE": "EMISSION",
+}
+for view_mode, channel in open_painter_channel_views.items():
+    expected_snapshot = snapshot_request(scene, ts, channel)
+    assert expected_snapshot is not None, (
+        f"Open Painter did not provide a {channel} layer composite"
+    )
+    scene.substance_view_mode = view_mode
+    assert f"Open Painter {channel.title()} preview" in scene.substance_view_status, (
+        f"3D {view_mode} did not use its Open Painter composite: {scene.substance_view_status}"
+    )
+    preview_images = [
+        node.image for node in target_material.node_tree.nodes
+        if node.type == "TEX_IMAGE" and node.get(spm._PREVIEW_MARKER)
+    ]
+    assert expected_snapshot in preview_images, (
+        f"3D {view_mode} preview did not display its Open Painter {channel} composite"
+    )
+print("CHECK_5J_OPEN_PAINTER_CHANNEL_COMPOSITES_OK", len(open_painter_channel_views))
 scene.substance_view_mode = "MATERIAL"
-for view_mode, baked_image in (("HEIGHT", height_bake.image), ("BENT_NORMAL", bent_bake.image), ("OPACITY", baked["OPACITY"])):
+for view_mode, baked_image in (("HEIGHT", height_bake.image), ("BENT_NORMAL", bent_bake.image), ("OPACITY", baked["OPACITY"]), ("AO", baked["AO"])):
     scene.substance_view_mode = view_mode
     assert baked_image.name in scene.substance_view_status, (
         f"Substance Mode 3D {view_mode} selector did not resolve the active baked map: "
@@ -463,10 +551,10 @@ map_expectations = {
     "HEIGHT": height_bake.image,
     "BENT_NORMAL": bent_bake.image,
     "AO": baked["AO"],
-    "CURVATURE": map_test_images["CURVATURE"],
-    "POSITION": map_test_images["POSITION"],
-    "THICKNESS": map_test_images["THICKNESS"],
-    "ID": map_test_images["ID"],
+    "CURVATURE": utility_baked["CURVATURE"],
+    "POSITION": utility_baked["POSITION"],
+    "THICKNESS": utility_baked["THICKNESS"],
+    "ID": utility_baked["MATERIAL_ID"],
     "OPACITY": baked["OPACITY"],
     "EMISSIVE": map_test_images["EMISSIVE"],
 }
@@ -540,6 +628,38 @@ try:
     spm._apply_substance_view_mode(bpy.context)
     assert scene.substance_view_status == "Showing material"
     print("CHECK_5I_ALL_3D_CHANNELS_OK", len(expected_view_images), len(expected_view_ids))
+
+    # Resolve actual Open Painter bakes in the 3D preview, including Material ID
+    # through the Substance ID selector's canonical alias list.
+    scene.substance_painter_mode = True
+    actual_baked_previews = {
+        "HEIGHT": height_bake.image,
+        "BENT_NORMAL": bent_bake.image,
+        "OPACITY": baked["OPACITY"],
+        "AO": baked["AO"],
+        "CURVATURE": utility_baked["CURVATURE"],
+        "POSITION": utility_baked["POSITION"],
+        "THICKNESS": utility_baked["THICKNESS"],
+        "ID": utility_baked["MATERIAL_ID"],
+    }
+    for view_mode, expected_image in actual_baked_previews.items():
+        scene.substance_view_mode = view_mode
+        spm._apply_substance_view_mode(bpy.context)
+        assert expected_image.name in scene.substance_view_status, (
+            f"Open Painter {view_mode} preview did not resolve its actual bake: "
+            f"{scene.substance_view_status}"
+        )
+        preview_images = [
+            node.image for node in target_material.node_tree.nodes
+            if node.type == "TEX_IMAGE" and node.get(spm._PREVIEW_MARKER)
+        ]
+        assert expected_image in preview_images, (
+            f"Open Painter {view_mode} preview graph omitted {expected_image.name}"
+        )
+    scene.substance_painter_mode = False
+    scene.substance_view_mode = "MATERIAL"
+    spm._apply_substance_view_mode(bpy.context)
+    print("CHECK_5L_OPEN_PAINTER_ACTUAL_BAKE_PREVIEWS_OK", len(actual_baked_previews))
 finally:
     scene.substance_2d_channel = "ACTIVE"
     low.data.materials.pop(index=len(low.data.materials) - 1)
@@ -750,3 +870,4 @@ remaining += [kmi.idname for kmi in kmimg.keymap_items if kmi.idname == "paint.o
 assert not remaining, f"Leftover keymaps after unregister: {remaining}"
 print("CHECK_6_KEYMAPS_AND_UNREGISTER_OK")
 print("ALL_PARITY_CHECKS_PASSED")
+
