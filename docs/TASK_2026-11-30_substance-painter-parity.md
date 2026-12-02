@@ -576,3 +576,25 @@
 - Post-install Blender 5.2.5 acceptance passed `ALL_PARITY_CHECKS_PASSED`: 11 actual utility/curvature mesh maps, 13/13 2D channels, 13/17 3D modes, eight actual baked-map previews, 222 Asset Shelf previews, eight export presets/33 outputs, and the shortcut/gesture checks.
 - The seven source references are in Drive folder `섭페 스샷` (folder ID `1EoyV3T8ggtE1Ee7C0D3jntsk3PjBIdUs`) and are present in the local `G:\\My Drive\\섭페 스샷\\` mount. Full visual comparison and live paint/stencil interaction remain unverified.
 - VDM status and log calls timed out; the operator pipe is unavailable. No physical desktop input was used. Next acceptance is isolated Blender GUI review plus save/export handoff to Atlas; full Painter equivalence remains open.
+
+
+## Continuation Card — Painter stencil snap rotation (2026-12-02)
+
+- Project ID/type: `ue-asset-atlas`, Blender integration and Painter-like authoring mode.
+- Canonical source: `C:\Users\delig\Desktop\app dev\ue-asset-atlas`, branch `main`; baseline HEAD `de1c4c0`.
+- BBS owner/task: Codex session `01a22ba3-f09f-73c0-9dd7-6159aeb28b5e`, task `bb-1ed3940e-7d69-4312-8d5f-7c73eed79cdd`; live authorization was checked for the add-on and this task note.
+- Pre-edit worktree inventory: 203 porcelain entries; sorted path-list SHA-256 `FD0486C2264C29AE0BEF5A4E29A90F16542BA19DBAD3360E2715C837CB1E5BE4`. Existing WebView2 profile changes, `website/dist/texture-paint/`, and the existing stencil baseline under `work/` are outside this slice and remain untouched.
+- Exact write scope: `Integrations/Blender/substance_painter_mode.py` and this task note. Blender add-on/Open Painter source, `Tools/painter_parity`, export folders, and user projects are read-only for this slice.
+- Objective: match Painter's `Shift+S+LMB` stencil snap rotation. Existing `S+LMB`, `S+MMB`, and `S+RMB` transforms are already implemented; do not duplicate them.
+- Evidence: the seven supplied screenshots show the stencil controls. Adobe's official shortcut and Projection references specify Shift+S+LMB snapping in 90-degree increments. Blender's current `paint_ops.cc` stencil modal only computes continuous rotation; it does not read Shift. Implement the snap behavior in the Atlas add-on while preserving Blender's native unsnapped rotation route.
+- QA target: current canonical Blender add-on source and the installed Blender 5.0/5.2/5.2.5 add-on profiles. VDM's read calls currently report the operator pipe unavailable, so live pointer interaction and GUI appearance cannot be claimed until isolated UI is available.
+
+
+
+
+## Verified Slice — Stencil snap rotation — 2026-12-02
+
+- Source `Integrations/Blender/substance_painter_mode.py` SHA-256: `29b47a3ca6aea1f35b1ec1c9a8156201426591bbe5dcfb94ea2270711888bffa`. The existing Shift+S+LMB binding now snaps stencil rotation to quarter-turns while Shift is held, allows free rotation when released, and restores the initial angle on cancel.
+- Targeted Blender 5.2.5 headless modal harness passed `STENCIL_SNAP_MODAL_OK` for snapped rotation, free rotation, and restoration. Existing full `Tools/painter_parity/verify_all_parity.py` passed `ALL_PARITY_CHECKS_PASSED`, including actual maps, 13 2D/3D selectors, PBR folder import, 222 shelf previews, eight export presets/33 outputs, and gesture/keymap checks.
+- The targeted source change is not synced to Blender's installed profiles. Isolated GUI/real pointer-drag acceptance remains unavailable because VDM's operator pipe is unavailable; no physical desktop input was used. Do not claim full interactive parity.
+- Next: verify the three drag outcomes in an isolated Blender GUI, then continue screenshot-by-screenshot review and Atlas save/export handoff. Keep the goal active.

@@ -18,7 +18,7 @@ import bpy
 import bmesh
 import addon_utils
 from colorsys import hsv_to_rgb
-from math import pi
+from math import atan2, floor, pi
 from random import Random
 from bpy.props import BoolProperty, EnumProperty
 
@@ -2793,6 +2793,100 @@ class PAINT_OT_open_painter_shortcut(bpy.types.Operator):
     def poll(cls, context):
         return _open_painter_area_registered(getattr(context, "area", None))
 
+    def invoke(self, context, event):
+        if self.action == "STENCIL_ROTATE" and event.shift:
+            return self._invoke_stencil_snap_rotation(context, event)
+        return self.execute(context)
+
+    def _invoke_stencil_snap_rotation(self, context, event):
+        area = getattr(context, "area", None)
+        scene = getattr(context, "scene", None)
+        tool_settings = getattr(scene, "tool_settings", None)
+        paint_settings = getattr(tool_settings, "image_paint", None)
+        brush = getattr(paint_settings, "brush", None)
+        if brush is None or getattr(brush, "library", None):
+            try:
+                import importlib
+                brush_bridge = importlib.import_module(
+                    "bl_ext.user_default.open_painter.painting.brush_bridge"
+                )
+                brush = brush_bridge.ensure_brush(context)
+            except Exception as exc:
+                self.report({"WARNING"}, f"Stencil brush unavailable: {exc}")
+                return {"CANCELLED"}
+
+        if brush is None or getattr(brush, "mask_texture", None) is None:
+            self.report({"INFO"}, "Assign or import a Brush Alpha / Stencil texture first.")
+            return {"CANCELLED"}
+
+        try:
+            brush.mask_texture_slot.mask_map_mode = "STENCIL"
+        except Exception:
+            pass
+
+        region = getattr(context, "region", None)
+        if region is None or region.type != "WINDOW":
+            region = next((item for item in getattr(area, "regions", ()) if item.type == "WINDOW"), None)
+        if region is None:
+            self.report({"WARNING"}, "Stencil rotation requires an Open Painter view region.")
+            return {"CANCELLED"}
+
+        self._stencil_brush = brush
+        self._initial_rotation = float(brush.mask_mtex.rot)
+        self._stencil_center = (
+            float(brush.mask_stencil_pos[0]),
+            float(brush.mask_stencil_pos[1]),
+        )
+        self._initial_mouse_angle = atan2(
+            float(event.mouse_region_y) - self._stencil_center[1],
+            float(event.mouse_region_x) - self._stencil_center[0],
+        )
+        self._stencil_area = area
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def _restore_stencil_rotation(self):
+        brush = getattr(self, "_stencil_brush", None)
+        if brush is not None:
+            brush.mask_mtex.rot = self._initial_rotation
+            brush.update_tag()
+        area = getattr(self, "_stencil_area", None)
+        if area is not None:
+            area.tag_redraw()
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "WINDOW_DEACTIVATE"}:
+            self._restore_stencil_rotation()
+            return {"CANCELLED"}
+
+        if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+            return {"FINISHED"}
+
+        if event.type == "MOUSEMOVE":
+            brush = getattr(self, "_stencil_brush", None)
+            if brush is None:
+                return {"CANCELLED"}
+            mouse_angle = atan2(
+                float(event.mouse_region_y) - self._stencil_center[1],
+                float(event.mouse_region_x) - self._stencil_center[0],
+            )
+            rotation = self._initial_rotation + mouse_angle - self._initial_mouse_angle
+            full_turn = 2.0 * pi
+            rotation %= full_turn
+            if event.shift:
+                quarter_turn = 0.5 * pi
+                rotation = (floor(rotation / quarter_turn + 0.5) * quarter_turn) % full_turn
+            brush.mask_mtex.rot = rotation
+            brush.update_tag()
+            area = getattr(self, "_stencil_area", None)
+            if area is not None:
+                area.tag_redraw()
+
+        return {"RUNNING_MODAL"}
+
+    def cancel(self, context):
+        self._restore_stencil_rotation()
+
     def execute(self, context):
         scene = context.scene
         area = context.area
@@ -5239,6 +5333,7 @@ def unregister():
 
 if __name__ == "__main__":
     register()
+
 
 
 
