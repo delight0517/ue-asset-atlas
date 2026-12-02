@@ -544,3 +544,12 @@ Total output lines: 458
 - Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6E_PAINTER_CAMERA_BINDINGS_OK`. The check confirms the exact three shortcuts, their 3D-only scope, and the native operator availability; it does not synthesize mouse movement.
 - Canonical add-on and Blender 5.0 Roaming / 5.2 Roaming / 5.2.5 Portable copies match SHA-256 `6dc026a9f4c9e6ea1d9003ee7b91b2ad736ace5fc5e29aa9ce43e74ff567115e`.
 - Adobe reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts). Live orbit/pan/zoom feel remains unverified without an isolated Painter-mode GUI session. Alt+Shift+left snap rotation is still an outstanding interaction.
+
+## Painter Alt+Shift+LMB snapped camera orbit — 2026-12-02
+
+- Added an Open Painter 3D-view-only **Alt+Shift+left-drag** camera gesture. Motion is quantized to 90-degree yaw/pitch steps; Escape restores the starting view, while releasing the mouse keeps the snapped view.
+- Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6F_PAINTER_CAMERA_SNAP_OK`. The check verifies the 90-degree yaw/pitch math, zero-motion restoration, keymap registration, 3D-only scoping, and cleanup.
+- Canonical add-on and Blender 5.0 Roaming / 5.2 Roaming / 5.2.5 Portable copies match SHA-256 `46c9fca37e80874e9baf7711cc7b2b008bfaabcf6ef233fefb84b3c6c0e76b21`. Source and verifier committed as `94c5e14`.
+- Live pointer-drag behavior and visible camera response remain unverified because an isolated Painter-mode GUI session is unavailable; no physical desktop input or capture was used. Full visual parity remains open.
+- Reference: [Substance 3D Painter shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts).
+
