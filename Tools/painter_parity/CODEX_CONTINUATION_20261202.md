@@ -33,3 +33,9 @@
 - Added `CHECK_5H_ALL_2D_MAP_CHANNELS_OK` to the full acceptance verifier. It checks all 13 selector values against their expected test image: Base Color, Metallic, Roughness, Normal, baked Height/Bent Normal/AO/Opacity, Curvature, Position, Thickness, ID and Emissive. Temporary test data is removed afterward.
 - Blender 5.2.5 full acceptance rerun passed `ALL_PARITY_CHECKS_PASSED`; actual bakes, PBR folder import, 222 Asset Shelf previews, eight export presets/33 outputs and existing Painter gesture/keymap checks passed too. Only the existing Blender 6.0 `Material.use_nodes` deprecation warning appeared.
 - The Stencil S/Shift+S/Alt+S source and keymap acceptance already exist in `d3911fc`; this slice intentionally adds no duplicate stencil implementation. Live GUI painting/stencil drags, visual screenshot comparison and Atlas save/export handoff remain unverified. Goal stays active.
+
+
+## Full 3D channel selector — 2026-12-02
+
+- `CHECK_5I_ALL_3D_CHANNELS_OK 13 17` validates all 17 visible 3D modes and the expected image mapping/application for 13 material or mesh-map channels. The baked Height, Bent Normal and Opacity images are checked separately; `NORMAL_HEIGHT_MESH` keeps its combined-node check. Blender 5.2.5 full suite passed `ALL_PARITY_CHECKS_PASSED`.
+- VDM reports Blender 5.2.5 as a private-desktop target, but its start call returned `Invalid request or params`; no GUI interaction occurred. Continue non-UI work and retry GUI only after resolving the request contract. Real visual parity, live painting/stencil interaction and Atlas save/export handoff remain open.

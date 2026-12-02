@@ -560,3 +560,10 @@
 - Blender 5.2.5 full acceptance was rerun after the change and passed `ALL_PARITY_CHECKS_PASSED`, including actual Normal/AO/Height/Bent Normal/Opacity bakes, PBR folder import, 222 Asset Shelf previews, eight export presets/33 outputs, Stencil bypass, and camera/brush gesture checks. Blender emitted only the existing `Material.use_nodes` deprecation warning for Blender 6.0.
 - The Stencil `S`, `Shift+S`, and `Alt+S` transform bindings and 3D BVH Bent Normal/High-Poly Height are already present in ancestor commit `d3911fc`; no duplicate implementation was added. Headless keymap acceptance does not prove interactive drag feel.
 - Full screenshot-by-screenshot visual parity, real GUI painting, live stencil transforms, and Atlas save/export handoff remain open. Full parity is not claimed.
+
+
+## Full Substance 3D channel selector — 2026-12-02
+
+- Extended `Tools/painter_parity/verify_all_parity.py` with `CHECK_5I_ALL_3D_CHANNELS_OK`. It checks the selector exposes all 17 entries, resolves the expected image for 13 channel/map previews (including Mask, Mesh Map and Emissive), confirms each applies to at least one target material, and restores Material mode afterward. Existing checks now also verify the baked Opacity image in the 3D selector.
+- Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_5I_ALL_3D_CHANNELS_OK 13 17`, all 13 2D channels, actual map bakes, 222 Asset Shelf previews, eight export presets/33 outputs, and Painter shortcut/gesture acceptance.
+- Isolated VDM status showed Blender 5.2.5 as a private-desktop target, but `vdm_task_start` returned `Invalid request or params`; no Blender GUI was opened or interacted with. Real visual parity, live paint/stencil gestures and Atlas save/export handoff remain unverified; do not claim 100% parity.
