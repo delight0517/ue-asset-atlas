@@ -420,10 +420,33 @@ kc = bpy.context.window_manager.keyconfigs.addon
 km3d = kc.keymaps.get("3D View")
 kmimg = kc.keymaps.get("Image")
 assert km3d is not None and kmimg is not None
+assert any(kmi.idname == "paint.open_painter_stencil_bypass" and kmi.type == "N" for kmi in km3d.keymap_items)
+assert any(kmi.idname == "paint.open_painter_stencil_bypass" and kmi.type == "N" for kmi in kmimg.keymap_items)
 expected_keys = {"F1", "F2", "F3", "F4", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "F", "M", "C", "B", "X", "Y", "U", "I", "LEFT_BRACKET", "RIGHT_BRACKET", "F8"}
 found_3d = {kmi.type for kmi in km3d.keymap_items if kmi.idname.startswith("paint.")}
 missing_3d = expected_keys - found_3d
 assert not missing_3d, f"Missing 3D keymaps: {missing_3d}"
+# 6A. Painter N temporarily removes and restores the current stencil texture.
+stencil_brush = scene.tool_settings.image_paint.brush
+if stencil_brush is None:
+    stencil_brush = bb.ensure_brush(bpy.context)
+previous_stencil = stencil_brush.mask_texture
+stencil_fixture = bpy.data.textures.new("AtlasStencilBypassFixture", type="IMAGE")
+stencil_brush.mask_texture = stencil_fixture
+assert spm._disable_stencil_temporarily(stencil_brush)
+assert stencil_brush.mask_texture is None, "N bypass did not temporarily remove the stencil"
+assert spm._restore_stencil_temporarily(stencil_brush)
+assert stencil_brush.mask_texture == stencil_fixture, "Stencil was not restored after N release"
+replacement_stencil = bpy.data.textures.new("AtlasStencilBypassReplacement", type="IMAGE")
+assert spm._disable_stencil_temporarily(stencil_brush)
+stencil_brush.mask_texture = replacement_stencil
+assert not spm._restore_stencil_temporarily(stencil_brush)
+assert stencil_brush.mask_texture == replacement_stencil, "Restore overwrote a user stencil change"
+stencil_brush.mask_texture = previous_stencil
+bpy.data.textures.remove(stencil_fixture)
+bpy.data.textures.remove(replacement_stencil)
+print("CHECK_6A_STENCIL_BYPASS_RESTORE_OK")
+
 stencil_bindings = {
     (kmi.type, kmi.key_modifier, bool(kmi.shift), kmi.properties.action)
     for kmi in km3d.keymap_items
@@ -440,6 +463,7 @@ assert stencil_bindings == expected_stencil_bindings, f"Bad S+mouse stencil bind
 addon_utils.disable("substance_painter_mode", default_set=False)
 addon_utils.disable("bl_ext.user_default.open_painter", default_set=False)
 remaining = [kmi.idname for kmi in km3d.keymap_items if kmi.idname.startswith("paint.") and "painter" in kmi.idname]
+remaining += [kmi.idname for kmi in kmimg.keymap_items if kmi.idname == "paint.open_painter_stencil_bypass"]
 assert not remaining, f"Leftover keymaps after unregister: {remaining}"
 print("CHECK_6_KEYMAPS_AND_UNREGISTER_OK")
 print("ALL_PARITY_CHECKS_PASSED")
