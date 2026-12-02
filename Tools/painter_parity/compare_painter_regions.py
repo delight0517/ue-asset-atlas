@@ -133,6 +133,15 @@ def compare_region(reference: Image.Image, candidate: Image.Image, region: dict,
     mean_error = sum(value * count for value, count in enumerate(diff_hist)) / valid_pixels
     agreement = 1.0 - mismatch_pixels / valid_pixels
     ssim = ssim_mean(ref_crop, fitted, valid)
+    valid_ratio = valid_pixels / (ref_crop.width * ref_crop.height)
+    reference_aspect = ref_crop.width / ref_crop.height
+    candidate_aspect = candidate_crop.width / candidate_crop.height
+    aspect_similarity = min(reference_aspect, candidate_aspect) / max(reference_aspect, candidate_aspect)
+    reference_area_fraction = (region["reference"][2] - region["reference"][0]) * (region["reference"][3] - region["reference"][1])
+    candidate_area_fraction = (region["candidate"][2] - region["candidate"][0]) * (region["candidate"][3] - region["candidate"][1])
+    area_similarity = min(reference_area_fraction, candidate_area_fraction) / max(reference_area_fraction, candidate_area_fraction)
+    metrics_interpretable = aspect_similarity >= 0.7 and valid_ratio >= 0.7
+    metrics_warning = "" if metrics_interpretable else "Crop shapes differ substantially; use the crop geometry and overlay, not pixel scores."
 
     overlay = Image.blend(ref_crop, fitted, 0.5)
     draw = ImageDraw.Draw(overlay)
@@ -154,7 +163,13 @@ def compare_region(reference: Image.Image, candidate: Image.Image, region: dict,
         "candidate_box_normalized": region["candidate"],
         "reference_crop_size": list(ref_crop.size),
         "candidate_crop_size": list(candidate_crop.size),
-        "valid_pixel_ratio": round(valid_pixels / (ref_crop.width * ref_crop.height), 6),
+        "reference_crop_aspect": round(reference_aspect, 6),
+        "candidate_crop_aspect": round(candidate_aspect, 6),
+        "aspect_similarity": round(aspect_similarity, 6),
+        "normalized_area_similarity": round(area_similarity, 6),
+        "pixel_metrics_interpretable": metrics_interpretable,
+        "metrics_warning": metrics_warning,
+        "valid_pixel_ratio": round(valid_ratio, 6),
         "pixel_agreement_at_threshold": round(agreement, 6),
         "mean_max_channel_error_0_255": round(mean_error, 4),
         "ssim_local_approx": round(ssim, 6),
@@ -180,7 +195,7 @@ def main() -> None:
     candidate = Image.open(args.candidate).convert("RGB")
     args.out.mkdir(parents=True, exist_ok=True)
     results = [compare_region(reference, candidate, region, args.out, args.threshold) for region in regions]
-    results.sort(key=lambda item: (item["priority"], item["pixel_agreement_at_threshold"]))
+    results.sort(key=lambda item: (-item["priority"], item["pixel_agreement_at_threshold"]))
 
     report = {
         "reference": str(args.reference.resolve()),
@@ -196,7 +211,8 @@ def main() -> None:
     }
     (args.out / "regions_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     with (args.out / "regions_report.csv").open("w", newline="", encoding="utf-8-sig") as stream:
-        fields = ["id", "label", "priority", "same_state", "pixel_agreement_at_threshold",
+        fields = ["id", "label", "priority", "same_state", "pixel_metrics_interpretable",
+                  "aspect_similarity", "normalized_area_similarity", "pixel_agreement_at_threshold",
                   "ssim_local_approx", "mean_max_channel_error_0_255", "valid_pixel_ratio", "outputs"]
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
@@ -216,7 +232,9 @@ def main() -> None:
         lines.extend([
             f"## {item['label']} (priority {item['priority']})",
             f"- State matched: {'yes' if item['same_state'] else 'not confirmed'}",
+            f"- Pixel metrics interpretable: {'yes' if item['pixel_metrics_interpretable'] else 'no; crop geometry differs'}; aspect similarity: {item['aspect_similarity']:.2f}; normalized area similarity: {item['normalized_area_similarity']:.2f}",
             f"- Pixel agreement: {item['pixel_agreement_at_threshold']:.2%}; local SSIM approximation: {item['ssim_local_approx']:.4f}; mean error: {item['mean_max_channel_error_0_255']:.2f}/255",
+            f"- Metric note: {item['metrics_warning'] or 'State/content still requires human review.'}",
             f"- Reference crop: {item['reference_box_normalized']}; candidate crop: {item['candidate_box_normalized']}",
             f"- Visual checks: {'; '.join(item['checks_for_visual_review']) if item['checks_for_visual_review'] else 'Add explicit visual checks to the regions JSON.'}",
             f"- Evidence: {item['outputs'][0]}, {item['outputs'][1]}",
