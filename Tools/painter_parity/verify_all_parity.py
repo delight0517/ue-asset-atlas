@@ -376,6 +376,38 @@ for view_mode, baked_image in (("HEIGHT", height_bake.image), ("BENT_NORMAL", be
     assert baked_image in preview_images, (
         f"Substance Mode 3D {view_mode} preview did not display its baked image"
     )
+# Exercise the screenshot's combined Normal + Height + Mesh view in the ordinary Substance Mode viewport.
+snapshot_request = importlib.import_module(
+    "bl_ext.user_default.open_painter.evaluation.composite_snapshot"
+).request
+normal_snapshot = snapshot_request(scene, ts, "NORMAL")
+height_snapshot = snapshot_request(scene, ts, "HEIGHT")
+scene.substance_view_mode = "NORMAL_HEIGHT_MESH"
+assert "Open Painter Normal + Height + Mesh preview" in scene.substance_view_status, (
+    "Combined 3D preview did not use the active Open Painter texture set: "
+    + scene.substance_view_status
+)
+combined_preview_nodes = [
+    node for node in target_material.node_tree.nodes if node.get(spm._PREVIEW_MARKER)
+]
+combined_preview_images = {
+    node.image for node in combined_preview_nodes
+    if node.type == "TEX_IMAGE" and node.image is not None
+}
+assert {normal_snapshot, height_snapshot, baked["AO"]}.issubset(combined_preview_images), (
+    "Combined preview omitted Normal, Height, or baked AO images"
+)
+assert any(node.type == "NORMAL_MAP" for node in combined_preview_nodes), (
+    "Combined preview did not decode the tangent-space Normal map"
+)
+assert any(node.type == "BUMP" for node in combined_preview_nodes), (
+    "Combined preview did not apply its Height map"
+)
+assert any(node.type == "MIX_RGB" for node in combined_preview_nodes), (
+    "Combined preview did not multiply the baked AO mesh map"
+)
+print("CHECK_5G_NORMAL_HEIGHT_MESH_PREVIEW_OK")
+
 scene.substance_view_mode = "MATERIAL"
 assert not any(node.get(spm._PREVIEW_MARKER) for node in target_material.node_tree.nodes), (
     "Returning to Material did not restore the original material graph"
