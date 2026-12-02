@@ -608,3 +608,13 @@
 - Audited BBS install synchronized source and Blender 5.0 Roaming, 5.2 Roaming, 5.2.5 Portable add-on files to SHA-256 `96a92cf776f3867945a717ebf201eac61610f9557a7f9a5ba912a2127267e47b`; 5.2 and 5.2.5 Open Painter bridges to `b6f69ad6abe870575faba4f7b160d98c4bc8d70f7fee49335912974f3eb6e5f0`.
 - Focused Blender 5.0.1 and 5.2.5 LTS checks passed curve read/write and clean unregister. Blender 5.2.5 also drew the bridge into a layout stub and confirmed all seven newly exposed controls. Source syntax parsed successfully.
 - The full headless acceptance was not rerun because its native brush-asset activation path has a recorded Blender background crash. These focused checks avoid that path. GUI/pressure-stylus feel and exact parity remain unverified; whole Painter parity remains open.
+
+
+
+## Painter asset-dock layout correction — 2026-12-02
+
+- Changed the Open Painter focus handler to hide Blender's duplicate bottom Asset Shelf while Atlas Substance Painter mode is active. The dedicated workspace already places a File Browser in Assets mode on the left; standalone Open Painter still opens its native shelf with the 72 px preview configuration.
+- Updated both Open Painter 0.15.1 installs (Blender 5.2 Roaming and Blender 5.2.5 Portable) through audited BBS binary apply. Source and installed SHA-256: `6c436f2680e6ab872dc425cdd2af6f6bdf044e311e707571788d6f4f07eb4ea8`.
+- Blender 5.2.5 headless acceptance passed `ALL_PARITY_CHECKS_PASSED`; the new `CHECK_5C_CONTEXT_ASSET_SHELF_LAYOUT_OK` verifies Atlas and standalone shelf choices. All existing bake, map preview, export preset, and keymap checks passed.
+- A first post-install run found the source copy had been truncated during a large text read. Restored from the preimage backup whose SHA-256 was verified against `d86d393af2cb1cfbe805c526b26d6b924f9009dcd7e067fedcbe0950d4d4c99b`, reapplied the bounded patch, resynced both installs, and reran the complete suite successfully.
+- No isolated GUI session is currently available (VDM reports the private display driver missing). Installed source is verified; loaded-runtime appearance, real pointer interaction, and screenshot parity remain open.

@@ -302,7 +302,13 @@ print("CHECK_5B_PBR_IMPORTER_OK")
 pbr_layer_index = next(i for i, layer in enumerate(ts.layers) if layer.id == pbr_layer.id)
 ls.remove(ts, pbr_layer_index)  # The importer fixture lived in a TemporaryDirectory; keep it out of export evaluation.
 
-# 5C. Read-only Open Painter Asset Shelf library and thumbnail acceptance
+# 5C. Open Painter asset previews and context-specific shelf placement
+native_ui = importlib.import_module("bl_ext.user_default.open_painter.ui.native")
+painter_mode_probe = type("PainterModeProbe", (), {"substance_painter_mode": True})()
+standalone_probe = type("StandaloneProbe", (), {"substance_painter_mode": False})()
+assert native_ui.should_show_native_asset_shelf(painter_mode_probe) is False, "Atlas mode should use its left Asset Browser without duplicate bottom shelves"
+assert native_ui.should_show_native_asset_shelf(standalone_probe) is True, "Standalone Open Painter should retain the native Asset Shelf"
+print("CHECK_5C_CONTEXT_ASSET_SHELF_LAYOUT_OK")
 shelf_library = importlib.import_module("bl_ext.user_default.open_painter.ui.shelf_library")
 assert shelf_library.current(), "Open Painter asset library is missing or stale"
 shelf_manifest = shelf_library.manifest()
@@ -894,5 +900,3 @@ remaining += [kmi.idname for kmi in kmimg.keymap_items if kmi.idname == "paint.o
 assert not remaining, f"Leftover keymaps after unregister: {remaining}"
 print("CHECK_6_KEYMAPS_AND_UNREGISTER_OK")
 print("ALL_PARITY_CHECKS_PASSED")
-
-
