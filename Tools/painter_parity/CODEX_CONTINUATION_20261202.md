@@ -1,7 +1,7 @@
 # Codex continuation — Atlas Substance Painter parity — 2026-12-02
 
 - **Project/source:** Atlas Blender integration; canonical root `C:\Users\delig\Desktop\app dev\ue-asset-atlas`, branch `main`.
-- **Current commit:** `8cfe7d0` (`feat(painter): add brush modifier drag controls`), which includes the new Ctrl-drag brush adjustment slice and its verified acceptance. This adds Adobe's hold-N stencil bypass, the safe restore path, and headless acceptance. The preceding 3D map preview commit is `77e8bdd4b146acafaf47596f35ca8cd5b590ee57`; 2D baked-map selection is `b91bbdab44e2290b1bb1b527198ceaaecbba6211`.
+- **Current commit:** `60a3b20` (`feat(painter): add symmetry axis shortcut`), which includes the verified L symmetry-axis toggle and preceding Ctrl-drag brush adjustment slice. This adds Adobe's hold-N stencil bypass, the safe restore path, and headless acceptance. The preceding 3D map preview commit is `77e8bdd4b146acafaf47596f35ca8cd5b590ee57`; 2D baked-map selection is `b91bbdab44e2290b1bb1b527198ceaaecbba6211`.
 - **BBS:** task `bb-1ed3940e-7d69-4312-8d5f-7c73eed79cdd`; owner/session `codex / 01a22ba3-f09f-73c0-9dd7-6159aeb28b5e`; active lease verified, `pendingApply=null`. Exact scope: `Integrations/Blender/substance_painter_mode.py`, `work/open-painter-fork`, `Tools/painter_parity`, `docs/TASK_2026-11-30_substance-painter-parity.md`, `work/painter-parity-stencil-s-baseline-20261202.txt`. Installed Blender 5.0/5.2/5.2.5 add-on copies require audited BBS writes.
 - **Canonical/install SHA-256:** `39629267f6a53da293c19c61a851dcd150f6614364a27daadb56e890020d9c95` across the source and Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 Portable add-on copies.
 - **Acceptance:** Blender 5.2.5 `Tools/painter_parity/verify_all_parity.py` passed `ALL_PARITY_CHECKS_PASSED`. It includes Open Painter bakes (Normal/AO/Height/Bent Normal/Opacity), 2D Height/Bent Normal selection (`CHECK_5E`), standard Substance Mode 3D Base Color composite plus baked Height/Bent Normal preview and Material-graph restoration (`CHECK_5F`), and combined Normal + Height + Mesh preview using Open Painter Normal/Height snapshots plus baked AO (`CHECK_5G`); the combined graph is also checked for Normal Map, Bump and AO Mix nodes. Material restoration is verified after the combined preview. The hold-N stencil bypass and safe restoration (`CHECK_6A`) are also verified. 222 Asset Shelf previews, eight end-to-end export presets (33 files), layers, shortcuts and cleanup.
@@ -18,3 +18,11 @@
 - Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including new `CHECK_6B_PAINTER_BRUSH_GESTURES_OK`. All existing map baking, texture previews, export presets and keymap cleanup checks passed.
 - Live pointer-drag appearance/feel remains unverified; no new GUI session or physical desktop interaction was used. Remaining: complete the screenshot-by-screenshot visual audit and validate the gesture with an isolated or user-operated Blender UI.
 - Reference: https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts
+
+
+## Painter symmetry axis shortcut — 2026-12-02
+
+- Added Painter L to toggle the last selected X/Y/Z symmetry axis. The top brush header buttons now select an axis while retaining the visible enabled state; X is the default axis.
+- Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6C_PAINTER_SYMMETRY_TOGGLE_OK`. Canonical plus Blender 5.0/5.2/5.2.5 Portable add-on hash: `49c1101b7c09d128e994b06ee0cf62e53fc3ce5b3e12f5b9a3ae09a354b98719`.
+- Live header rendering and keypress dispatch still need GUI confirmation. VDM status reports Blender private-desktop targets, but `ue_asset_atlas_desktop` start again returned `ISOLATED_APP_PROFILE_REQUIRED`; no physical desktop input or capture was used.
+- Next: continue the screenshot-by-screenshot audit and implement remaining official Painter controls without duplicating completed slices.
