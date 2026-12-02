@@ -77,7 +77,13 @@ def _run_step():
                 res_f1 = bpy.ops.paint.open_painter_view_layout(mode="SPLIT_3D_2D")
                 print("GUI_F1_SPLIT_RESULT:", res_f1)
                 bpy.ops.paint.open_painter_shortcut(action="FOCUS_VIEW")
+                try:
+                    bpy.ops.open_painter.paint(mask=False)
+                except Exception as exc:
+                    print("GUI_PAINT_ENTER_NOTE:", exc)
 
+            native_ui = importlib.import_module("bl_ext.user_default.open_painter.ui.native")
+            native_ui._focus_pending.clear()
             for a in screen.areas:
                 if a.type in {"VIEW_3D", "IMAGE_EDITOR"}:
                     ui_reg = next((r for r in a.regions if r.type == "UI"), None)
@@ -89,7 +95,7 @@ def _run_step():
                             pass
 
             state["step"] = 1
-            return 1.5
+            return 2.0
 
         if state["step"] == 1:
             area3d = next((a for a in screen.areas if a.type == "VIEW_3D"), None)
@@ -111,6 +117,10 @@ def _run_step():
             ts.bake.viz_show_uv_seams = True
             reg = next(r for r in area3d.regions if r.type == "WINDOW")
             with bpy.context.temp_override(window=win, screen=screen, area=area3d, region=reg):
+                try:
+                    bpy.ops.open_painter.paint(stop=True)
+                except Exception:
+                    pass
                 bpy.ops.open_painter.bake(action="MATCH_SOURCES")
             native_ui = importlib.import_module("bl_ext.user_default.open_painter.ui.native")
             native_ui._focus_pending.clear()

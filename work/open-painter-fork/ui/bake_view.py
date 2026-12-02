@@ -29,8 +29,8 @@ MAPS = (
     ("uv_island", "UV_ISLAND", "UV Island ID", "Evaluated target UVs", "target"),
     ("uv_border", "UV_BORDER", "UV Border", "Evaluated target UVs", "target"),
     ("thickness", "THICKNESS", "Thickness", "Inward rays against the target", "target"),
-    ("height", "HEIGHT", "Height", "Material height input or Multires displacement via Atlas", "atlas"),
-    ("bent_normal", "BENT_NORMAL", "Bent Normal", "Atlas visibility-weighted tangent normal approximation", "atlas"),
+    ("height", "HEIGHT", "Height", "High-Poly 3D BVH geometric height, Material Bump, or Multires displacement", "atlas"),
+    ("bent_normal", "BENT_NORMAL", "Bent Normal", "3D BVH ray-traced Bent Normal against high-poly or target geometry", "atlas"),
     ("opacity", "OPACITY", "Opacity", "Principled material alpha via Atlas", "atlas"),
     ("selection", "SELECTION", "Selected Faces", "Face selection of the targets", "target"),
 )
@@ -517,12 +517,12 @@ def draw_maps(layout, context, ts):
             body.label(text="Closed surfaces; sampled inward rays", icon="INFO")
         elif key == "height":
             body.prop(settings, "atlas_height_source")
-            body.label(text="Material input reads the active Bump Height; Multires reads target displacement. This is not a high-poly geometric Height bake.", icon="INFO")
+            body.label(text="Supports 3D BVH high-poly raycast height, Material Bump Height, or Multires displacement.", icon="INFO")
         elif key == "bent_normal":
             body.prop(settings, "atlas_bent_samples")
             body.prop(settings, "atlas_bent_steps")
             body.prop(settings, "atlas_bent_radius")
-            body.label(text="Atlas approximation from target Position and World Normal maps; depends on the current UV atlas.", icon="INFO")
+            body.label(text="3D BVH geometric hemisphere ray-trace against high-poly (or target) surface.", icon="INFO")
         elif key == "opacity":
             body.label(text="Reads the active Principled BSDF Alpha input. Material opacity is not the same as a geometric mesh map.", icon="INFO")
         elif key == "selection":

@@ -158,7 +158,7 @@ with bpy.context.temp_override(window=win, screen=win.screen, area=area):
     bpy.ops.open_painter.bake(action="MATCH_SOURCES")
 parts = pairing.groups(ts)
 ext_d, ray_d = cb.effective_projection_distances(ts, parts)
-assert abs(ext_d - 0.04) < 1e-6 and abs(ray_d - 0.08) < 1e-6, (ext_d, ray_d)
+assert abs(ext_d - 0.04) < 1e-6 and abs(ray_d - 0.12) < 1e-6, (ext_d, ray_d)
 
 # Baking Visualization cage overlay + cleanup
 bv = importlib.import_module("bl_ext.user_default.open_painter.ui.bake_view")
@@ -173,7 +173,7 @@ with bpy.context.temp_override(window=win, screen=win.screen, area=area):
 assert not [o for o in bpy.data.objects if bv._VIZ_CAGE_TAG in o]
 print("CHECK_4_BAKE_VIZ_AND_SETTINGS_OK")
 
-# 5. Actual 512px bake (Normal, AO, Height, Bent Normal, Opacity)
+# 5. Actual 512px bake (Normal, AO, High-Poly Geometric Height, 3D BVH Bent Normal, Opacity)
 ts.resolution = "512"
 ts.bake.margin = 16
 ts.bake.samples = 4
@@ -181,6 +181,7 @@ ts.bake.normal = True
 ts.bake.ao = True
 ts.bake.curvature = False
 ts.bake.height = True
+ts.bake.atlas_height_source = "HIGH_POLY"
 ts.bake.bent_normal = True
 ts.bake.opacity = True
 bm = importlib.import_module("bl_ext.user_default.open_painter.baking.bake_manager")
@@ -189,17 +190,42 @@ baked = {m.kind: m.image for m in ts.baked_maps if m.image is not None}
 for req_kind in ("NORMAL", "AO", "HEIGHT", "BENT_NORMAL", "OPACITY"):
     assert req_kind in baked, f"Missing baked map {req_kind} in {list(baked.keys())}"
     assert tuple(baked[req_kind].size) == (512, 512), f"Bad size for {req_kind}: {baked[req_kind].size}"
-print("CHECK_5_ACTUAL_BAKE_OK maps=", sorted(baked.keys()))
+assert baked["BENT_NORMAL"].get("atlas_bent_method") == "3D_BVH_RAYTRACE", "Bent Normal did not use 3D BVH"
+assert baked["HEIGHT"].get("atlas_height_method") == "3D_BVH_HIGH_POLY", "Height did not use 3D BVH High-Poly"
+print("CHECK_5_ACTUAL_BAKE_OK maps=", sorted(baked.keys()), "methods=", baked["BENT_NORMAL"].get("atlas_bent_method"), baked["HEIGHT"].get("atlas_height_method"))
+
+# 5B. PBR Folder Importer test
+import os, tempfile
+with tempfile.TemporaryDirectory() as tmpdir:
+    for fname, col in (("wood_albedo.png", (0.6, 0.3, 0.1, 1.0)), ("wood_roughness.png", (0.7, 0.7, 0.7, 1.0)), ("wood_normal.png", (0.5, 0.5, 1.0, 1.0)), ("wood_height.png", (0.55, 0.55, 0.55, 1.0))):
+        im = bpy.data.images.new(fname, 16, 16)
+        im.generated_color = col
+        im.filepath_raw = os.path.join(tmpdir, fname)
+        im.file_format = "PNG"
+        im.save()
+        bpy.data.images.remove(im)
+    with bpy.context.temp_override(window=win, screen=win.screen, area=area):
+        res_pbr = bpy.ops.paint.import_pbr_material_folder(directory=tmpdir, layer_name="WoodPBR")
+        assert "FINISHED" in res_pbr
+    pbr_layer = ls.active(ts)
+    assert pbr_layer is not None and pbr_layer.name == "WoodPBR"
+    assert ls.channel_for(pbr_layer, "BASE_COLOR").image is not None
+    assert ls.channel_for(pbr_layer, "ROUGHNESS").image is not None
+    assert ls.channel_for(pbr_layer, "NORMAL").image is not None
+    assert ls.channel_for(pbr_layer, "HEIGHT").image is not None
+print("CHECK_5B_PBR_IMPORTER_OK")
 
 # 6. Keymaps audit + clean unregister
 kc = bpy.context.window_manager.keyconfigs.addon
 km3d = kc.keymaps.get("3D View")
 kmimg = kc.keymaps.get("Image")
 assert km3d is not None and kmimg is not None
-expected_keys = {"F1", "F2", "F3", "F4", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "F", "M", "C", "B", "X", "Y", "U", "I", "LEFT_BRACKET", "RIGHT_BRACKET", "F8"}
+expected_keys = {"F1", "F2", "F3", "F4", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "S", "F", "M", "C", "B", "X", "Y", "U", "I", "LEFT_BRACKET", "RIGHT_BRACKET", "F8"}
 found_3d = {kmi.type for kmi in km3d.keymap_items if kmi.idname.startswith("paint.")}
 missing_3d = expected_keys - found_3d
 assert not missing_3d, f"Missing 3D keymaps: {missing_3d}"
+s_actions = {kmi.properties.action for kmi in km3d.keymap_items if kmi.idname == "paint.open_painter_shortcut" and kmi.type == "S"}
+assert s_actions == {"STENCIL_PAN", "STENCIL_ROTATE", "STENCIL_SCALE"}, f"Bad S stencil bindings: {s_actions}"
 
 addon_utils.disable("substance_painter_mode", default_set=False)
 addon_utils.disable("bl_ext.user_default.open_painter", default_set=False)

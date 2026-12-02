@@ -449,3 +449,32 @@ Total output lines: 458
   - Headless (`work/open-painter-acceptance-20261202/verify_all_parity.py`): `ALL_PARITY_CHECKS_PASSED` — registration, Fill/Paint layers with blend/opacity, native Open Painter Quick Mask (`Y -> U -> I -> Y`), `brush_bridge.draw` RNA check (`props=18`), custom `_LP`/`_HP` suffix matching, `Restore defaults`, `effective_projection_distances`, translucent cage overlay + cleanup, 512px bakes (`AO`, `BENT_NORMAL`, `HEIGHT`, `NORMAL`, `OPACITY`), and addon keymaps + clean unregister.
   - Real GUI (`work/open-painter-acceptance-20261202/verify_gui_ui.py`): `GUI_VERIFICATION_OK` — verified `F1` (`SPLIT_3D_2D`), `F2` (`ONLY_3D`), `F3` (`ONLY_2D`), `Bake` sidebar tab, translucent cage overlay, and captured/visually inspected `ui_painting_3d2d.png` and `ui_bake_viz.png`.
   - Known remaining platform boundaries vs standalone Adobe Substance 3D Painter: proprietary `.sbsar` material library thumbnails, Cycles-backed Bent Normal UV-neighbor approximation (not native C++ high-poly ray-traced Bent Normal), and Blender Cycles unified `max_ray_distance` vs independent front/rear ray clipping.
+
+
+## Antigravity Continuation 2: True 3D BVH Ray-Traced Bakers, Frontal+Rear Distances, Stencil `S` Shortcuts & PBR Importer — 2026-12-02
+
+- **True 3D BVH High-Poly Geometric Bakers (`Integrations/Blender/substance_painter_mode.py`)**:
+  - Replaced UV-neighbor Bent Normal approximation with true 3D hemisphere ray-tracing via `mathutils.bvhtree.BVHTree.FromBMesh` (`_build_world_bvh`, `atlas_bent_method = "3D_BVH_RAYTRACE"`), emitting tangent-space bent normal maps with edge dilation (`_dilate_rgba`) and Open Painter `__OP_Bake_` image naming compatibility.
+  - Added `_bake_highpoly_height_map` (`atlas_height_method = "3D_BVH_HIGH_POLY"`) using dual-sided 3D BVH raycasts over `[-rear, +frontal]` and wired `"HIGH_POLY"` into `SubstanceBakeSettings.height_source`, `_bake_single_mesh_map_impl`, and `_atlas_open_painter_map_baker` (also added `HIGH_POLY` option to `work/open-painter-fork/properties/bake.py` `atlas_height_source`).
+- **Independent Frontal/Rear Projection Span & UI Labels (`work/open-painter-fork/`)**:
+  - Updated `effective_projection_distances` in `work/open-painter-fork/baking/cycles_baker.py` so non-default `max_frontal_distance`/`max_rear_distance` calculates `(frontal * scale, (frontal + rear) * scale)`.
+  - Updated `MAPS` and `draw_maps` descriptions in `work/open-painter-fork/ui/bake_view.py` for Height and Bent Normal.
+- **Substance Painter UI Polish, PBR Folder Importer & Stencil Transform Shortcuts**:
+  - Changed `painter_brush` in `work/open-painter-fork/ui/inspector.py` to `default_closed=False` and label `"Properties · Paint"`.
+  - Enabled `show_region_asset_shelf = True` and `shelf.preview_size = 72` in `work/open-painter-fork/ui/native.py` (`focus_area`) and added `"paint.import_pbr_material_folder"` to `OP_MT_native_assets`.
+  - Added `PAINT_OT_import_pbr_material_folder` (auto-matching BaseColor/Metallic/Roughness/Normal/Height/AO/Opacity textures into Open Painter PBR layers or Principled BSDF materials), `_draw_open_painter_brush_bar` on `VIEW3D_HT_tool_header` and `IMAGE_HT_tool_header` (hiding redundant `Size`/`Opacity` when Blender's `PAINT_TEXTURE`/`PAINT` header already shows them), and `S` / `Shift+S` / `Alt+S` Stencil transform keymaps (`STENCIL_PAN`, `STENCIL_ROTATE`, `STENCIL_SCALE` -> `bpy.ops.brush.stencil_control`).
+- **Synchronized SHA-256 hashes (`python Tools/painter_parity/sync_and_verify_hashes.py`)**:
+  - `Integrations/Blender/substance_painter_mode.py`: `b5883e3e59936aa4cc9fec0adc559479d8a0641755f7cb16d9d1dbd905335f12`
+  - `work/open-painter-fork/properties/bake.py`: `d3c733b689392c00fa666add7a8b224ceefa27b03b4239233bf34235ad64bffc`
+  - `work/open-painter-fork/baking/pairing.py`: `02b50142e7193d628bf5ad15bc3e6e19718771ed2e022cc85b4b535d36c6a45a`
+  - `work/open-painter-fork/baking/cycles_baker.py`: `3c620b1fe7f3162652c1990b9d77221bcabe2b59a5c2bca1b809106135d77bbb`
+  - `work/open-painter-fork/baking/bake_manager.py`: `4165a24c4e8ca573a74155345b7c4e7e5e9545fb59680643d8b142a2a2884e6b`
+  - `work/open-painter-fork/baking/maps/utility.py`: `2542b67aa3420ee42e3dda666841633483598e433259041db92a4eeb90b28dd5`
+  - `work/open-painter-fork/geometry/provenance.py`: `b53d62a57d3bda46dd2cd4a130dbae8dbe5c6a4ff5ce4b892f27ca988205259d`
+  - `work/open-painter-fork/ui/bake_view.py`: `9418b745632179c7e86906ca1388da9cec886bf55243ac036192f7d6ccbec996`
+  - `work/open-painter-fork/ui/native.py`: `d86d393af2cb1cfbe805c526b26d6b924f9009dcd7e067fedcbe0950d4d4c99b`
+  - `work/open-painter-fork/ui/inspector.py`: `f2a579dbe64768a1ee91ab4cd952a6f1f2481083a523858b7a594cdbd5ff80b5`
+  - `work/open-painter-fork/painting/brush_bridge.py`: `e443dc4e0f044ab0222dd0f73ef6184ab1fb2c9bd84ac941d189cbaf1a9bcba5`
+- **Acceptance & GUI verification (Blender 5.2.5 LTS after latest edit)**:
+  - Headless (`Tools/painter_parity/verify_all_parity.py`): `ALL_PARITY_CHECKS_PASSED` (`CHECK_1_REGISTER_OK`, `CHECK_2_LAYERS_OK`, `CHECK_3B_BRUSH_BRIDGE_OK props=18`, `CHECK_3_QUICK_MASK_OK`, `CHECK_4_BAKE_VIZ_AND_SETTINGS_OK`, `CHECK_5_ACTUAL_BAKE_OK maps= ['AO', 'BENT_NORMAL', 'HEIGHT', 'NORMAL', 'OPACITY'] methods= 3D_BVH_RAYTRACE 3D_BVH_HIGH_POLY`, `CHECK_5B_PBR_IMPORTER_OK`, `CHECK_6_KEYMAPS_AND_UNREGISTER_OK`).
+  - GUI (`Tools/painter_parity/verify_gui_ui.py`): `GUI_VERIFICATION_OK` (`GUI_F1_SPLIT_RESULT: {'FINISHED'}`, `GUI_3D2D_AREAS: True True`, `GUI_BAKE_ACTIVE_CAT: Bake`, `GUI_F2_ONLY3D_RESULT: {'FINISHED'} areas_3d: 1 areas_2d: 0`, `GUI_F3_ONLY2D_RESULT: {'FINISHED'} areas_3d: 0 areas_2d: 1`), visually verified `work/open-painter-acceptance-latest/ui_painting_3d2d.png` and `ui_bake_viz.png`.
