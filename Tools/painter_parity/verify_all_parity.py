@@ -313,7 +313,35 @@ finally:
     tempfile.tempdir = old_tempdir
     for key, value in saved_export.items():
         setattr(ts.export, key, value)
+
 print("CHECK_5D_EXPORT_PRESETS_E2E_OK", len(export_presets), "presets", total_exported, "files")
+
+# 5E. Substance Mode's ordinary Blender 2D picker resolves baked Height and Bent Normal maps.
+bpy.ops.object.select_all(action="DESELECT")
+low.select_set(True)
+bpy.context.view_layer.objects.active = low
+scene.open_painter.active_texture_set = 0
+height_bake = next(entry for entry in ts.baked_maps if entry.kind == "HEIGHT" and entry.image)
+bent_bake = next(entry for entry in ts.baked_maps if entry.kind == "BENT_NORMAL" and entry.image)
+scene.substance_2d_channel = "HEIGHT"
+assert height_bake.image.name in scene.substance_view_status, (
+    "2D Height selector did not resolve the active Open Painter baked Height image: "
+    + scene.substance_view_status
+)
+height_areas = [
+    area for area in bpy.context.window.screen.areas
+    if area.type == "IMAGE_EDITOR" and not spm._open_painter_area_registered(area)
+]
+assert not height_areas or all(area.spaces.active.image == height_bake.image for area in height_areas), (
+    "Ordinary Blender Image Editors did not display the selected baked Height image"
+)
+scene.substance_2d_channel = "BENT_NORMAL"
+assert bent_bake.image.name in scene.substance_view_status, (
+    "2D Bent Normal selector did not resolve the active Open Painter baked image: "
+    + scene.substance_view_status
+)
+scene.substance_2d_channel = "ACTIVE"
+print("CHECK_5E_BAKED_2D_MAP_SELECTION_OK", height_bake.image.name, bent_bake.image.name)
 
 # 6. Keymaps audit + clean unregister
 kc = bpy.context.window_manager.keyconfigs.addon

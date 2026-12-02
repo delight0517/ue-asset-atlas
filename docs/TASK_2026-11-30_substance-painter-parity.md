@@ -486,3 +486,12 @@ Total output lines: 458
 - **Native Asset Shelf previews** — Commit `4ac9852` adds a read-only verifier. The installed linked shelf library reports current and contains 222 assets, all with previews at least 48×48; 60 material preview images are 256×256. Existing GUI captures show shelf thumbnails. No shelf rebuild was performed.
 - **Export presets** — Commit `96b7bd8` verifies all eight Blender, Unreal, Unity, Custom, Godot, glTF, URP, and HDRP preset paths end-to-end: 33 expected PNG/TIFF outputs, naming/path agreement, bit-depth headers, and 512×512 reload. Disposable outputs were removed; user export folders were untouched.
 - **GUI boundary** — Existing Blender 5.2.5 GUI captures are at `work/open-painter-acceptance-latest/ui_painting_3d2d.png` and `ui_bake_viz.png`. Current VDM status shows no active isolated session and the private display driver is missing; new isolated GUI verification could not be started. Do not claim fresh interactive stencil-drag verification.
+
+
+## Substance Mode baked 2D map picker — 2026-12-02
+
+- Fixed ordinary Blender Image Editor map selection so the 2D Map dropdown resolves the active Open Painter texture set's registered bake first, then falls back to material nodes. Covered Height, AO, Curvature, Position, Thickness, ID, Bent Normal and Opacity. Added Bent Normal to the selector.
+- Extended the Blender 5.2.5 headless acceptance suite to select the freshly baked Height and Bent Normal maps in Substance Mode, verify the selected image is reported, and verify ordinary Image Editors display the selected Height image when present.
+- Blender 5.2.5 acceptance: `ALL_PARITY_CHECKS_PASSED`; focused output: `CHECK_5E_BAKED_2D_MAP_SELECTION_OK TestProp_low_Bake_HEIGHT TestProp_low_Bake_BENT_NORMAL`. Existing bake, layer, shortcut, asset-preview and eight export-preset checks also passed.
+- Canonical and installed Blender 5.0, 5.2 and 5.2.5 Portable add-on SHA-256: `5f4624382f9f56ffcda7533a312e2c7940fc67e99e69b070b99e9eac1b23df02`.
+- Live GUI appearance and drag interaction remain unverified: VDM reports the isolated Blender backend available, but both task-start requests were rejected as invalid params and no isolated session was created. No physical desktop input or capture was used. Full Painter parity remains open.
