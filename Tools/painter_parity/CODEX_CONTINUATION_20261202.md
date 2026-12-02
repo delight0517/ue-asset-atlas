@@ -26,5 +26,3 @@
 - Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6C_PAINTER_SYMMETRY_TOGGLE_OK`. Canonical plus Blender 5.0/5.2/5.2.5 Portable add-on hash: `49c1101b7c09d128e994b06ee0cf62e53fc3ce5b3e12f5b9a3ae09a354b98719`.
 - Live header rendering and keypress dispatch still need GUI confirmation. VDM status reports Blender private-desktop targets, but `ue_asset_atlas_desktop` start again returned `ISOLATED_APP_PROFILE_REQUIRED`; no physical desktop input or capture was used.
 - Next: continue the screenshot-by-screenshot audit and implement remaining official Painter controls without duplicating completed slices.
-
-
