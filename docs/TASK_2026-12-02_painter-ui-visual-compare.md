@@ -21,3 +21,14 @@
 - The existing captures are different states (candidate: Suzanne and duplicated Blender panels; reference: painted character and Substance layout), so all four regions are explicitly marked not same-state. Diagnostic agreements at threshold 24 are 14.58% for 3D, 41.09% for 2D, 43.75% for Asset Shelf, and 61.16% for the right dock. These are not parity scores. The brief's checklists surface the concrete layout concerns for the next source pass.
 - Verification: the report generated four region overlays and heatmaps plus JSON, CSV, and Markdown brief. Initial SSIM output exposed a precision defect; the Gaussian calculation was corrected and an identical-image check returned 0.9999999999997. The report now flags crop geometry that makes pixel metrics uninterpretable; the Asset Shelf crop has aspect similarity 0.03, so its pixel agreement is not meaningful. High-priority regions sort before low-priority ones.
 - Next: capture Blender in the same project/content/layout state through a verified isolated route. If that remains unavailable, continue source-side layout comparison only; do not infer GUI behavior from unmatched screenshots.
+
+
+
+## Verified Atlas Asset Browser layout slice — 2026-12-02
+
+- The candidate comparison showed Blender's native horizontal Asset Shelf repeated under both painter views, while the Painter reference keeps an Asset Browser in a tall left dock. Open Painter's focus handler had unconditionally re-enabled the native shelf in every editor.
+- Updated the task-local Open Painter source so Atlas Substance Painter mode hides those duplicate bottom shelves and uses the existing left File Browser in Assets mode. Standalone Open Painter keeps its native shelves, names, and 72 px previews.
+- Installed source SHA-256 `6c436f2680e6ab872dc425cdd2af6f6bdf044e311e707571788d6f4f07eb4ea8` matches Blender 5.2 Roaming and Blender 5.2.5 Portable. No Blender process was running during installation, so these are installed files, not a currently loaded runtime.
+- Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including the new `CHECK_5C_CONTEXT_ASSET_SHELF_LAYOUT_OK`, 222 available asset previews, all existing bake/channel/shortcut checks, and eight export presets/33 outputs.
+- During the first acceptance attempt, a truncated source write was detected by Blender's syntax error. The complete preimage was restored from the BBS rollback backup (verified SHA-256 `d86d393af2cb1cfbe805c526b26d6b924f9009dcd7e067fedcbe0950d4d4c99b`), the patch was reapplied to the full source, and both installed files were resynced and hash-checked before rerunning acceptance successfully.
+- Isolated GUI status still has no active session and reports the private display driver missing. The visual effect of the layout change and interactive painting remain unverified; do not claim 99% parity.
