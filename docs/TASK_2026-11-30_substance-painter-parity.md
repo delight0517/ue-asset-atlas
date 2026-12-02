@@ -567,3 +567,12 @@
 - Extended `Tools/painter_parity/verify_all_parity.py` with `CHECK_5I_ALL_3D_CHANNELS_OK`. It checks the selector exposes all 17 entries, resolves the expected image for 13 channel/map previews (including Mask, Mesh Map and Emissive), confirms each applies to at least one target material, and restores Material mode afterward. Existing checks now also verify the baked Opacity image in the 3D selector.
 - Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_5I_ALL_3D_CHANNELS_OK 13 17`, all 13 2D channels, actual map bakes, 222 Asset Shelf previews, eight export presets/33 outputs, and Painter shortcut/gesture acceptance.
 - Isolated VDM status showed Blender 5.2.5 as a private-desktop target, but `vdm_task_start` returned `Invalid request or params`; no Blender GUI was opened or interacted with. Real visual parity, live paint/stencil gestures and Atlas save/export handoff remain unverified; do not claim 100% parity.
+
+
+## Installed mesh-map parity slice — 2026-12-02
+
+- Commit `b891841` maps Substance 2D/3D ID previews to Open Painter `ID`, `MATERIAL_ID`, or `OBJECT_ID` bakes and verifies the selected image is actually used by the preview graph.
+- Blender 5.0 Roaming, Blender 5.2 Roaming, and Blender 5.2.5 Portable add-on files were updated through audited BBS binary apply. All three installed hashes match canonical source SHA-256 `3eb5fe00f14a54d56b4140f91a5def92b951c731ab661168a2dca8b0eaef927b`.
+- Post-install Blender 5.2.5 acceptance passed `ALL_PARITY_CHECKS_PASSED`: 11 actual utility/curvature mesh maps, 13/13 2D channels, 13/17 3D modes, eight actual baked-map previews, 222 Asset Shelf previews, eight export presets/33 outputs, and the shortcut/gesture checks.
+- The seven source references are in Drive folder `섭페 스샷` (folder ID `1EoyV3T8ggtE1Ee7C0D3jntsk3PjBIdUs`) and are present in the local `G:\\My Drive\\섭페 스샷\\` mount. Full visual comparison and live paint/stencil interaction remain unverified.
+- VDM status and log calls timed out; the operator pipe is unavailable. No physical desktop input was used. Next acceptance is isolated Blender GUI review plus save/export handoff to Atlas; full Painter equivalence remains open.
