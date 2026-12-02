@@ -413,6 +413,79 @@ assert not any(node.get(spm._PREVIEW_MARKER) for node in target_material.node_tr
     "Returning to Material did not restore the original material graph"
 )
 scene.substance_painter_mode = False
+# 5H. Every Substance 2D map selector channel resolves a real image.
+map_items = bpy.types.Scene.bl_rna.properties["substance_2d_channel"].enum_items
+map_item_ids = {item.identifier for item in map_items}
+expected_map_ids = {
+    "BASE_COLOR", "METALLIC", "ROUGHNESS", "NORMAL", "HEIGHT",
+    "BENT_NORMAL", "AO", "CURVATURE", "POSITION", "THICKNESS",
+    "ID", "OPACITY", "EMISSIVE",
+}
+assert expected_map_ids.issubset(map_item_ids), f"Missing 2D map entries: {expected_map_ids - map_item_ids}"
+map_material = bpy.data.materials.new("Atlas2DMapSelection_Test")
+map_material.use_nodes = True
+map_nodes = map_material.node_tree.nodes
+map_links = map_material.node_tree.links
+map_bsdf = next(node for node in map_nodes if node.type == "BSDF_PRINCIPLED")
+map_test_images = {}
+
+def make_map_image(channel):
+    image = bpy.data.images.new(f"Atlas2D_{channel}_Test", 16, 16, alpha=False)
+    map_test_images[channel] = image
+    texture = map_nodes.new("ShaderNodeTexImage")
+    texture.name = f"Atlas2D_{channel}_Source"
+    texture.image = image
+    return texture
+
+for channel, socket_name in (
+    ("BASE_COLOR", "Base Color"),
+    ("METALLIC", "Metallic"),
+    ("ROUGHNESS", "Roughness"),
+    ("EMISSIVE", "Emission Color"),
+):
+    texture = make_map_image(channel)
+    map_links.new(texture.outputs["Color"], map_bsdf.inputs[socket_name])
+normal_texture = make_map_image("NORMAL")
+normal_node = map_nodes.new("ShaderNodeNormalMap")
+map_links.new(normal_texture.outputs["Color"], normal_node.inputs["Color"])
+map_links.new(normal_node.outputs["Normal"], map_bsdf.inputs["Normal"])
+for channel in ("CURVATURE", "POSITION", "THICKNESS", "ID"):
+    make_map_image(channel)
+
+old_material_index = low.active_material_index
+low.data.materials.append(map_material)
+low.active_material_index = len(low.data.materials) - 1
+map_expectations = {
+    "BASE_COLOR": map_test_images["BASE_COLOR"],
+    "METALLIC": map_test_images["METALLIC"],
+    "ROUGHNESS": map_test_images["ROUGHNESS"],
+    "NORMAL": map_test_images["NORMAL"],
+    "HEIGHT": height_bake.image,
+    "BENT_NORMAL": bent_bake.image,
+    "AO": baked["AO"],
+    "CURVATURE": map_test_images["CURVATURE"],
+    "POSITION": map_test_images["POSITION"],
+    "THICKNESS": map_test_images["THICKNESS"],
+    "ID": map_test_images["ID"],
+    "OPACITY": baked["OPACITY"],
+    "EMISSIVE": map_test_images["EMISSIVE"],
+}
+try:
+    for channel, expected_image in map_expectations.items():
+        scene.substance_2d_channel = channel
+        assert expected_image.name in scene.substance_view_status, (
+            f"2D {channel} map selector did not resolve the expected image "
+            f"{expected_image.name}: {scene.substance_view_status}"
+        )
+finally:
+    scene.substance_2d_channel = "ACTIVE"
+    low.data.materials.pop(index=len(low.data.materials) - 1)
+    low.active_material_index = min(old_material_index, max(0, len(low.data.materials) - 1))
+    bpy.data.materials.remove(map_material)
+    for image in map_test_images.values():
+        if image.users == 0:
+            bpy.data.images.remove(image)
+print("CHECK_5H_ALL_2D_MAP_CHANNELS_OK", len(map_expectations))
 print("CHECK_5F_SUBSTANCE_3D_BAKED_MAP_SELECTION_OK", height_bake.image.name, bent_bake.image.name)
 
 # 6. Keymaps audit + clean unregister

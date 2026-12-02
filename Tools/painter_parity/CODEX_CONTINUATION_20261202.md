@@ -1,7 +1,7 @@
 # Codex continuation — Atlas Substance Painter parity — 2026-12-02
 
 - **Project/source:** Atlas Blender integration; canonical root `C:\Users\delig\Desktop\app dev\ue-asset-atlas`, branch `main`.
-- **Current commit:** `94c5e14` adds Open Painter-scoped Alt+Shift+left-drag camera snapping in 90-degree yaw/pitch steps, with Escape restore.
+- **Checkpoint base commit:** `8a7b4f4` on local `main`; it includes feature commit `94c5e14` and handoff commit `d3911fc` (confirmed ancestor). `git pull --ff-only` returned already up to date.
 - **BBS:** task `bb-1ed3940e-7d69-4312-8d5f-7c73eed79cdd`; owner/session `codex / 01a22ba3-f09f-73c0-9dd7-6159aeb28b5e`; active lease and `pendingApply=null` confirmed before these edits. Exact scope is unchanged: `Integrations/Blender/substance_painter_mode.py`, `work/open-painter-fork`, `Tools/painter_parity`, `docs/TASK_2026-11-30_substance-painter-parity.md`, and `work/painter-parity-stencil-s-baseline-20261202.txt`. Installed add-on writes used BBS audited binary apply.
 - **Canonical/install SHA-256:** `46c9fca37e80874e9baf7711cc7b2b008bfaabcf6ef233fefb84b3c6c0e76b21` for source plus Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 Portable.
 - **Latest acceptance:** Blender 5.2.5 full suite passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6F_PAINTER_CAMERA_SNAP_OK`, existing maps/bakes, `CHECK_5E/5F/5G) map previews, 222 Asset Shelf previews, eight export presets (33 files), and Painter keymap/gesture checks.
@@ -26,3 +26,10 @@
 - Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_6C_PAINTER_SYMMETRY_TOGGLE_OK`. Canonical plus Blender 5.0/5.2/5.2.5 Portable add-on hash: `49c1101b7c09d128e994b06ee0cf62e53fc3ce5b3e12f5b9a3ae09a354b98719`.
 - Live header rendering and keypress dispatch still need GUI confirmation. VDM status reports Blender private-desktop targets, but `ue_asset_atlas_desktop` start again returned `ISOLATED_APP_PROFILE_REQUIRED`; no physical desktop input or capture was used.
 - Next: continue the screenshot-by-screenshot audit and implement remaining official Painter controls without duplicating completed slices.
+
+
+## All Substance 2D map selector channels — 2026-12-02
+
+- Added `CHECK_5H_ALL_2D_MAP_CHANNELS_OK` to the full acceptance verifier. It checks all 13 selector values against their expected test image: Base Color, Metallic, Roughness, Normal, baked Height/Bent Normal/AO/Opacity, Curvature, Position, Thickness, ID and Emissive. Temporary test data is removed afterward.
+- Blender 5.2.5 full acceptance rerun passed `ALL_PARITY_CHECKS_PASSED`; actual bakes, PBR folder import, 222 Asset Shelf previews, eight export presets/33 outputs and existing Painter gesture/keymap checks passed too. Only the existing Blender 6.0 `Material.use_nodes` deprecation warning appeared.
+- The Stencil S/Shift+S/Alt+S source and keymap acceptance already exist in `d3911fc`; this slice intentionally adds no duplicate stencil implementation. Live GUI painting/stencil drags, visual screenshot comparison and Atlas save/export handoff remain unverified. Goal stays active.
