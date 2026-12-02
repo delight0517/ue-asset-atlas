@@ -2497,6 +2497,80 @@ class PAINT_OT_open_painter_camera_control(bpy.types.Operator):
         return {"CANCELLED"}
 
 
+def _painter_camera_snap_rotation(start_rotation, delta_x, delta_y, width, height):
+    """Return a camera rotation quantized to 90-degree orbit steps."""
+    from mathutils import Quaternion, Vector
+
+    start = start_rotation.copy()
+    start.normalize()
+    quarter_width = max(1.0, float(width) * 0.25)
+    quarter_height = max(1.0, float(height) * 0.25)
+    yaw_steps = round(float(delta_x) / quarter_width)
+    pitch_steps = round(-float(delta_y) / quarter_height)
+    yaw = Quaternion(Vector((0.0, 0.0, 1.0)), yaw_steps * 1.5707963267948966)
+    camera_right = start @ Vector((1.0, 0.0, 0.0))
+    pitch_axis = yaw @ camera_right
+    pitch = Quaternion(pitch_axis.normalized(), pitch_steps * 1.5707963267948966)
+    return (pitch @ yaw @ start).normalized()
+
+
+class PAINT_OT_open_painter_camera_snap(bpy.types.Operator):
+    """Snap Open Painter camera orbit in 90-degree increments."""
+
+    bl_idname = "paint.open_painter_camera_snap"
+    bl_label = "Snap Open Painter Camera Rotation"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        area = getattr(context, "area", None)
+        return (
+            getattr(area, "type", None) == "VIEW_3D"
+            and _open_painter_area_registered(area)
+        )
+
+    def invoke(self, context, event):
+        area = context.area
+        region = context.region
+        view = getattr(getattr(area.spaces, "active", None), "region_3d", None)
+        if view is None or region is None:
+            return {"CANCELLED"}
+        self._view = view
+        self._area = area
+        self._start_rotation = view.view_rotation.copy()
+        self._start_mouse = (event.mouse_x, event.mouse_y)
+        self._width = max(1, region.width)
+        self._height = max(1, region.height)
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "WINDOW_DEACTIVATE"}:
+            self._view.view_rotation = self._start_rotation
+            self._area.tag_redraw()
+            return {"CANCELLED"}
+        if event.type == "MOUSEMOVE":
+            self._view.view_rotation = _painter_camera_snap_rotation(
+                self._start_rotation,
+                event.mouse_x - self._start_mouse[0],
+                event.mouse_y - self._start_mouse[1],
+                self._width,
+                self._height,
+            )
+            self._area.tag_redraw()
+            return {"RUNNING_MODAL"}
+        if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+            return {"FINISHED"}
+        return {"RUNNING_MODAL"}
+
+    def cancel(self, context):
+        try:
+            self._view.view_rotation = self._start_rotation
+            self._area.tag_redraw()
+        except Exception:
+            pass
+
+
 class PAINT_OT_open_painter_environment_rotate(bpy.types.Operator):
     """Rotate viewport lighting with Substance Painter's Shift+right-drag gesture."""
 
@@ -4830,6 +4904,7 @@ _CLASSES = (
     PAINT_OT_open_painter_shortcut,
     PAINT_OT_open_painter_symmetry_axis,
     PAINT_OT_open_painter_camera_control,
+    PAINT_OT_open_painter_camera_snap,
     PAINT_OT_open_painter_environment_rotate,
     PAINT_OT_open_painter_brush_adjust,
     PAINT_OT_open_painter_stencil_bypass,
@@ -5066,6 +5141,16 @@ def register():
             )
             kmi_camera.properties.action = action
             _addon_keymaps.append((km, kmi_camera))
+
+        # Painter Alt+Shift+LMB snaps 3D camera orbit to 90-degree increments.
+        kmi_camera_snap = km.keymap_items.new(
+            PAINT_OT_open_painter_camera_snap.bl_idname,
+            type="LEFTMOUSE",
+            value="PRESS",
+            alt=True,
+            shift=True,
+        )
+        _addon_keymaps.append((km, kmi_camera_snap))
 
         # Substance Painter Shift+RMB rotates the viewport lighting environment.
         kmi_environment = km.keymap_items.new(
