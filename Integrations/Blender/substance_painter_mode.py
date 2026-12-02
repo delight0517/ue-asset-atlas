@@ -2620,7 +2620,7 @@ class PAINT_OT_open_painter_shortcut(bpy.types.Operator):
             try:
                 with bpy.context.temp_override(**override):
                     if bpy.ops.brush.stencil_control.poll():
-                        return bpy.ops.brush.stencil_control("INVOKE_DEFAULT", mode=stencil_mode)
+                        return bpy.ops.brush.stencil_control("INVOKE_DEFAULT", mode=stencil_mode, texmode="SECONDARY")
             except Exception as exc:
                 self.report({"WARNING"}, f"Stencil transform failed: {exc}")
                 return {"CANCELLED"}
@@ -4632,9 +4632,6 @@ def register():
             ("FIVE", False, False, False, "TOOL_SMEAR"),
             ("SIX", False, False, False, "TOOL_CLONE"),
             ("SEVEN", False, False, False, "TOOL_EYEDROPPER"),
-            ("S", False, False, False, "STENCIL_PAN"),
-            ("S", True, False, False, "STENCIL_ROTATE"),
-            ("S", False, False, True, "STENCIL_SCALE"),
             ("LEFT_BRACKET", False, False, False, "BRUSH_SMALLER"),
             ("RIGHT_BRACKET", False, False, False, "BRUSH_LARGER"),
             ("X", False, False, False, "INVERT_MASK_VALUE"),
@@ -4664,6 +4661,25 @@ def register():
                 )
                 kmi_open.properties.action = action
                 _addon_keymaps.append((keymap, kmi_open))
+
+        # Substance Painter uses S+mouse chords; keep them scoped to registered Open Painter areas.
+        stencil_transform_bindings = (
+            ("LEFTMOUSE", False, "STENCIL_ROTATE"),
+            ("LEFTMOUSE", True, "STENCIL_ROTATE"),
+            ("MIDDLEMOUSE", False, "STENCIL_PAN"),
+            ("RIGHTMOUSE", False, "STENCIL_SCALE"),
+        )
+        for keymap in (km, km_image):
+            for mouse_button, shift, action in stencil_transform_bindings:
+                kmi_stencil = keymap.keymap_items.new(
+                    PAINT_OT_open_painter_shortcut.bl_idname,
+                    type=mouse_button,
+                    value="PRESS",
+                    key_modifier="S",
+                    shift=shift,
+                )
+                kmi_stencil.properties.action = action
+                _addon_keymaps.append((keymap, kmi_stencil))
 
         # Painter E rotates the active tool. Preserve Blender's native E behavior.
         _addon_keymaps.extend([(km, kmi), (km, kmi_b), (km, kmi_f8), (km_tp, kmi_x)])

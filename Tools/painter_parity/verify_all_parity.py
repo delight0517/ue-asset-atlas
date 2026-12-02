@@ -220,12 +220,22 @@ kc = bpy.context.window_manager.keyconfigs.addon
 km3d = kc.keymaps.get("3D View")
 kmimg = kc.keymaps.get("Image")
 assert km3d is not None and kmimg is not None
-expected_keys = {"F1", "F2", "F3", "F4", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "S", "F", "M", "C", "B", "X", "Y", "U", "I", "LEFT_BRACKET", "RIGHT_BRACKET", "F8"}
+expected_keys = {"F1", "F2", "F3", "F4", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "F", "M", "C", "B", "X", "Y", "U", "I", "LEFT_BRACKET", "RIGHT_BRACKET", "F8"}
 found_3d = {kmi.type for kmi in km3d.keymap_items if kmi.idname.startswith("paint.")}
 missing_3d = expected_keys - found_3d
 assert not missing_3d, f"Missing 3D keymaps: {missing_3d}"
-s_actions = {kmi.properties.action for kmi in km3d.keymap_items if kmi.idname == "paint.open_painter_shortcut" and kmi.type == "S"}
-assert s_actions == {"STENCIL_PAN", "STENCIL_ROTATE", "STENCIL_SCALE"}, f"Bad S stencil bindings: {s_actions}"
+stencil_bindings = {
+    (kmi.type, kmi.key_modifier, bool(kmi.shift), kmi.properties.action)
+    for kmi in km3d.keymap_items
+    if kmi.idname == "paint.open_painter_shortcut" and kmi.key_modifier == "S"
+}
+expected_stencil_bindings = {
+    ("LEFTMOUSE", "S", False, "STENCIL_ROTATE"),
+    ("LEFTMOUSE", "S", True, "STENCIL_ROTATE"),
+    ("MIDDLEMOUSE", "S", False, "STENCIL_PAN"),
+    ("RIGHTMOUSE", "S", False, "STENCIL_SCALE"),
+}
+assert stencil_bindings == expected_stencil_bindings, f"Bad S+mouse stencil bindings: {stencil_bindings}"
 
 addon_utils.disable("substance_painter_mode", default_set=False)
 addon_utils.disable("bl_ext.user_default.open_painter", default_set=False)
