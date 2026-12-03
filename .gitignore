@@ -25,4 +25,15 @@ UnrealHost/Intermediate/
 UnrealHost/Saved/
 UnrealHost/DerivedDataCache/
 ue_asset_atlas.exe
+ue_asset_atlas.exe.WebView2/
+RustApp/target/
 *.zip
+
+work/texturecraft-build/
+work/texturecraft-source/
+work/open-painter-acceptance-*/
+work/rollback-*
+work/handoff-*
+work/substance-painter-mode-baseline.json
+
+__pycache__/
