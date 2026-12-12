@@ -159,6 +159,52 @@ def opened():
     click(("thumb", 0, 0))
 
 
+def slot_conversion_help():
+    target = obj()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    original = target.active_material
+    source_a = bpy.data.materials.new("GUI slot A")
+    source_b = bpy.data.materials.new("GUI slot B")
+    target.data.materials.clear()
+    target.data.materials.append(source_a)
+    target.data.materials.append(source_b)
+    for index, polygon in enumerate(target.data.polygons):
+        polygon.material_index = index % 2
+    target.active_material_index = 0
+    dock = apl.dock_area(window().screen)
+    with in_area(dock):
+        widgets = apl.build(bpy.context, dock.width, dock.height, 1.0)
+    check(any(w.action == ("tool", "CONVERT") for w in widgets),
+          "visible conversion guidance for ordinary material slots")
+    check(apl.opens_popup(("tool", "CONVERT")),
+          "slot conversion action opens a confirmation")
+    shot("painter_slot_conversion_help.png")
+    target.data.materials.clear()
+    target.data.materials.append(original)
+    for polygon in target.data.polygons:
+        polygon.material_index = 0
+    target.active_material_index = 0
+    bpy.data.materials.remove(source_a)
+    bpy.data.materials.remove(source_b)
+    bpy.ops.object.mode_set(mode="TEXTURE_PAINT")
+
+
+def add_layer_effect():
+    index = names().index("Metal")
+    with in_area(area_of("VIEW_3D")):
+        ams._select_target(bpy.context, index, -1)
+        check(bpy.ops.ams.add_layer_effect(kind="HUE_SATURATION") == {"FINISHED"},
+              "add layer effect in the GUI session")
+    return 2.0
+
+
+def layer_effect_properties():
+    shot("painter_layer_effect.png")
+    with in_area(area_of("VIEW_3D")):
+        check(bpy.ops.ams.remove_layer_effect(index=0) == {"FINISHED"},
+              "remove layer effect in the GUI session")
+
+
 def mask_target():
     shot("painter_screen.png")
     check(yp().layers[0].masks[0].active_edit and obj().mode == "TEXTURE_PAINT",
@@ -244,9 +290,10 @@ def channel_shot():
     shot("painter_channel.png")
 
 
-STEPS = [setup, build, open_painter, opened, mask_target, content_target, eye, drag, dragged,
-         hover, hovered, open_blend, blend_menu, open_context, context_menu, add_folder, folder_added,
-         channel_view, channel_shot]
+STEPS = [setup, build, open_painter, opened, slot_conversion_help,
+         mask_target, content_target, eye, drag, dragged, hover, hovered,
+         open_blend, blend_menu, open_context, context_menu, add_folder, folder_added,
+         channel_view, channel_shot, add_layer_effect, layer_effect_properties]
 
 
 def run():

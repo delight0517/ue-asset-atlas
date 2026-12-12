@@ -339,6 +339,137 @@ def check_painter_layers(ams, common):
           "plain material stays untouched")
 
 
+def check_slot_conversion_and_effects(ams, common):
+    """Convert slot materials to one masked stack and edit layer effects."""
+    apl = sys.modules["atlas_painter_layers"]
+    obj = cube("SlotConversion", 40)
+    select(obj)
+    sources = []
+    for name, color in (
+            ("slot_red", (0.8, 0.05, 0.03, 1.0)),
+            ("slot_blue", (0.02, 0.08, 0.85, 1.0)),
+            ("slot_green", (0.02, 0.75, 0.12, 1.0))):
+        material = bpy.data.materials.new(name)
+        material.diffuse_color = color
+        material.use_nodes = True
+        material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = color
+        obj.data.materials.append(material)
+        sources.append(material)
+    source_indices = []
+    for index, polygon in enumerate(obj.data.polygons):
+        polygon.material_index = index % len(sources)
+        source_indices.append(polygon.material_index)
+
+    original_mesh = obj.data
+    peer = bpy.data.objects.new("SlotConversionSharedPeer", original_mesh)
+    bpy.context.scene.collection.objects.link(peer)
+    select(obj)
+    widgets = apl.build(bpy.context, 420, 500, 1.0)
+    check(any(w.action == ("tool", "CONVERT") for w in widgets),
+          "empty layer stack guides multi-slot conversion")
+    check(apl.opens_popup(("tool", "CONVERT")), "slot conversion opens on release")
+    check(bpy.ops.ams.convert_material_slots() == {"FINISHED"}, "slot conversion operator")
+    check(obj.data is not original_mesh and peer.data is original_mesh,
+          "shared mesh is copied so peer keeps its data")
+    check(len(obj.material_slots) == 1 and obj.active_material == obj.material_slots[0].material,
+          "converted object has one layered material slot")
+    check(all(p.material_index == 0 for p in obj.data.polygons),
+          "all faces use the new layered material")
+    mix = obj.active_material
+    check(mix not in sources and mix.get("ams_material_slot_conversion_v1"),
+          "conversion creates a marked material and keeps the originals")
+    check(all(peer.data.materials[index] == material for index, material in enumerate(sources)),
+          "peer still references every original source material")
+    yp = ams.yp_node_of(mix).node_tree.yp
+    check(len(yp.layers) == 3, f"one layer per source material ({[l.name for l in yp.layers]})")
+    for source_index, source in enumerate(sources[1:], 1):
+        layer = next((item for item in yp.layers if item.name == source.name), None)
+        check(layer is not None, f"{source.name} becomes a layer")
+        mask = next((item for item in layer.masks if item.type == "VCOL"), None)
+        check(mask is not None and not mask.active_edit, f"{source.name} has an editable face mask")
+        attribute = obj.data.color_attributes.get(mask.name)
+        check(attribute is not None, f"{source.name} mask has a color attribute")
+        for polygon, old_index in zip(obj.data.polygons, source_indices):
+            for loop_index in polygon.loop_indices:
+                red = attribute.data[loop_index].color[0]
+                check(abs(red - (1.0 if old_index == source_index else 0.0)) < 0.01,
+                      f"{source.name} mask follows original material assignments")
+                break
+
+    blue = next(item for item in yp.layers if item.name == "slot_blue")
+    yp.active_layer_index = next(i for i, item in enumerate(yp.layers) if item == blue)
+    yp.active_channel_index = 0
+    channel = blue.channels[0]
+    channel.intensity_value = 0.37
+    blend_name = apl.blend_prop(yp, 0)
+    setattr(channel, blend_name, "MULTIPLY")
+    check(abs(channel.intensity_value - 0.37) < 1e-5
+          and getattr(channel, blend_name) == "MULTIPLY",
+          "converted overlay exposes editable channel opacity and blend")
+
+    check(bpy.ops.ams.add_layer_effect(kind="HUE_SATURATION") == {"FINISHED"},
+          "add hue and saturation effect")
+    check(len(blue.modifiers) == 1 and blue.modifiers[0].type == "HUE_SATURATION",
+          "effect is stored on the selected layer")
+    hue = blue.modifiers[0]
+    tree = ams._uc("subtree").get_mod_tree(hue)
+    node = tree.nodes.get(hue.huesat)
+    if node is not None:
+        node.inputs[1].default_value = 0.65
+        check(abs(node.inputs[1].default_value - 0.65) < 1e-5,
+              "hue and saturation effect can be edited")
+    else:
+        hue.huesat_saturation_val = 0.65
+        check(abs(hue.huesat_saturation_val - 0.65) < 1e-5,
+              "hue and saturation effect can be edited")
+
+    check(bpy.ops.ams.add_layer_effect(kind="BRIGHT_CONTRAST") == {"FINISHED"},
+          "add brightness and contrast effect")
+    bright = blue.modifiers[0]
+    check(bright.type == "BRIGHT_CONTRAST", "brightness and contrast effect is ordered on the layer")
+    bright_tree = ams._uc("subtree").get_mod_tree(bright)
+    bright_node = bright_tree.nodes.get(bright.brightcon)
+    if bright_node is not None:
+        bright_node.inputs[1].default_value = 0.2
+        bright_node.inputs[2].default_value = 0.4
+        check(abs(bright_node.inputs[1].default_value - 0.2) < 1e-5,
+              "brightness control is editable")
+    else:
+        bright.brightness_value = 0.2
+        bright.contrast_value = 0.4
+        check(abs(bright.brightness_value - 0.2) < 1e-5,
+              "brightness control is editable")
+    check(bpy.ops.ams.remove_layer_effect(index=0) == {"FINISHED"},
+          "remove selected layer effect")
+    check(len(blue.modifiers) == 1 and blue.modifiers[0].type == "HUE_SATURATION",
+          "removing one effect preserves the others")
+    check(bpy.ops.ams.remove_layer_effect(index=0) == {"FINISHED"}
+          and len(blue.modifiers) == 0,
+          "remove the remaining effect")
+
+    invalid = cube("SlotConversionMissingMaterial", 44)
+    valid = bpy.data.materials.new("slot_valid")
+    invalid.data.materials.append(valid)
+    invalid.data.materials.append(None)
+    for index, polygon in enumerate(invalid.data.polygons):
+        polygon.material_index = index % 2
+    select(invalid)
+    before = [slot.material for slot in invalid.material_slots]
+    try:
+        bpy.ops.ams.convert_material_slots()
+    except RuntimeError as exc:
+        check("슬롯이 비어 있습니다" in str(exc),
+              "conversion rejects a used empty material slot")
+    else:
+        raise AssertionError("conversion should reject a used empty slot")
+    check([slot.material for slot in invalid.material_slots] == before,
+          "rejected conversion leaves material slots untouched")
+    bpy.data.objects.remove(peer, do_unlink=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.data.objects.remove(invalid, do_unlink=True)
+
+
 def main():
     sys.path.insert(0, sys.argv[sys.argv.index("--") + 1])
     sys.path.insert(0, ROOT)
@@ -466,8 +597,12 @@ def main():
     check_round_two(ams, common, moss)
     bpy.ops.object.mode_set(mode="OBJECT")
     check_painter_layers(ams, common)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    check_slot_conversion_and_effects(ams, common)
     ams.unregister()
     check(not hasattr(bpy.types, "AMS_MT_layer"), "layer stack unregisters with the studio")
+    check(not hasattr(bpy.types, "AMS_OT_convert_material_slots"),
+          "slot conversion operator unregisters with the studio")
     print("MATERIAL_STUDIO_OK")
 
 

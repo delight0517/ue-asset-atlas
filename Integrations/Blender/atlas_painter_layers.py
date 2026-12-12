@@ -155,10 +155,20 @@ def build(context, width, height, scale=1.0):
     if _state["tab"] == "SETS":
         _build_sets(items, context, width, body_top, s)
     elif yp is None:
-        items.append(Widget(8 * s, body_top - 30 * s, width - 16 * s, 20 * s, "text",
-                            text="레이어 머티리얼이 없습니다"))
-        items.append(Widget(8 * s, body_top - 62 * s, width - 16 * s, 26 * s, "button",
-                            ("tool", "FILL"), text="+ 필 레이어로 시작"))
+        obj = context.active_object
+        slots = obj.material_slots if obj and obj.type == "MESH" else ()
+        if len(slots) > 1:
+            items.append(Widget(8 * s, body_top - 30 * s, width - 16 * s, 20 * s, "text",
+                                text="재질 슬롯은 면별 배정이라 서로 겹치지 않습니다"))
+            items.append(Widget(8 * s, body_top - 56 * s, width - 16 * s, 20 * s, "text",
+                                text="슬롯을 한 레이어 스택으로 바꿀 수 있어요", color=DIM))
+            items.append(Widget(8 * s, body_top - 88 * s, width - 16 * s, 28 * s, "button",
+                                ("tool", "CONVERT"), text="슬롯을 겹치는 레이어로 변환"))
+        else:
+            items.append(Widget(8 * s, body_top - 30 * s, width - 16 * s, 20 * s, "text",
+                                text="활성 Ucupaint 레이어가 없습니다"))
+            items.append(Widget(8 * s, body_top - 62 * s, width - 16 * s, 26 * s, "button",
+                                ("tool", "FILL"), text="+ 필 레이어로 시작"))
     elif _state["tab"] == "SETTINGS":
         _build_settings(items, yp, width, body_top, s)
     else:
@@ -561,6 +571,284 @@ def ensure_stack(context):
     return ams._active_yp(context)
 
 
+def _slot_groups(obj):
+    used = sorted({poly.material_index for poly in obj.data.polygons})
+    if not used:
+        raise RuntimeError("면이 있는 메시를 선택해주세요")
+    groups = []
+    for index in used:
+        if index >= len(obj.material_slots):
+            raise RuntimeError(f"{index + 1}번 면 재질 슬롯이 없습니다")
+        material = obj.material_slots[index].material
+        if material is None:
+            raise RuntimeError(f"면이 할당된 {index + 1}번 슬롯이 비어 있습니다")
+        group = next((item for item in groups if item[0] is material), None)
+        if group is None:
+            group = [material, []]
+            groups.append(group)
+        group[1].append(index)
+    if len(groups) < 2:
+        raise RuntimeError("서로 다른 재질이 적용된 슬롯이 두 개 이상 필요합니다")
+    return groups
+
+
+def _copy_source_layers(context, source, uv):
+    """Copy source material content into the active Ucupaint stack without a black reveal mask."""
+    yp = yp_of(context)
+    before = {layer.name for layer in yp.layers}
+    source_node = ams.yp_node_of(source)
+    if source_node is not None:
+        ok, message = ams._uc("Layer").copy_layers(
+            source_node.node_tree.yp, yp, "", packed_duplicate=True, paste_blank=False,
+            ondisk_duplicate=False, set_new_decal_position=False, rebake_bakeds=False)
+        if not ok:
+            raise RuntimeError(message or f"{source.name} 레이어를 복사하지 못했습니다")
+    elif ams._has_images(source):
+        bpy.ops.wm.y_open_images_from_material_as_single_layer(
+            mat_name=source.name, uv_map=uv, add_mask=False)
+    yp = yp_of(context)
+    added = [layer.name for layer in yp.layers if layer.name not in before]
+    if not added:
+        name = ams._unique(source.name, yp.layers)
+        bpy.ops.wm.y_new_layer(
+            type="COLOR", name=name, solid_color=ams._flat_color(source),
+            uv_map=uv, add_mask=False)
+        yp = yp_of(context)
+        added = [layer.name for layer in yp.layers if layer.name not in before]
+    if not added:
+        raise RuntimeError(f"{source.name}에서 레이어를 만들지 못했습니다")
+    return added
+
+
+def _fill_slot_mask(obj, attribute_name, slot_indices):
+    attribute = obj.data.color_attributes.get(attribute_name)
+    if attribute is None:
+        raise RuntimeError(f"색상 속성을 만들지 못했습니다: {attribute_name}")
+    slots = set(slot_indices)
+    for polygon in obj.data.polygons:
+        color = (1.0, 1.0, 1.0, 1.0) if polygon.material_index in slots else (0.0, 0.0, 0.0, 1.0)
+        for loop_index in polygon.loop_indices:
+            attribute.data[loop_index].color = color
+    obj.data.update()
+
+
+def _add_slot_mask(context, layer_index, slot_indices, label, uv, made_attributes):
+    yp = yp_of(context)
+    layer = yp.layers[layer_index]
+    stem = f"AMS {label} layer {layer_index + 1}"
+    attribute_name = ams._unique(stem, context.active_object.data.color_attributes)
+    _point_ucupaint(context, yp, layer_index)
+    result = bpy.ops.wm.y_new_layer_mask(
+        type="VCOL", name=attribute_name, color_option="BLACK",
+        uv_map=uv, vcol_domain="CORNER")
+    if "FINISHED" not in result:
+        raise RuntimeError(f"{label} 마스크를 만들지 못했습니다")
+    made_attributes.append(attribute_name)
+    _fill_slot_mask(context.active_object, attribute_name, slot_indices)
+    layer = yp_of(context).layers[layer_index]
+    mask = next((item for item in layer.masks if item.name == attribute_name), None)
+    if mask is None or mask.type != "VCOL":
+        raise RuntimeError(f"{label} 색상 속성 마스크가 연결되지 않았습니다")
+    mask.active_edit = False
+
+
+class AMS_OT_convert_material_slots(bpy.types.Operator):
+    """Convert face-assigned materials into masked layers on one material."""
+    bl_idname = "ams.convert_material_slots"
+    bl_label = "머티리얼 슬롯을 겹치는 레이어로 변환"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return bool(obj and obj.type == "MESH" and ams._ucupaint_ready())
+
+    def invoke(self, context, event):
+        try:
+            _slot_groups(context.active_object)
+        except RuntimeError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        return context.window_manager.invoke_confirm(self, event)
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "메시 오브젝트를 선택해주세요")
+            return {"CANCELLED"}
+        if obj.mode != "OBJECT":
+            self.report({"ERROR"}, "변환 전에 오브젝트 모드로 바꿔주세요")
+            return {"CANCELLED"}
+        try:
+            groups = _slot_groups(obj)
+        except RuntimeError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+        original_mesh = obj.data
+        original_active_index = obj.active_material_index
+        original_slots = [slot.material for slot in obj.material_slots]
+        original_mode = obj.mode
+        working_mesh = original_mesh.copy() if original_mesh.users > 1 else original_mesh
+        if working_mesh is not original_mesh:
+            obj.data = working_mesh
+        made_attributes = []
+        mix = None
+        base = groups[0][0]
+        try:
+            _activate_if_needed(context, obj)
+            obj.active_material_index = groups[0][1][0]
+            uv = ams.ensure_uv(context, obj)
+            if obj.mode == "EDIT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            if ams.is_mix(base):
+                mix = base.copy()
+                mix.name = ams.mix_name_for(base, "슬롯 레이어")
+                ams._put_material(obj, mix)
+                for layer_uv in ams._uv_names(base):
+                    ams.ensure_uv(context, obj, layer_uv)
+                ams._detach(mix, "KEEP", mix.name)
+                mix[ams.MIX_TAG] = True
+                mix.use_fake_user = True
+            else:
+                mix = ams.ensure_mix(context, ams.mix_name_for(base, "슬롯 레이어"))
+            if obj.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            yp = yp_of(context)
+            if yp is None:
+                raise RuntimeError("Ucupaint 레이어 스택을 만들지 못했습니다")
+
+            converted = []
+            for source, slot_indices in groups[1:]:
+                layer_names = _copy_source_layers(context, source, uv)
+                for layer_name in layer_names:
+                    yp = yp_of(context)
+                    index = next(i for i, layer in enumerate(yp.layers) if layer.name == layer_name)
+                    _add_slot_mask(context, index, slot_indices, source.name, uv, made_attributes)
+                    converted.append(layer_name)
+
+            if not converted:
+                raise RuntimeError("겹칠 다른 재질 레이어가 없습니다")
+            obj.data.materials.clear()
+            obj.data.materials.append(mix)
+            for polygon in obj.data.polygons:
+                polygon.material_index = 0
+            obj.active_material_index = 0
+            mix["ams_material_slot_conversion_v1"] = "VCOL masks from original face material indices"
+            mix.use_fake_user = True
+            for source, _slot_indices in groups:
+                if source is not mix and source.users == 0:
+                    source.use_fake_user = True
+            self.report({"INFO"}, f"{len(groups)}개 재질을 한 스택으로 변환했습니다. 원본 재질은 보관했습니다.")
+            redraw_docks()
+            return {"FINISHED"}
+        except Exception as exc:
+            if obj.data is not original_mesh:
+                obj.data = original_mesh
+            else:
+                for index, source in enumerate(original_slots):
+                    if index < len(obj.material_slots):
+                        obj.material_slots[index].material = source
+            for name in made_attributes:
+                attribute = obj.data.color_attributes.get(name)
+                if attribute is not None:
+                    obj.data.color_attributes.remove(attribute)
+            if mix is not None and mix not in original_slots:
+                mix.use_fake_user = False
+                if mix.users == 0:
+                    bpy.data.materials.remove(mix)
+            obj.active_material_index = min(original_active_index, max(0, len(obj.material_slots) - 1))
+            if obj.mode != original_mode:
+                try:
+                    bpy.ops.object.mode_set(mode=original_mode)
+                except RuntimeError:
+                    pass
+            self.report({"ERROR"}, f"슬롯 변환을 되돌렸습니다: {exc}")
+            return {"CANCELLED"}
+
+
+def _activate_if_needed(context, obj):
+    if context.view_layer.objects.active != obj:
+        ams._activate(context, obj)
+    elif obj.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+
+class AMS_OT_add_layer_effect(bpy.types.Operator):
+    """Add an editable Ucupaint color modifier to the selected layer."""
+    bl_idname = "ams.add_layer_effect"
+    bl_label = "레이어 색 효과 추가"
+    bl_options = {"REGISTER", "UNDO"}
+
+    kind: EnumProperty(items=(
+        ("HUE_SATURATION", "색조·채도·명도", ""),
+        ("BRIGHT_CONTRAST", "밝기·대비", ""),
+        ("COLOR_RAMP", "색상 램프", ""),
+        ("RGB_CURVE", "RGB 커브", ""),
+        ("INVERT", "색 반전", ""),
+    ))
+
+    @classmethod
+    def poll(cls, context):
+        yp = yp_of(context)
+        return bool(yp and yp.layers and yp.layers[yp.active_layer_index].type != "GROUP")
+
+    def execute(self, context):
+        yp = yp_of(context)
+        if yp is None or not yp.layers:
+            self.report({"ERROR"}, "먼저 레이어를 선택해주세요")
+            return {"CANCELLED"}
+        layer = yp.layers[yp.active_layer_index]
+        try:
+            ams._uc("modifier_common").add_new_modifier(layer, self.kind)
+        except Exception as exc:
+            self.report({"ERROR"}, f"효과를 만들지 못했습니다: {exc}")
+            return {"CANCELLED"}
+        redraw_docks()
+        return {"FINISHED"}
+
+
+class AMS_OT_remove_layer_effect(bpy.types.Operator):
+    """Remove an editable Ucupaint color modifier from the selected layer."""
+    bl_idname = "ams.remove_layer_effect"
+    bl_label = "레이어 효과 삭제"
+    bl_options = {"REGISTER", "UNDO"}
+
+    index: IntProperty(min=0)
+
+    @classmethod
+    def poll(cls, context):
+        yp = yp_of(context)
+        return bool(yp and yp.layers and len(yp.layers[yp.active_layer_index].modifiers) > 0)
+
+    def execute(self, context):
+        yp = yp_of(context)
+        if yp is None or not yp.layers:
+            return {"CANCELLED"}
+        layer = yp.layers[yp.active_layer_index]
+        if self.index >= len(layer.modifiers):
+            return {"CANCELLED"}
+        modifier = layer.modifiers[self.index]
+        try:
+            common = ams._uc("common")
+            modifier_common = ams._uc("modifier_common")
+            subtree = ams._uc("subtree")
+            tree = subtree.get_mod_tree(layer)
+            common.remove_entity_fcurves(modifier)
+            common.shift_modifier_fcurves_up(layer, self.index)
+            modifier_common.delete_modifier_nodes(tree, modifier)
+            layer.modifiers.remove(self.index)
+            modifier_common.check_modifiers_trees(layer)
+            ams._uc("node_connections").reconnect_layer_nodes(layer)
+            ams._uc("node_arrangements").rearrange_layer_nodes(layer)
+            context.window_manager.ypui.need_update = True
+        except Exception as exc:
+            self.report({"ERROR"}, f"효과를 삭제하지 못했습니다: {exc}")
+            return {"CANCELLED"}
+        redraw_docks()
+        return {"FINISHED"}
+
+
 def _numbered(yp, base):
     names = {layer.name for layer in yp.layers} | {image.name for image in bpy.data.images}
     index = 1
@@ -862,6 +1150,8 @@ def _pick(context, yp, index, shift, ctrl):
 def _tool(context, key):
     if key == "EFFECT":
         bpy.ops.wm.call_menu(name="AMS_MT_effects")
+    elif key == "CONVERT":
+        bpy.ops.ams.convert_material_slots("INVOKE_DEFAULT")
     elif key == "MASK":
         bpy.ops.wm.call_menu(name="AMS_MT_add_mask")
     elif key == "SMART":
@@ -883,7 +1173,7 @@ def _tool(context, key):
 def opens_popup(action):
     """Menus open when the button is released; opened on press they close again at once."""
     return action[0] in {"blend", "opacity", "channel_menu"} or (
-        action[0] == "tool" and action[1] in {"EFFECT", "MASK", "SMART"})
+        action[0] == "tool" and action[1] in {"EFFECT", "MASK", "SMART", "CONVERT"})
 
 
 class AMS_OT_dock_hover(bpy.types.Operator):
@@ -1210,6 +1500,8 @@ class AMS_MT_effects(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         layout.label(text="선택 레이어의 마스크에 효과")
+        layout.operator_menu_enum(
+            "ams.add_layer_effect", "kind", text="색 효과 추가", icon="COLOR")
         for kind, text in (("EDGE_DETECT", "모서리 마모"), ("AO", "틈새 때"),
                            ("NOISE", "얼룩 (노이즈)"), ("VORONOI", "셀 무늬")):
             layout.operator("ams.add_mask", text=text).kind = kind
@@ -1268,9 +1560,24 @@ class AMS_MT_layer(bpy.types.Menu):
 # ---------------------------------------------------------------- Properties - Fill / Paint
 
 def draw_properties(layout, context):
+    if not ams._ucupaint_ready():
+        layout.label(text="Ucupaint 애드온을 켜주세요", icon="ERROR")
+        return
     yp = yp_of(context)
     if yp is None or not yp.layers:
-        layout.label(text="레이어를 만들면 속성이 나옵니다", icon="INFO")
+        obj = context.active_object
+        layout.label(text="활성 Ucupaint 레이어가 없습니다", icon="INFO")
+        layout.label(text="재질 슬롯은 면을 나눠 지정하며 서로 겹치지 않습니다")
+        if obj is not None and obj.type == "MESH" and len(obj.material_slots) > 1:
+            layout.label(text="슬롯별 면 마스크가 있는 한 레이어 스택으로 바꿉니다")
+            layout.label(text="변환은 Ctrl+Z로 되돌릴 수 있습니다", icon="LOOP_BACK")
+            layout.operator(
+                "ams.convert_material_slots", text="슬롯을 겹치는 레이어로 변환",
+                icon="NODE_MATERIAL")
+        else:
+            layout.label(text="필 레이어를 추가하면 겹쳐 칠할 수 있어요")
+            button = layout.operator("ams.color_layer", text="레이어 스택 준비", icon="ADD")
+            button.target = "NEW"
         return
     common = ams._uc("common")
     index = yp.active_layer_index
@@ -1287,6 +1594,13 @@ def draw_properties(layout, context):
     flow = box.grid_flow(row_major=True, columns=4, even_columns=True, align=True)
     for i, root in enumerate(yp.channels):
         flow.prop(layer.channels[i], "enable", text=_short(root.name), toggle=True)
+    channel_index = active_channel(yp)
+    if channel_index < len(layer.channels):
+        channel_data = layer.channels[channel_index]
+        row = box.row(align=True)
+        row.prop(channel_data, blend_prop(yp, channel_index), text="블렌드")
+        row = box.row(align=True)
+        row.prop(channel_data, "intensity_value", text="불투명도", slider=True)
     if layer.type == "COLOR":
         source = common.get_layer_source(layer)
         if source is not None:
@@ -1306,6 +1620,20 @@ def draw_properties(layout, context):
             _draw_brush(box, brush, color=True)
         else:
             ams.AMS_PT_layers._mapping(layout, layer)
+    if layer.modifiers:
+        effect_box = layout.box()
+        effect_box.label(text="레이어 색 효과")
+        subtree = ams._uc("subtree")
+        modifier_ui = ams._uc("Modifier")
+        for index, modifier in enumerate(layer.modifiers):
+            row = effect_box.row(align=True)
+            row.prop(modifier, "enable", text=modifier.name, toggle=True)
+            remove = row.operator("ams.remove_layer_effect", text="", icon="X")
+            remove.index = index
+            tree = subtree.get_mod_tree(modifier)
+            if tree is not None:
+                modifier_ui.draw_modifier_properties(
+                    context, "RGB", tree.nodes, modifier, layer, effect_box)
 
 
 def _draw_brush(layout, brush, color):
@@ -1375,7 +1703,8 @@ class AMS_PT_properties_material(_Properties, bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return ams._active_yp(context) is not None
+        obj = context.active_object
+        return bool(obj and obj.type == "MESH")
 
 
 class AMS_PT_properties_dock(_Properties, bpy.types.Panel):
@@ -1571,7 +1900,8 @@ CLASSES = (
     AMS_OT_view_channel, AMS_OT_dock_stack, AMS_OT_pick_channel, AMS_OT_painter_screen,
     AMS_MT_channels, AMS_MT_view_channel, AMS_MT_blend, AMS_MT_add_mask, AMS_MT_effects,
     AMS_MT_smart, AMS_MT_layer, AMS_PT_opacity, AMS_PT_properties_material,
-    AMS_PT_properties_dock,
+    AMS_PT_properties_dock, AMS_OT_convert_material_slots,
+    AMS_OT_add_layer_effect, AMS_OT_remove_layer_effect,
 )
 
 EVENTS = (

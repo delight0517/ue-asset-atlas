@@ -23,3 +23,21 @@
 - `verify_material_studio.py`: 5.0, 5.2.5, 5.3 통과.
 - `verify_material_studio_gui.py`(`--enable-event-simulate`, 가짜 마우스 이벤트): 5.0(섭페 화면 통합), 5.3("Painter" 화면) 통과.
 - 사람 손으로는 확인 안 함: 실제 마우스/태블릿 조작감, 고해상도 UI 배율, 이름 바꾸기 창(더블클릭), 불투명도 팝업 조작, 휠 스크롤.
+
+## 이어받은 작업 카드 — 슬롯 레이어 블렌딩과 효과
+- Project ID/type: ue-asset-atlas / Blender Material Studio add-on.
+- Canonical root/source: `C:\Users\delig\Desktop\app dev\ue-asset-atlas\.claude\worktrees\optimistic-kapitsa-f6995c`, branch `claude/optimistic-kapitsa-f6995c`, baseline `968135d073e57c13512a8abb0749d5ef50f17064` (already pushed as `feat/ucupaint-material-studio`).
+- BBS task: `bb-87db9803-3eb9-46ca-b30a-f1a7d04174cb`; Codex took over the expired Claude reservation. Work only in its six exact reserved paths; no main merge.
+- Objective: diagnose why multiple Blender material slots cannot be layered; add an explicit conversion into one Ucupaint stack with a mask per source slot; expose layer opacity, blend and editable color effects; explain how to start when the selected material has no active Ucupaint stack.
+- Preserve source materials and face assignments; do not mutate a user scene until they explicitly invoke conversion. QA uses synthetic isolated scenes only.
+- Allowed verification: focused Blender 5.0 and 5.3 checks plus the existing simulated-GUI harness. No physical desktop input or production .blend file. Record which real paint interactions remain unverified.
+- Acceptance: conversion and per-slot masks, layer/effect add-edit-remove, blend/opacity, missing-stack guidance, focused checks, source/install distinction, a BBS-audited commit and safe push to the feature branch. No work in the separate commit-queue repository unless that sibling objective is independently selected by the user.
+
+## Slot conversion continuation — implementation and verification
+- In Material Studio, select the mesh and choose **슬롯을 겹치는 레이어로 변환** (or the Painter dock's same action). The operator asks for confirmation, requires Object Mode, folds the face-assigned source materials into one stack, and adds one editable vertex-color face mask per source material. It preserves source materials (including unused ones) and copies shared mesh data before changing it. Undo is available.
+- Select a converted layer to edit channel blend and opacity. Use **레이어 색 효과** to add Hue/Saturation, Brightness/Contrast, Color Ramp, RGB Curve, or Invert; the Ucupaint modifier controls remain editable in the properties panel.
+- Empty-stack UI explains that Blender material slots assign per-face materials and cannot overlap. Single-material setup still offers a fill-layer/stack action.
+- Headless parity: Blender 5.0.1 and 5.3 passed `MATERIAL_STUDIO_OK` for slot masks, shared mesh preservation, invalid empty-slot rejection, blend/opacity, and effect editing/removal. Python compilation and `git diff --check` passed.
+- Simulated GUI: Blender 5.3 passed `MATERIAL_STUDIO_GUI_OK`, including slot-conversion guidance, mask/content targeting, and effect add/remove. Captures are under `C:\Users\delig\.codex\visualizations\2026\12\12\01a26a49-1076-7ca2-a123-de6fac500ff7\painter-layer-qa`; `painter_layer_effect.png` shows editable Hue/Saturation controls.
+- Blender 5.0/5.3 installed addon source hashes matched the tested workspace sources after BBS-audited installation. These are installed files; a running Blender session needs addon reload/restart before it loads the new source.
+- Remaining manual coverage: physical tablet/brush interaction and real scene conversion on a user's project file were not exercised; conversion remains an explicit undoable operation.
