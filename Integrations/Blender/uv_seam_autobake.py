@@ -10,9 +10,11 @@ bl_info = {
 
 import os
 import tempfile
+import bmesh
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from bpy.types import Operator, Panel, PropertyGroup
+from mathutils import Matrix
 
 
 SNAPSHOT_UV_NAME = "_Old_UV_Snapshot"
@@ -556,6 +558,362 @@ class OBJECT_OT_pack_shared_atlas(Operator):
         return {"FINISHED"}
 
 
+# --- Selected faces -> own material/texture ---------------------------------
+
+_SPLIT_CHANNELS = ("Base Color", "Metallic", "Roughness", "Normal")
+
+
+def _principled(mat):
+    if mat is None or not mat.use_nodes:
+        return None
+    return next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+
+
+def _bake_split_channel(temp_obj, sources, channel, image):
+    """Bake one Principled input of every source material into ``image``."""
+    temps = []
+    for index, source in enumerate(sources):
+        mat = source.copy() if source else bpy.data.materials.new("_split_src")
+        mat.use_nodes = True
+        temps.append(mat)
+        temp_obj.data.materials[index] = mat
+        nodes, links = mat.node_tree.nodes, mat.node_tree.links
+        bsdf = _principled(mat)
+        output = next((n for n in nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
+        if output is None:
+            output = nodes.new("ShaderNodeOutputMaterial")
+        # Existing textures keep sampling the old UV layout while we write the new one.
+        old_uv = nodes.new("ShaderNodeUVMap")
+        old_uv.uv_map = SNAPSHOT_UV_NAME
+        for node in nodes:
+            if node.type == "TEX_IMAGE" and not node.inputs["Vector"].is_linked:
+                links.new(old_uv.outputs["UV"], node.inputs["Vector"])
+            elif node.type == "NORMAL_MAP":
+                node.uv_map = SNAPSHOT_UV_NAME
+        if channel != "Normal":
+            emit = nodes.new("ShaderNodeEmission")
+            socket = bsdf.inputs[channel] if bsdf else None
+            if socket is not None and socket.is_linked:
+                links.new(socket.links[0].from_socket, emit.inputs["Color"])
+            else:
+                if socket is None:
+                    value = tuple(source.diffuse_color) if source else (0.8, 0.8, 0.8, 1.0)
+                elif channel == "Base Color":
+                    value = tuple(socket.default_value)
+                else:
+                    value = (socket.default_value,) * 3 + (1.0,)
+                emit.inputs["Color"].default_value = value
+            links.new(emit.outputs["Emission"], output.inputs["Surface"])
+        target = nodes.new("ShaderNodeTexImage")
+        target.image = image
+        for node in nodes:
+            node.select = False
+        target.select = True
+        nodes.active = target
+    try:
+        bpy.ops.object.bake(type="NORMAL" if channel == "Normal" else "EMIT")
+    finally:
+        for index, mat in enumerate(temps):
+            temp_obj.data.materials[index] = sources[index]
+            bpy.data.materials.remove(mat)
+
+
+def _store_image(image):
+    """Save next to the .blend, or pack into it while the file is still unsaved."""
+    if bpy.data.filepath:
+        folder = os.path.join(os.path.dirname(bpy.data.filepath), "split_textures")
+        os.makedirs(folder, exist_ok=True)
+        safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in image.name)
+        image.filepath_raw = os.path.join(folder, f"{safe}.png")
+        image.file_format = "PNG"
+        image.save()
+    else:
+        image.pack()
+
+
+def _split_faces_to_texture(context, obj, size, method, margin, bake_margin):
+    mesh = obj.data
+    face_ids = [p.index for p in mesh.polygons if p.select and not p.hide]
+    if not face_ids:
+        raise ValueError("Select at least one face first.")
+    if not mesh.uv_layers:
+        mesh.uv_layers.new(name="UVMap")
+    uv_name = mesh.uv_layers.active.name
+    if SNAPSHOT_UV_NAME in mesh.uv_layers:
+        mesh.uv_layers.remove(mesh.uv_layers[SNAPSHOT_UV_NAME])
+    _get_or_create_snapshot_uv(mesh)
+    mesh.uv_layers.active = mesh.uv_layers[uv_name]
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    if method == "AUTO":
+        bm = bmesh.from_edit_mesh(mesh)
+        has_seams = any(e.seam for e in bm.edges if any(f.select for f in e.link_faces))
+        method = "ANGLE_BASED" if has_seams else "SMART"
+    if method == "SMART":
+        bpy.ops.uv.smart_project(angle_limit=1.15192, island_margin=margin)
+    else:
+        bpy.ops.uv.unwrap(method=method, margin=margin)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    used = sorted({mesh.polygons[i].material_index for i in face_ids})
+    sources = [mesh.materials[i] if i < len(mesh.materials) else None for i in used]
+    label = f"{obj.name}_Part"
+
+    # Bake from a throwaway copy holding only the selected faces.
+    temp_mesh = mesh.copy()
+    bm = bmesh.new()
+    bm.from_mesh(temp_mesh)
+    bm.faces.ensure_lookup_table()
+    keep = set(face_ids)
+    for face in bm.faces:
+        face.material_index = used.index(face.material_index) if face.index in keep else 0
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.index not in keep], context="FACES")
+    bm.to_mesh(temp_mesh)
+    bm.free()
+    temp_mesh.materials.clear()
+    for source in sources:
+        temp_mesh.materials.append(source)
+    temp_mesh.uv_layers.active = temp_mesh.uv_layers[uv_name]
+    temp_obj = obj.copy()
+    temp_obj.data = temp_mesh
+    temp_obj.modifiers.clear()
+    context.collection.objects.link(temp_obj)
+
+    scene = context.scene
+    engine, samples = scene.render.engine, scene.cycles.samples
+    bake = scene.render.bake
+    bake_state = (bake.margin, bake.use_clear, bake.use_selected_to_active, bake.target)
+    images = {}
+    try:
+        for other in context.selected_objects:
+            other.select_set(False)
+        temp_obj.hide_render = False
+        temp_obj.select_set(True)
+        context.view_layer.objects.active = temp_obj
+        scene.render.engine = "CYCLES"
+        scene.cycles.samples = 1
+        bake.margin, bake.use_clear = bake_margin, True
+        bake.use_selected_to_active, bake.target = False, "IMAGE_TEXTURES"
+        bsdfs = [_principled(m) for m in sources]
+        for channel in _SPLIT_CHANNELS:
+            textured = any(b and b.inputs[channel].is_linked for b in bsdfs)
+            if channel != "Base Color" and not textured:
+                continue
+            image = bpy.data.images.new(f"T_{label}_{channel.replace(' ', '')}", size, size, alpha=True)
+            if channel != "Base Color":
+                image.colorspace_settings.name = "Non-Color"
+            _bake_split_channel(temp_obj, sources, channel, image)
+            _store_image(image)
+            images[channel] = image
+    finally:
+        scene.render.engine, scene.cycles.samples = engine, samples
+        bake.margin, bake.use_clear, bake.use_selected_to_active, bake.target = bake_state
+        bpy.data.objects.remove(temp_obj)
+        bpy.data.meshes.remove(temp_mesh)
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        mesh.uv_layers.remove(mesh.uv_layers[SNAPSHOT_UV_NAME])
+        mesh.uv_layers.active = mesh.uv_layers[uv_name]
+
+    material = bpy.data.materials.new(f"M_{label}")
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    bsdf = _principled(material)
+    source_bsdf = next((b for b in (_principled(m) for m in sources) if b), None)
+    if source_bsdf:
+        for channel in ("Metallic", "Roughness"):
+            bsdf.inputs[channel].default_value = source_bsdf.inputs[channel].default_value
+    for row, (channel, image) in enumerate(images.items()):
+        texture = nodes.new("ShaderNodeTexImage")
+        texture.image = image
+        texture.location = (bsdf.location.x - 600, bsdf.location.y - 280 * row)
+        if channel == "Normal":
+            normal = nodes.new("ShaderNodeNormalMap")
+            normal.uv_map = uv_name
+            normal.location = (bsdf.location.x - 250, texture.location.y)
+            links.new(texture.outputs["Color"], normal.inputs["Color"])
+            links.new(normal.outputs["Normal"], bsdf.inputs["Normal"])
+        else:
+            links.new(texture.outputs["Color"], bsdf.inputs[channel])
+        if channel == "Base Color":
+            nodes.active = texture  # Texture Paint / UV editor target
+
+    # An empty slot list would otherwise hand the new material to every face.
+    if not mesh.materials:
+        mesh.materials.append(None)
+    mesh.materials.append(material)
+    slot = len(mesh.materials) - 1
+    for index in face_ids:
+        mesh.polygons[index].material_index = slot
+    obj.active_material_index = slot
+    return material, images
+
+
+class MESH_OT_faces_to_new_texture(Operator):
+    """Give the selected faces their own material and texture, re-unwrapped to fill it"""
+
+    bl_idname = "mesh.faces_to_new_texture"
+    bl_label = "Selected Faces -> New Texture"
+    bl_options = {"REGISTER", "UNDO"}
+
+    method: EnumProperty(
+        name="Unwrap",
+        items=[
+            ("AUTO", "Auto", "Angle Based if the selection has seams, otherwise Smart UV"),
+            ("SMART", "Smart UV", ""),
+            ("ANGLE_BASED", "Angle Based", ""),
+            ("CONFORMAL", "Conformal", ""),
+        ],
+        default="AUTO",
+    )
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and obj.mode == "EDIT"
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = context.scene.seam_autobake_settings
+        if obj.data.users > 1:
+            self.report({"ERROR"}, "This mesh is shared by several objects. Make it single-user first.")
+            return {"CANCELLED"}
+        others = [o for o in context.objects_in_mode_unique_data if o != obj]
+        bpy.ops.object.mode_set(mode="OBJECT")
+        try:
+            material, images = _split_faces_to_texture(
+                context,
+                obj,
+                int(settings.atlas_size),
+                self.method,
+                settings.uv_margin,
+                settings.bake_margin,
+            )
+        except (ValueError, RuntimeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        finally:
+            for other in others:
+                other.select_set(True)
+            if obj.mode != "EDIT":
+                bpy.ops.object.mode_set(mode="EDIT")
+        base = images.get("Base Color")
+        for area in context.screen.areas if context.screen else ():
+            if area.type == "IMAGE_EDITOR" and base:
+                area.spaces.active.image = base
+        self.report({"INFO"}, f"Made '{material.name}' with {len(images)} texture(s) for the selected faces.")
+        return {"FINISHED"}
+
+
+# --- Several objects -> one UV space ----------------------------------------
+
+SHARED_UV_NAME = "UV_Shared"
+
+
+def _has_image_texture(obj):
+    return any(
+        node.type == "TEX_IMAGE" and node.image is not None
+        for mat in obj.data.materials
+        if mat and mat.use_nodes
+        for node in mat.node_tree.nodes
+    )
+
+
+class OBJECT_OT_unwrap_selected_together(Operator):
+    """Unwrap every selected mesh with one method and pack them into one shared UV square"""
+
+    bl_idname = "object.unwrap_selected_together"
+    bl_label = "Unwrap Selected Together"
+    bl_options = {"REGISTER", "UNDO"}
+
+    method: EnumProperty(
+        name="Unwrap",
+        items=[
+            ("SMART", "Smart UV", "Automatic cuts"),
+            ("ANGLE_BASED", "Angle Based", "Uses your seams"),
+            ("CONFORMAL", "Conformal", "Uses your seams"),
+        ],
+        default="SMART",
+    )
+
+    def execute(self, context):
+        objs, seen = [], set()
+        for obj in context.selected_objects:
+            if obj.type == "MESH" and obj.data.polygons and obj.data not in seen:
+                seen.add(obj.data)
+                objs.append(obj)
+        if len(objs) < 2:
+            self.report({"ERROR"}, "Select 2 or more mesh objects.")
+            return {"CANCELLED"}
+
+        margin = context.scene.seam_autobake_settings.uv_margin
+        start_mode = context.mode
+        if context.object and context.object.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        if context.view_layer.objects.active not in objs:
+            context.view_layer.objects.active = objs[0]
+
+        kept = []
+        for obj in objs:
+            layers = obj.data.uv_layers
+            # Textured meshes keep their old layout, so nothing on screen breaks.
+            if _has_image_texture(obj) and layers:
+                layer = layers.get(SHARED_UV_NAME) or layers.new(name=SHARED_UV_NAME)
+                kept.append(obj.name)
+            else:
+                layer = layers.active or layers.new(name="UVMap")
+            layers.active = layer
+
+        # Unwrap with object scale baked into temporary mesh copies, so one texel
+        # covers the same world size on every object.
+        originals = [(obj, obj.data, obj.scale.copy()) for obj in objs]
+        try:
+            for obj, mesh, scale in originals:
+                temp = mesh.copy()
+                temp.transform(Matrix.Diagonal((*scale, 1.0)), shape_keys=True)
+                obj.data = temp
+                obj.scale = (1.0, 1.0, 1.0)
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.reveal()
+            bpy.ops.mesh.select_all(action="SELECT")
+            if self.method == "SMART":
+                bpy.ops.uv.smart_project(angle_limit=1.15192, island_margin=margin)
+            else:
+                bpy.ops.uv.unwrap(method=self.method, margin=margin)
+            bpy.ops.uv.select_all(action="SELECT")
+            bpy.ops.uv.average_islands_scale()
+            bpy.ops.uv.pack_islands(margin=margin, rotate=True, scale=True)
+            bpy.ops.object.mode_set(mode="OBJECT")
+            for obj, mesh, _scale in originals:
+                source = obj.data.uv_layers.active
+                target = mesh.uv_layers[source.name]
+                for new, old in zip(source.data, target.data):
+                    old.uv = new.uv.copy()
+        finally:
+            if context.object and context.object.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            for obj, mesh, scale in originals:
+                temp = obj.data
+                obj.data = mesh
+                obj.scale = scale
+                if temp != mesh:
+                    bpy.data.meshes.remove(temp)
+
+        if start_mode == "EDIT_MESH":
+            bpy.ops.object.mode_set(mode="EDIT")
+        message = f"Unwrapped {len(objs)} objects into one UV square."
+        if kept:
+            message += f" Textured objects got a new '{SHARED_UV_NAME}' map; old textures are unchanged."
+        self.report({"INFO"}, message)
+        return {"FINISHED"}
+
+
+def _draw_uv_menu(self, context):
+    self.layout.separator()
+    self.layout.operator(MESH_OT_faces_to_new_texture.bl_idname)
+    self.layout.operator(OBJECT_OT_unwrap_selected_together.bl_idname)
+
+
 class VIEW3D_PT_seam_autobake(Panel):
     bl_label = "Seam Auto-Bake"
     bl_idname = "VIEW3D_PT_seam_autobake"
@@ -602,6 +960,11 @@ class VIEW3D_PT_seam_autobake(Panel):
             icon="UV_ISLANDSEL",
         )
 
+        layout.separator()
+        col = layout.column(align=True)
+        col.operator(OBJECT_OT_unwrap_selected_together.bl_idname, text="선택 오브젝트 함께 펴기", icon="UV")
+        col.operator(MESH_OT_faces_to_new_texture.bl_idname, text="선택 면 → 새 텍스처", icon="FACESEL")
+
 
 class VIEW3D_PT_seam_autobake_advanced(Panel):
     bl_label = "Settings & Manual"
@@ -639,6 +1002,8 @@ classes = (
     UV_OT_snapshot_old_uv,
     OBJECT_OT_seam_unwrap_autobake,
     OBJECT_OT_pack_shared_atlas,
+    MESH_OT_faces_to_new_texture,
+    OBJECT_OT_unwrap_selected_together,
     VIEW3D_PT_seam_autobake,
     VIEW3D_PT_seam_autobake_advanced,
 )
@@ -651,6 +1016,7 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.seam_autobake_settings = bpy.props.PointerProperty(type=SeamAutoBakeSettings)
+    bpy.types.IMAGE_MT_uvs.append(_draw_uv_menu)
 
     wm = bpy.context.window_manager
     kc = wm.keyconfigs.addon if wm else None
@@ -672,6 +1038,7 @@ def unregister():
     for km, kmi in addon_keymaps:
         km.keymap_items.remove(kmi)
     addon_keymaps.clear()
+    bpy.types.IMAGE_MT_uvs.remove(_draw_uv_menu)
     del bpy.types.Scene.seam_autobake_settings
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
