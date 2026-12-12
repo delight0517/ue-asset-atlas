@@ -17,9 +17,10 @@ import socket
 import socketserver
 import subprocess
 import threading
+import time
 import bpy
-from bpy.props import BoolProperty, EnumProperty, StringProperty
-from bpy.types import AddonPreferences, FileHandler, Operator
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, StringProperty
+from bpy.types import AddonPreferences, FileHandler, Operator, OperatorFileListElement
 
 
 PAINTER_EXE_NAMES = (
@@ -273,6 +274,11 @@ def _classify_channel(stem: str) -> str | None:
 
 def _set_key(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
+
+
+def _mat_set_key(mat) -> str:
+    """Texture Set a material stands for (an imported duplicate keeps its set name)."""
+    return _set_key(mat.get("sp_set_name") or mat.name)
 
 
 def _detect_udim(objs) -> bool:
@@ -922,7 +928,7 @@ def _sync_to_open_painter(
 
 def _resolve_slot_material(obj, ts_name: str, slot_fallback: int):
     for idx, mat in enumerate(obj.data.materials):
-        if mat is not None and _set_key(mat.name) == _set_key(ts_name):
+        if mat is not None and _mat_set_key(mat) == _set_key(ts_name):
             return idx, mat
     if 0 <= slot_fallback < len(obj.data.materials) and obj.data.materials[slot_fallback] is not None and len(obj.data.materials) == 1:
         return slot_fallback, obj.data.materials[slot_fallback]
@@ -952,7 +958,7 @@ def _expand_combined_sets(manifest_path: str, texture_sets) -> list[dict]:
     return result
 
 
-def _apply_roundtrip_manifest_to_object(obj, manifest_path: str) -> tuple[list[str], int]:
+def _apply_roundtrip_manifest_to_object(obj, manifest_path: str, expand: bool = True) -> tuple[list[str], int]:
     with open(manifest_path, "r", encoding="utf-8") as f:
         manifest = json.load(f)
     normal_format = manifest.get("normal_format", "OpenGL")
@@ -966,8 +972,10 @@ def _apply_roundtrip_manifest_to_object(obj, manifest_path: str) -> tuple[list[s
 
     applied_mats: list[str] = []
     total_maps = 0
-    slot_keys = {_set_key(m.name) for m in obj.data.materials if m is not None}
-    texture_sets = _expand_combined_sets(manifest_path, manifest.get("texture_sets", ()))
+    slot_keys = {_mat_set_key(m) for m in obj.data.materials if m is not None}
+    texture_sets = manifest.get("texture_sets", ())
+    if expand:
+        texture_sets = _expand_combined_sets(manifest_path, texture_sets)
     # When the object already owns some of the sets, the others belong to other objects.
     any_match = any(_set_key(e.get("name", "")) in slot_keys for e in texture_sets)
     for idx, ts_entry in enumerate(texture_sets):
@@ -1066,6 +1074,393 @@ def _import_painter_object_into_scene(
             _apply_pbr_to_object(obj, maps, is_udim=_detect_udim([obj]))
 
     return True, f"Added {len(new_objs)} Substance Painter object(s) with {len(maps)} PBR map(s)"
+
+
+# ---- Drag & drop a .spp: bring in its mesh with the Painter textures connected ----
+
+SPP_DROP_TIMEOUT = 300.0
+MESH_IMPORT_EXTS = (".fbx", ".glb", ".gltf", ".obj")
+_spp_jobs: list[dict] = []
+
+
+def _same_path(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _read_manifest(path: str) -> dict:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _spp_side_dirs(spp_path: str) -> list[str]:
+    folder = os.path.dirname(spp_path)
+    stem = os.path.splitext(os.path.basename(spp_path))[0]
+    return [folder, os.path.join(folder, "textures"), os.path.join(folder, "export"),
+            os.path.join(folder, f"{stem}_textures")]
+
+
+def _find_fresh_manifest(spp_path: str, bridge_dir: str) -> str:
+    """Newest Painter export of this .spp that is not older than the .spp itself."""
+    exchange = os.path.join(bridge_dir, "textures_from_painter")
+    folders = [(d, False) for d in _spp_side_dirs(spp_path)]
+    if os.path.isdir(exchange):
+        folders += [(entry.path, True) for entry in os.scandir(exchange) if entry.is_dir()]
+
+    saved_at = os.path.getmtime(spp_path)
+    best, best_time = "", 0.0
+    for folder, shared in folders:
+        candidate = os.path.join(folder, "sp_roundtrip_manifest.json")
+        if not os.path.isfile(candidate):
+            continue
+        data = _read_manifest(candidate)
+        source = data.get("spp_path", "") or ""
+        if shared:
+            if not _same_path(source, spp_path):
+                continue
+        elif source and os.path.basename(source).lower() != os.path.basename(spp_path).lower():
+            continue
+        maps = [p for ts in data.get("texture_sets", ()) for p in (ts.get("channels") or {}).values()]
+        if not maps or not all(os.path.isfile(p) for p in maps):
+            continue
+        written = os.path.getmtime(candidate)
+        if written >= saved_at - 5.0 and written > best_time:
+            best, best_time = candidate, written
+    return best
+
+
+def _import_mesh_file(path: str) -> list:
+    before = set(bpy.data.objects.keys())
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=path)
+    elif ext in (".glb", ".gltf"):
+        bpy.ops.import_scene.gltf(filepath=path)
+    elif ext == ".obj":
+        bpy.ops.wm.obj_import(filepath=path)
+    return [o for o in bpy.data.objects if o.name not in before and o.type == "MESH"]
+
+
+def _import_set_mesh(path: str, set_names: dict[str, str]) -> list:
+    """Import a mesh and record which Texture Set each of its materials is.
+
+    Blender renames an incoming "Material.001" to "Material.002" when the name is taken, so
+    same-named materials already in the file step aside during the import.
+    """
+    aside = [
+        (mat, mat.name) for mat in list(bpy.data.materials)
+        if mat.library is None and _set_key(mat.name) in set_names
+    ]
+    for index, (mat, _name) in enumerate(aside):
+        mat.name = f"~atlas_aside_{index}"
+    try:
+        new_objs = _import_mesh_file(path)
+        incoming = {m for o in new_objs for m in o.data.materials if m is not None}
+        for mat in incoming:
+            if _set_key(mat.name) in set_names:
+                mat["sp_set_name"] = set_names[_set_key(mat.name)]
+    finally:
+        taken = []
+        for index, (mat, name) in enumerate(aside):
+            other = bpy.data.materials.get(name)
+            if other is not None:  # Give the name back to its owner; the import takes a suffix.
+                other.name = f"~atlas_incoming_{index}"
+                taken.append((other, name))
+            mat.name = name
+        for mat, name in taken:
+            mat.name = name
+    return new_objs
+
+
+def _summon_spp_mesh(spp_path: str, manifest_path: str, selected: list[str]) -> tuple[bool, str]:
+    """Put the textured mesh of this .spp in the scene, updating it when it is already there."""
+    data = _read_manifest(manifest_path)
+    entries = _expand_combined_sets(manifest_path, data.get("texture_sets", ()))
+    set_names = {_set_key(e["name"]): e["name"] for e in data.get("texture_sets", ()) if e.get("name")}
+    wanted = {_set_key(e.get("name", "")) for e in entries}
+    source_mesh = data.get("mesh_path", "") or ""
+    mesh_paths = [
+        p for p in (source_mesh, data.get("exported_mesh_path", "") or "")
+        if os.path.isfile(p) and os.path.splitext(p)[1].lower() in MESH_IMPORT_EXTS
+    ]
+    scene = bpy.context.scene
+
+    def keys_of(obj):
+        return {_mat_set_key(m) for m in obj.data.materials if m is not None}
+
+    targets = [
+        o for o in scene.objects
+        if o.type == "MESH" and _same_path(o.get("sp_project_path", ""), spp_path)
+    ]
+    if not targets and wanted:
+        # The mesh the project was made from, selected while the .spp was dropped.
+        source_stem = os.path.splitext(os.path.basename(source_mesh))[0].lower()
+        targets = [
+            o for o in (scene.objects.get(name) for name in selected)
+            if o is not None and o.type == "MESH" and wanted <= keys_of(o)
+            and (not mesh_paths or _sanitize_filename(o.name).lower() == source_stem)
+        ]
+    if targets:
+        for obj in targets:
+            _apply_roundtrip_manifest_to_object(obj, manifest_path)
+            obj["sp_project_path"] = spp_path
+        return True, f"Painter 텍스처 업데이트: {', '.join(o.name for o in targets)}"
+
+    if not mesh_paths:
+        return False, "이 .spp의 메시 파일을 찾지 못했습니다 (원본 FBX 없음, Painter 메시 내보내기 없음)."
+
+    new_objs, errors = [], []
+    for index, mesh_path in enumerate(mesh_paths):
+        try:
+            new_objs = _import_set_mesh(mesh_path, set_names)
+        except RuntimeError as exc:
+            errors.append(str(exc).strip())
+            continue
+        if any(keys_of(o) & set(set_names) for o in new_objs) or index == len(mesh_paths) - 1:
+            break
+        for obj in new_objs:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        new_objs = []
+    if not new_objs:
+        return False, f"메시를 불러오지 못했습니다. {' / '.join(errors)}".strip()
+
+    matching = [o for o in new_objs if keys_of(o) & set(set_names)]
+    total = 0
+    for obj in matching or new_objs:
+        total += _apply_roundtrip_manifest_to_object(obj, manifest_path, expand=False)[1]
+    for obj in new_objs:
+        obj["sp_project_path"] = spp_path
+
+    view_layer = bpy.context.view_layer
+    for obj in view_layer.objects:
+        obj.select_set(False)
+    for obj in new_objs:
+        obj.select_set(True)
+    view_layer.objects.active = new_objs[0]
+    return True, f"{', '.join(o.name for o in new_objs)} 불러옴 (텍스처 {total}장 연결)"
+
+
+def _spp_fallback(job: dict, reason: str) -> tuple[bool, str]:
+    """No Painter export available: use a mesh and textures saved next to the .spp by hand."""
+    spp_path = job["spp"]
+    folder = os.path.dirname(spp_path)
+    stem = os.path.splitext(os.path.basename(spp_path))[0]
+    maps = _find_pbr_maps(_spp_side_dirs(spp_path), stem)
+    if not maps:
+        return False, reason
+    targets = []
+    for ext in MESH_IMPORT_EXTS:
+        mesh_path = os.path.join(folder, stem + ext)
+        if os.path.isfile(mesh_path):
+            targets = _import_mesh_file(mesh_path)
+            break
+    if not targets:
+        targets = [
+            o for o in (bpy.context.scene.objects.get(name) for name in job["selected"])
+            if o is not None and o.type == "MESH"
+        ][:1]
+    if not targets:
+        return False, reason
+    for obj in targets:
+        _apply_pbr_to_object(obj, maps, is_udim=_detect_udim([obj]))
+        _sync_to_open_painter(obj, obj.active_material, maps, {}, obj.active_material.name, spp_path=spp_path)
+    return True, f"{', '.join(o.name for o in targets)}: .spp 옆의 텍스처 {len(maps)}장을 연결"
+
+
+def _live_link_reachable() -> bool:
+    try:
+        with socket.create_connection((PAINTER_LIVE_LINK_HOST, PAINTER_LIVE_LINK_PORT), timeout=0.8):
+            return True
+    except OSError:
+        return False
+
+
+def _painter_is_running() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        listed = subprocess.run(
+            ["tasklist", "/FO", "CSV", "/NH"], capture_output=True, timeout=10,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        ).stdout.lower()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(f'"{name.lower()}"'.encode("ascii") in listed for name in PAINTER_EXE_NAMES)
+
+
+def _new_spp_job(spp_path: str, bridge_dir: str, painter_exe: str, selected: list[str]) -> dict:
+    stem = os.path.splitext(os.path.basename(spp_path))[0]
+    return {
+        "spp": spp_path, "bridge": bridge_dir, "painter_exe": painter_exe, "selected": selected,
+        "out_dir": os.path.join(bridge_dir, "textures_from_painter", f"{_sanitize_filename(stem)}__spp"),
+        "deadline": time.monotonic() + SPP_DROP_TIMEOUT, "next_try": 0.0,
+        "thread": None, "reply": None, "launched": False, "errors": 0,
+        "last_error": "Painter가 응답하지 않습니다.", "status": "Painter에서 내보내는 중",
+    }
+
+
+def _spp_step(job: dict) -> tuple[bool, str] | None:
+    """Advance one drop without blocking the UI. None while still waiting for Painter."""
+    spp_path = job["spp"]
+    thread = job["thread"]
+    now = time.monotonic()
+
+    if thread is None:
+        manifest = _find_fresh_manifest(spp_path, job["bridge"])
+        if manifest:
+            return _summon_spp_mesh(spp_path, manifest, job["selected"])
+        if now > job["deadline"]:
+            return _spp_fallback(job, job["last_error"])
+        if now < job["next_try"]:
+            return None
+        if not _live_link_reachable():
+            if job["launched"]:
+                job["next_try"] = now + 2.0
+                return None
+            if _painter_is_running():
+                return _spp_fallback(job, "Painter는 켜져 있지만 blender_live_link 플러그인이 응답하지 않습니다. "
+                                          "Painter의 Python 메뉴에서 켠 뒤 다시 드롭하세요.")
+            if not os.path.isfile(job["painter_exe"]):
+                return _spp_fallback(job, "Substance Painter를 찾지 못했습니다 (애드온 설정에서 지정).")
+            try:
+                subprocess.Popen([job["painter_exe"], spp_path])
+            except OSError as exc:
+                return _spp_fallback(job, f"Painter를 실행하지 못했습니다: {exc}")
+            job["launched"] = True
+            job["status"] = "Painter를 켜는 중"
+            job["next_try"] = now + 8.0
+            return None
+        os.makedirs(job["out_dir"], exist_ok=True)
+        request = {"action": "export_to_blender", "spp_path": spp_path,
+                   "export_dir": job["out_dir"], "include_mesh": True}
+
+        def ask(box=job, payload=request):
+            box["reply"] = _send_live_link_request(payload, timeout=120.0)
+
+        job["thread"] = threading.Thread(target=ask, daemon=True)
+        job["thread"].start()
+        job["status"] = "Painter에서 내보내는 중"
+        return None
+
+    if thread.is_alive():
+        return None
+    job["thread"] = None
+    ok, data = job["reply"] or (False, {})
+    other = "Painter에 다른 프로젝트가 열려 있습니다. 저장하고 닫은 뒤 .spp를 다시 드롭하세요."
+    if ok:
+        manifest = data.get("manifest_path") or ""
+        if os.path.isfile(manifest) and _same_path(_read_manifest(manifest).get("spp_path", ""), spp_path):
+            return _summon_spp_mesh(spp_path, manifest, job["selected"])
+        # A plug-in from before this check exports whatever project is open.
+        return _spp_fallback(job, other)
+    if data.get("code") == "other_project":
+        return _spp_fallback(job, other)
+    job["last_error"] = str(data.get("error") or job["last_error"])
+    if "busy" not in job["last_error"].lower():
+        job["errors"] += 1
+        if job["errors"] >= 20:
+            return _spp_fallback(job, job["last_error"])
+    job["next_try"] = now + 3.0
+    return None
+
+
+def _view3d_override() -> dict:
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                region = next((r for r in area.regions if r.type == "WINDOW"), None)
+                return {"window": window, "area": area, "region": region}
+    return {}
+
+
+def _show_materials():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D" and area.spaces.active.shading.type == "SOLID":
+                area.spaces.active.shading.type = "MATERIAL"
+
+
+def _set_status(text: str | None):
+    workspace = getattr(bpy.context, "workspace", None)
+    if workspace is None:
+        windows = bpy.context.window_manager.windows
+        workspace = windows[0].workspace if windows else None
+    if workspace is not None:
+        workspace.status_text_set(text)
+
+
+def _poll_spp_jobs():
+    if not _spp_jobs:
+        return None
+    job = _spp_jobs[0]
+    try:
+        with bpy.context.temp_override(**_view3d_override()):
+            result = _spp_step(job)
+            if result is None:
+                left = f" (+{len(_spp_jobs) - 1})" if len(_spp_jobs) > 1 else ""
+                _set_status(f"{os.path.basename(job['spp'])}: {job['status']}…{left}")
+                return 1.0
+            ok, message = result
+            if ok:
+                _show_materials()
+                bpy.ops.ed.undo_push(message="Import Substance Painter project")
+            _set_status(None)
+
+            def draw(menu, _context, text=message):
+                menu.layout.label(text=text)
+
+            bpy.context.window_manager.popup_menu(
+                draw, title=os.path.basename(job["spp"]), icon="CHECKMARK" if ok else "ERROR"
+            )
+    except Exception as exc:  # A timer that raises is dropped without a word.
+        import traceback
+
+        traceback.print_exc()
+        message = f"실패: {exc}"
+        _set_status(f"{os.path.basename(job['spp'])}: {message}")
+    print(f"[Atlas] {os.path.basename(job['spp'])}: {message}")
+    _spp_jobs.pop(0)
+    return 1.0 if _spp_jobs else None
+
+
+def _drop_spp_files(operator, context, spp_paths: list[str]) -> set[str]:
+    missing = [p for p in spp_paths if not os.path.isfile(p)]
+    if missing:
+        operator.report({"ERROR"}, f".spp not found: {missing[0]}")
+        return {"CANCELLED"}
+    prefs = _addon_prefs()
+    painter_exe = resolve_painter_exe(prefs.painter_exe if prefs else "")
+    bridge_dir = _bridge_dir()
+    selected = [o.name for o in context.selected_objects if o.type == "MESH"]
+    active = context.active_object
+    if active is not None and active.type == "MESH" and active.name not in selected:
+        selected.append(active.name)
+    jobs = [_new_spp_job(os.path.abspath(p), bridge_dir, painter_exe, selected) for p in spp_paths]
+
+    if bpy.app.background:  # No event loop for timers: finish here.
+        failed = False
+        for job in jobs:
+            result = None
+            while result is None:
+                result = _spp_step(job)
+                if result is None:
+                    time.sleep(0.2)
+            ok, message = result
+            failed = failed or not ok
+            operator.report({"INFO"} if ok else {"WARNING"}, message)
+        return {"CANCELLED"} if failed else {"FINISHED"}
+
+    if not bpy.app.timers.is_registered(_poll_spp_jobs):
+        _spp_jobs.clear()  # Left over when another file was loaded mid-wait.
+        bpy.app.timers.register(_poll_spp_jobs, first_interval=0.1)
+    _spp_jobs.extend(jobs)
+    operator.report({"INFO"}, f"{len(jobs)}개 .spp 불러오는 중… (Painter 내보내기 대기)")
+    return {"FINISHED"}
 
 
 class _BlenderReceiverHandler(socketserver.StreamRequestHandler):
@@ -1553,7 +1948,7 @@ class EXPORT_OT_atlas_unreal_glb(Operator):
 
 
 class IMPORT_OT_substance_painter_textures(Operator):
-    """Import Substance 3D Painter manifest / .spp / PBR textures losslessly onto the active mesh"""
+    """Import a .spp (mesh + textures), or a Painter manifest / PBR textures onto the active mesh"""
 
     bl_idname = "import_scene.substance_painter_textures"
     bl_label = "Substance 3D Painter Textures (.spp / Manifest / PBR)"
@@ -1561,6 +1956,7 @@ class IMPORT_OT_substance_painter_textures(Operator):
 
     filepath: StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})
     directory: StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE"})
+    files: CollectionProperty(type=OperatorFileListElement, options={"SKIP_SAVE", "HIDDEN"})
 
     def invoke(self, context, event):
         if self.filepath:
@@ -1569,6 +1965,11 @@ class IMPORT_OT_substance_painter_textures(Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, context):
+        dropped = [os.path.join(self.directory, f.name) for f in self.files if f.name]
+        spp_paths = [p for p in dropped or [self.filepath] if p.lower().endswith(".spp")]
+        if spp_paths:
+            return _drop_spp_files(self, context, spp_paths)
+
         target_obj = context.active_object
         if target_obj is None or target_obj.type != "MESH":
             selected_meshes = [obj for obj in context.selected_objects if obj.type == "MESH"]
@@ -1582,11 +1983,6 @@ class IMPORT_OT_substance_painter_textures(Operator):
             self.report({"ERROR"}, "No file or folder selected.")
             return {"CANCELLED"}
 
-        prefs = _addon_prefs()
-        bridge_dir = _bridge_dir()
-        painter_exe = resolve_painter_exe(prefs.painter_exe if prefs else "")
-        tex_out_dir = os.path.join(bridge_dir, "textures_from_painter", _sanitize_filename(target_obj.name))
-
         ext = os.path.splitext(path)[1].lower()
         if ext == ".json" and os.path.isfile(path):
             mats, total = _apply_roundtrip_manifest_to_object(target_obj, path)
@@ -1597,55 +1993,7 @@ class IMPORT_OT_substance_painter_textures(Operator):
         prefix_hint = ""
         manifest_path = ""
 
-        if ext == ".spp":
-            spp_dir = os.path.dirname(path)
-            spp_stem = os.path.splitext(os.path.basename(path))[0]
-            prefix_hint = spp_stem
-            for cand_dir in (
-                spp_dir,
-                os.path.join(spp_dir, "textures"),
-                os.path.join(spp_dir, "export"),
-                os.path.join(spp_dir, f"{spp_stem}_textures"),
-                tex_out_dir,
-            ):
-                m_cand = os.path.join(cand_dir, "sp_roundtrip_manifest.json")
-                if os.path.isfile(m_cand):
-                    manifest_path = m_cand
-                    break
-                search_dirs.append(cand_dir)
-
-            if not manifest_path:
-                os.makedirs(tex_out_dir, exist_ok=True)
-                ok, data = _send_live_link_request(
-                    {"action": "export_to_blender", "spp_path": path, "export_dir": tex_out_dir},
-                    timeout=45.0,
-                )
-                if ok:
-                    if data.get("manifest_path") and os.path.isfile(data["manifest_path"]):
-                        manifest_path = data["manifest_path"]
-                    elif os.path.isfile(os.path.join(tex_out_dir, "sp_roundtrip_manifest.json")):
-                        manifest_path = os.path.join(tex_out_dir, "sp_roundtrip_manifest.json")
-                    else:
-                        search_dirs.insert(0, tex_out_dir)
-                else:
-                    maps = _find_pbr_maps(search_dirs, prefix_hint)
-                    if not maps:
-                        if os.path.isfile(painter_exe):
-                            try:
-                                subprocess.Popen([painter_exe, path])
-                                self.report(
-                                    {"WARNING"},
-                                    f"Launched Substance Painter for '{os.path.basename(path)}'; click File > Export to Blender once loaded.",
-                                )
-                                return {"CANCELLED"}
-                            except Exception:
-                                pass
-                        self.report(
-                            {"WARNING"},
-                            f"No exported PBR textures or manifest found next to '{os.path.basename(path)}' and Painter Live Link was unavailable ({data.get('error', '')}).",
-                        )
-                        return {"CANCELLED"}
-        elif os.path.isdir(path):
+        if os.path.isdir(path):
             m_cand = os.path.join(path, "sp_roundtrip_manifest.json")
             if os.path.isfile(m_cand):
                 manifest_path = m_cand
@@ -1661,8 +2009,6 @@ class IMPORT_OT_substance_painter_textures(Operator):
 
         if manifest_path and os.path.isfile(manifest_path):
             mats, total = _apply_roundtrip_manifest_to_object(target_obj, manifest_path)
-            if ext == ".spp":
-                target_obj["sp_project_path"] = path
             self.report(
                 {"INFO"},
                 f"Imported lossless Painter manifest to '{target_obj.name}': {len(mats)} material(s), {total} map(s).",
@@ -1682,7 +2028,6 @@ class IMPORT_OT_substance_painter_textures(Operator):
             maps,
             {},
             layer_name=mat_name,
-            spp_path=path if ext == ".spp" else "",
         )
         self.report(
             {"INFO"},
@@ -1738,9 +2083,9 @@ class IMPORT_OT_substance_painter_live_pull(Operator):
 
 class FILEHANDLER_FH_substance_painter(FileHandler):
     bl_idname = "FILEHANDLER_FH_substance_painter"
-    bl_label = "Import Substance 3D Painter (.spp / Manifest / PBR Textures)"
+    bl_label = "Apply Substance 3D Painter Textures (Manifest / PBR)"
     bl_import_operator = "import_scene.substance_painter_textures"
-    bl_file_extensions = ".spp;.json;.png;.tga;.exr;.tif;.tiff"
+    bl_file_extensions = ".json;.png;.tga;.exr;.tif;.tiff"
 
     @classmethod
     def poll_drop(cls, context):
@@ -1750,6 +2095,19 @@ class FILEHANDLER_FH_substance_painter(FileHandler):
             and context.active_object is not None
             and context.active_object.type == "MESH"
         )
+
+
+class FILEHANDLER_FH_substance_painter_project(FileHandler):
+    """A .spp brings its own mesh, so it can be dropped into an empty scene."""
+
+    bl_idname = "FILEHANDLER_FH_substance_painter_project"
+    bl_label = "Import Substance 3D Painter Project (.spp)"
+    bl_import_operator = "import_scene.substance_painter_textures"
+    bl_file_extensions = ".spp"
+
+    @classmethod
+    def poll_drop(cls, context):
+        return context.area is not None and context.area.type == "VIEW_3D"
 
 
 def _find_or_create_paint_image(obj, prefer_mask=True):
@@ -2000,8 +2358,10 @@ class VIEW3D_PT_substance_painter_bridge(bpy.types.Panel):
         r2.scale_y = 1.2
         r2.operator(IMPORT_OT_substance_painter_live_pull.bl_idname, text="Pull from Painter", icon="IMPORT")
 
-        col.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import PBR / .spp", icon="FILE_IMAGE")
-        col.separator()
+        # Usable with nothing selected: a .spp brings its own mesh.
+        layout.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import .spp / PBR", icon="FILE_IMAGE")
+        col = layout.column(align=True)
+        col.enabled = bool(selected_meshes)
         col.operator(EXPORT_OT_atlas_unreal_glb.bl_idname, text="Send to Unreal (.glb)", icon="EXPORT")
         col.separator()
         r3 = col.row(align=True)
@@ -2056,6 +2416,7 @@ classes = (
     PAINT_OT_fill_selected_faces_mask,
     PAINT_OT_open_painter_layers_window,
     FILEHANDLER_FH_substance_painter,
+    FILEHANDLER_FH_substance_painter_project,
     VIEW3D_PT_substance_painter_bridge,
     VIEW3D_PT_substance_painter_help,
 )
@@ -2119,6 +2480,9 @@ def unregister():
 
     if bpy.app.timers.is_registered(_poll_painter_push):
         bpy.app.timers.unregister(_poll_painter_push)
+    if bpy.app.timers.is_registered(_poll_spp_jobs):
+        bpy.app.timers.unregister(_poll_spp_jobs)
+    _spp_jobs.clear()
     if _receiver_server is not None:
         _receiver_server.shutdown()
         _receiver_server.server_close()
