@@ -1,0 +1,25 @@
+{
+  "regions": [
+    {
+      "label": "Same capture",
+      "checks": [
+        "Same image must report a reviewable match"
+      ],
+      "same_state": true,
+      "reference": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "candidate": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "id": "identity",
+      "priority": 5
+    }
+  ]
+}

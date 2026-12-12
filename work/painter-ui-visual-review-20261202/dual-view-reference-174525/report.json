@@ -1,0 +1,556 @@
+{
+  "reference": "G:\\My Drive\\\uc12d\ud398 \uc2a4\uc0f7\\\uc2a4\ud06c\ub9b0\uc0f7 2026-11-30 174525.png",
+  "candidate": "C:\\Users\\delig\\Desktop\\app dev\\ue-asset-atlas\\work\\open-painter-acceptance-latest\\ui_painting_3d2d.png",
+  "reference_size": [
+    3823,
+    2038
+  ],
+  "candidate_size": [
+    2500,
+    1411
+  ],
+  "fit": "contain",
+  "candidate_scale": [
+    1.444366,
+    1.444366
+  ],
+  "valid_pixel_ratio": 0.944546,
+  "channel_threshold": 24,
+  "pixel_agreement": 0.384745,
+  "mean_max_channel_error_0_255": 46.2723,
+  "grid": {
+    "columns": 8,
+    "rows": 5
+  },
+  "regions_sorted_worst_first": [
+    {
+      "row": 3,
+      "column": 4,
+      "box": [
+        1434,
+        815,
+        1912,
+        1223
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.9422788990073017,
+      "mean_max_channel_error": 66.4460835589466
+    },
+    {
+      "row": 3,
+      "column": 3,
+      "box": [
+        956,
+        815,
+        1434,
+        1223
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.8909929034375257,
+      "mean_max_channel_error": 78.37976351628518
+    },
+    {
+      "row": 2,
+      "column": 3,
+      "box": [
+        956,
+        408,
+        1434,
+        815
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.8880984445838003,
+      "mean_max_channel_error": 74.71566107758576
+    },
+    {
+      "row": 4,
+      "column": 4,
+      "box": [
+        1434,
+        1223,
+        1912,
+        1630
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.8649676683149486,
+      "mean_max_channel_error": 39.20309849598552
+    },
+    {
+      "row": 2,
+      "column": 4,
+      "box": [
+        1434,
+        408,
+        1912,
+        815
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.8477069690458812,
+      "mean_max_channel_error": 34.16202851767705
+    },
+    {
+      "row": 3,
+      "column": 5,
+      "box": [
+        1912,
+        815,
+        2389,
+        1223
+      ],
+      "valid_pixels": 194616,
+      "mismatch_ratio": 0.843609980679903,
+      "mean_max_channel_error": 80.39905763143832
+    },
+    {
+      "row": 4,
+      "column": 1,
+      "box": [
+        0,
+        1223,
+        478,
+        1630
+      ],
+      "valid_pixels": 151404,
+      "mismatch_ratio": 0.814628411402605,
+      "mean_max_channel_error": 44.75702755541465
+    },
+    {
+      "row": 4,
+      "column": 6,
+      "box": [
+        2389,
+        1223,
+        2867,
+        1630
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.8064827855622835,
+      "mean_max_channel_error": 71.47712623235635
+    },
+    {
+      "row": 4,
+      "column": 3,
+      "box": [
+        956,
+        1223,
+        1434,
+        1630
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.7837580829212628,
+      "mean_max_channel_error": 58.985715460610855
+    },
+    {
+      "row": 3,
+      "column": 6,
+      "box": [
+        2389,
+        815,
+        2867,
+        1223
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.7748789892526048,
+      "mean_max_channel_error": 73.72199831815571
+    },
+    {
+      "row": 4,
+      "column": 5,
+      "box": [
+        1912,
+        1223,
+        2389,
+        1630
+      ],
+      "valid_pixels": 194139,
+      "mismatch_ratio": 0.7726989425102633,
+      "mean_max_channel_error": 71.19550940305658
+    },
+    {
+      "row": 2,
+      "column": 5,
+      "box": [
+        1912,
+        408,
+        2389,
+        815
+      ],
+      "valid_pixels": 194139,
+      "mismatch_ratio": 0.7726680368189802,
+      "mean_max_channel_error": 68.76852667418706
+    },
+    {
+      "row": 1,
+      "column": 5,
+      "box": [
+        1912,
+        0,
+        2389,
+        408
+      ],
+      "valid_pixels": 194616,
+      "mismatch_ratio": 0.7383360052616434,
+      "mean_max_channel_error": 29.013950548772968
+    },
+    {
+      "row": 2,
+      "column": 6,
+      "box": [
+        2389,
+        408,
+        2867,
+        815
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.7222147975286051,
+      "mean_max_channel_error": 71.26408150257522
+    },
+    {
+      "row": 3,
+      "column": 2,
+      "box": [
+        478,
+        815,
+        956,
+        1223
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.7211830338830093,
+      "mean_max_channel_error": 38.226849003199604
+    },
+    {
+      "row": 3,
+      "column": 1,
+      "box": [
+        0,
+        815,
+        478,
+        1223
+      ],
+      "valid_pixels": 151776,
+      "mismatch_ratio": 0.7148890470166561,
+      "mean_max_channel_error": 46.68130007379296
+    },
+    {
+      "row": 1,
+      "column": 6,
+      "box": [
+        2389,
+        0,
+        2867,
+        408
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.7091537451800805,
+      "mean_max_channel_error": 41.572334687012884
+    },
+    {
+      "row": 4,
+      "column": 2,
+      "box": [
+        478,
+        1223,
+        956,
+        1630
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.694046652205648,
+      "mean_max_channel_error": 30.50425606283347
+    },
+    {
+      "row": 1,
+      "column": 4,
+      "box": [
+        1434,
+        0,
+        1912,
+        408
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.6879460989416687,
+      "mean_max_channel_error": 35.28841065714989
+    },
+    {
+      "row": 3,
+      "column": 7,
+      "box": [
+        2867,
+        815,
+        3345,
+        1223
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.6544476577241776,
+      "mean_max_channel_error": 59.9229940930347
+    },
+    {
+      "row": 2,
+      "column": 1,
+      "box": [
+        0,
+        408,
+        478,
+        815
+      ],
+      "valid_pixels": 151404,
+      "mismatch_ratio": 0.6392499537660828,
+      "mean_max_channel_error": 40.66094687062429
+    },
+    {
+      "row": 5,
+      "column": 1,
+      "box": [
+        0,
+        1630,
+        478,
+        2038
+      ],
+      "valid_pixels": 151776,
+      "mismatch_ratio": 0.6306398903647481,
+      "mean_max_channel_error": 54.95476886991356
+    },
+    {
+      "row": 4,
+      "column": 7,
+      "box": [
+        2867,
+        1223,
+        3345,
+        1630
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.5945072116620234,
+      "mean_max_channel_error": 49.932684300885136
+    },
+    {
+      "row": 5,
+      "column": 6,
+      "box": [
+        2389,
+        1630,
+        2867,
+        2038
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.5603874394946263,
+      "mean_max_channel_error": 49.20127779145131
+    },
+    {
+      "row": 1,
+      "column": 3,
+      "box": [
+        956,
+        0,
+        1434,
+        408
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.5574647222905899,
+      "mean_max_channel_error": 44.435782262695874
+    },
+    {
+      "row": 2,
+      "column": 7,
+      "box": [
+        2867,
+        408,
+        3345,
+        815
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.5361662537394755,
+      "mean_max_channel_error": 42.26074553062001
+    },
+    {
+      "row": 2,
+      "column": 2,
+      "box": [
+        478,
+        408,
+        956,
+        815
+      ],
+      "valid_pixels": 194546,
+      "mismatch_ratio": 0.5232901216164815,
+      "mean_max_channel_error": 27.599076825018248
+    },
+    {
+      "row": 3,
+      "column": 8,
+      "box": [
+        3345,
+        815,
+        3823,
+        1223
+      ],
+      "valid_pixels": 151776,
+      "mismatch_ratio": 0.49553947923255326,
+      "mean_max_channel_error": 52.24515074847143
+    },
+    {
+      "row": 1,
+      "column": 1,
+      "box": [
+        0,
+        0,
+        478,
+        408
+      ],
+      "valid_pixels": 151776,
+      "mismatch_ratio": 0.48181530676786843,
+      "mean_max_channel_error": 38.83833412397217
+    },
+    {
+      "row": 5,
+      "column": 5,
+      "box": [
+        1912,
+        1630,
+        2389,
+        2038
+      ],
+      "valid_pixels": 194616,
+      "mismatch_ratio": 0.4776174620791713,
+      "mean_max_channel_error": 32.718836066921526
+    },
+    {
+      "row": 5,
+      "column": 4,
+      "box": [
+        1434,
+        1630,
+        1912,
+        2038
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.44786795471326607,
+      "mean_max_channel_error": 38.03705185002872
+    },
+    {
+      "row": 5,
+      "column": 2,
+      "box": [
+        478,
+        1630,
+        956,
+        2038
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.4440684223480187,
+      "mean_max_channel_error": 26.32777504307162
+    },
+    {
+      "row": 5,
+      "column": 3,
+      "box": [
+        956,
+        1630,
+        1434,
+        2038
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.43610017228648784,
+      "mean_max_channel_error": 45.93246472229059
+    },
+    {
+      "row": 1,
+      "column": 7,
+      "box": [
+        2867,
+        0,
+        3345,
+        408
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.3861781114119288,
+      "mean_max_channel_error": 33.1528940027894
+    },
+    {
+      "row": 5,
+      "column": 7,
+      "box": [
+        2867,
+        1630,
+        3345,
+        2038
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.32767761916482074,
+      "mean_max_channel_error": 36.52257158093363
+    },
+    {
+      "row": 1,
+      "column": 2,
+      "box": [
+        478,
+        0,
+        956,
+        408
+      ],
+      "valid_pixels": 195024,
+      "mismatch_ratio": 0.31222823857576504,
+      "mean_max_channel_error": 26.513013782919025
+    },
+    {
+      "row": 2,
+      "column": 8,
+      "box": [
+        3345,
+        408,
+        3823,
+        815
+      ],
+      "valid_pixels": 151404,
+      "mismatch_ratio": 0.3025811735489155,
+      "mean_max_channel_error": 19.306973395683073
+    },
+    {
+      "row": 1,
+      "column": 8,
+      "box": [
+        3345,
+        0,
+        3823,
+        408
+      ],
+      "valid_pixels": 151776,
+      "mismatch_ratio": 0.2265905017921147,
+      "mean_max_channel_error": 28.131377819945182
+    },
+    {
+      "row": 5,
+      "column": 8,
+      "box": [
+        3345,
+        1630,
+        3823,
+        2038
+      ],
+      "valid_pixels": 151776,
+      "mismatch_ratio": 0.17313013915243516,
+      "mean_max_channel_error": 11.103171779464473
+    },
+    {
+      "row": 4,
+      "column": 8,
+      "box": [
+        3345,
+        1223,
+        3823,
+        1630
+      ],
+      "valid_pixels": 151404,
+      "mismatch_ratio": 0.05699321021901667,
+      "mean_max_channel_error": 13.578023037700458
+    }
+  ],
+  "outputs": [
+    "overlay.png",
+    "overlay_grid.png",
+    "difference_heatmap.png",
+    "mismatch_mask.png",
+    "report.json",
+    "regions.csv",
+    "report.md"
+  ]
+}

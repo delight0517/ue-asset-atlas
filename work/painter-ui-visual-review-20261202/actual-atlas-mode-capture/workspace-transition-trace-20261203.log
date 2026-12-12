@@ -1,0 +1,28 @@
+ADDON_ENABLED bl_ext.user_default.open_painter
+ADDON_ENABLED substance_painter_mode
+TRACE_READY workspace= Layout screen= Layout areas= [('PROPERTIES', 314, 827), ('OUTLINER', 314, 186), ('DOPESHEET_EDITOR', 1461, 73), ('VIEW_3D', 1461, 940)]
+HEARTBEAT_1 workspace= Layout screen= Layout areas= [('PROPERTIES', 314, 827), ('OUTLINER', 314, 186), ('DOPESHEET_EDITOR', 1461, 73), ('VIEW_3D', 1461, 940)]
+ENTER_TIMER_BEGIN
+ENTER_TIMER_BEFORE workspace= Layout screen= Layout areas= [('PROPERTIES', 314, 827), ('OUTLINER', 314, 186), ('DOPESHEET_EDITOR', 1461, 73), ('VIEW_3D', 1461, 940)]
+SETUP_BEGIN
+SETUP_BEFORE workspace= Layout screen= Layout areas= [('PROPERTIES', 314, 827), ('OUTLINER', 314, 186), ('DOPESHEET_EDITOR', 1461, 73), ('VIEW_3D', 1461, 940)]
+SCHEDULE_BEGIN Substance Painter 0.15
+SCHEDULE_END None
+SETUP_END None
+SETUP_AFTER workspace= Layout screen= Layout areas= [('PROPERTIES', 314, 827), ('OUTLINER', 314, 186), ('DOPESHEET_EDITOR', 1461, 73), ('VIEW_3D', 1461, 940)]
+ENTER_TIMER_RESULT {'FINISHED'}
+ENTER_TIMER_AFTER workspace= Layout screen= Layout areas= [('PROPERTIES', 314, 827), ('OUTLINER', 314, 186), ('DOPESHEET_EDITOR', 1461, 73), ('VIEW_3D', 1461, 940)]
+BUILD_BEGIN
+BUILD_SCREEN_BEFORE workspace= Substance Painter screen= Layout.001 areas= [('PROPERTIES', 314, 827), ('OUTLINER', 314, 186), ('DOPESHEET_EDITOR', 1461, 73), ('VIEW_3D', 1461, 940)]
+BUILD_END None
+BUILD_SCREEN_AFTER workspace= Substance Painter screen= Layout.001 areas= [('PROPERTIES', 314, 827), ('OUTLINER', 314, 186), ('VIEW_3D', 1461, 940)]
+BUILD_UI dock_available= False sidebar_visible= False asset_shelf_visible= True area_size= (1461, 940)
+BUILD_UI properties_context= OBJECT
+DELAYED_CAPTURE_SCHEDULED
+BUILD_BEGIN
+BUILD_SCREEN_BEFORE workspace= Substance Painter screen= Layout.001 areas= [('PROPERTIES', 314, 827), ('OUTLINER', 314, 186), ('VIEW_3D', 1461, 1016)]
+BUILD_END None
+BUILD_SCREEN_AFTER workspace= Substance Painter screen= Layout.001 areas= [('PROPERTIES', 314, 827), ('VIEW_3D', 759, 1016), ('IMAGE_EDITOR', 699, 1016)]
+BUILD_UI dock_available= True sidebar_visible= True asset_shelf_visible= True area_size= (759, 1016)
+BUILD_UI properties_context= PHYSICS
+DELAYED_CAPTURE_SCHEDULED

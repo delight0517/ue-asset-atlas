@@ -1,0 +1,15 @@
+Timeout (0:00:02)!
+Thread 0x00017f48 (most recent call first):
+  File "C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64\5.2\python\Lib\threading.py", line 363 in wait
+  File "C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64\5.2\python\Lib\queue.py", line 210 in get
+  File "C:\Users\delig\AppData\Local\Programs\AI Virtual Display Manager\core\lab_bridges\blender_lab_bridge.py", line 492 in _socket_worker
+  File "C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64\5.2\python\Lib\threading.py", line 995 in run
+  File "C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64\5.2\python\Lib\threading.py", line 1044 in _bootstrap_inner
+  File "C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64\5.2\python\Lib\threading.py", line 1015 in _bootstrap
+
+Thread 0x00011448 (most recent call first):
+  File "C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64\portable\scripts\addons\substance_painter_mode.py", line 811 in _hide_substance_asset_shelves
+  File "C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64\portable\scripts\addons\substance_painter_mode.py", line 2638 in execute
+  File "<vdm_lab_exec>", line 4 in <module>
+  File "C:\Users\delig\AppData\Local\Programs\AI Virtual Display Manager\core\lab_bridges\blender_lab_bridge.py", line 376 in _handle_command
+  File "C:\Users\delig\AppData\Local\Programs\AI Virtual Display Manager\core\lab_bridges\blender_lab_bridge.py", line 436 in _poll_timer

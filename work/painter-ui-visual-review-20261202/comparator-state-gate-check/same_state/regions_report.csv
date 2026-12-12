@@ -1,0 +1,2 @@
+﻿id,label,priority,same_state,comparison_status,pixel_metrics_interpretable,aspect_similarity,normalized_area_similarity,pixel_agreement_at_threshold,ssim_local_approx,mean_max_channel_error_0_255,valid_pixel_ratio,outputs
+identity,Same capture,5,True,reviewable_match,True,1.0,1.0,1.0,1.0,0.0,1.0,"[""identity_overlay.png"", ""identity_difference.png""]"

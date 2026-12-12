@@ -1,0 +1,66 @@
+{
+  "reference": "C:\\Users\\delig\\Desktop\\app dev\\ue-asset-atlas\\work\\painter-ui-visual-review-20261202\\actual-atlas-mode-capture\\vdm_registered_height_map.png",
+  "candidate": "C:\\Users\\delig\\Desktop\\app dev\\ue-asset-atlas\\work\\painter-ui-visual-review-20261202\\actual-atlas-mode-capture\\vdm_registered_height_map.png",
+  "regions_spec": "C:\\Users\\delig\\Desktop\\app dev\\ue-asset-atlas\\work\\painter-ui-visual-review-20261202\\comparator-state-gate-check\\same_state.json",
+  "reference_size": [
+    1600,
+    900
+  ],
+  "candidate_size": [
+    1600,
+    900
+  ],
+  "pixel_threshold": 24,
+  "same_state_regions": 1,
+  "reviewable_match_regions": 1,
+  "unconfirmed_state_regions": 0,
+  "geometry_mismatch_regions": 0,
+  "region_count": 1,
+  "results_worst_first": [
+    {
+      "id": "identity",
+      "label": "Same capture",
+      "priority": 5,
+      "same_state": true,
+      "comparison_status": "reviewable_match",
+      "reference_box_normalized": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "candidate_box_normalized": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "reference_crop_size": [
+        1600,
+        900
+      ],
+      "candidate_crop_size": [
+        1600,
+        900
+      ],
+      "reference_crop_aspect": 1.777778,
+      "candidate_crop_aspect": 1.777778,
+      "aspect_similarity": 1.0,
+      "normalized_area_similarity": 1.0,
+      "pixel_metrics_interpretable": true,
+      "metrics_warning": "",
+      "valid_pixel_ratio": 1.0,
+      "pixel_agreement_at_threshold": 1.0,
+      "mean_max_channel_error_0_255": 0.0,
+      "ssim_local_approx": 1.0,
+      "checks_for_visual_review": [
+        "Same image must report a reviewable match"
+      ],
+      "outputs": [
+        "identity_overlay.png",
+        "identity_difference.png"
+      ]
+    }
+  ],
+  "interpretation": "Region scores are diagnostic. SSIM is a local Gaussian approximation; neither metric establishes semantic or functional equivalence."
+}

@@ -1,0 +1,40 @@
+{
+  "regions": [
+    {
+      "id": "asset_shelf",
+      "label": "Asset shelf",
+      "reference": [0.0, 0.02, 0.14, 0.98],
+      "candidate": [0.0, 0.80, 0.82, 0.94],
+      "priority": 5,
+      "same_state": false,
+      "checks": ["Reference shelf is a tall left dock; candidate shelf is a horizontal bottom strip", "Asset thumbnails remain readable at comparable scale"]
+    },
+    {
+      "id": "viewport_3d",
+      "label": "3D viewport",
+      "reference": [0.14, 0.04, 0.50, 0.97],
+      "candidate": [0.41, 0.06, 0.68, 0.94],
+      "priority": 5,
+      "same_state": false,
+      "checks": ["3D canvas occupies the center-left workspace", "Only one 3D view is visible in this layout", "Subject framing and background resemble the reference"]
+    },
+    {
+      "id": "viewport_2d",
+      "label": "2D texture view",
+      "reference": [0.50, 0.04, 0.86, 0.97],
+      "candidate": [0.00, 0.06, 0.27, 0.94],
+      "priority": 5,
+      "same_state": false,
+      "checks": ["2D texture canvas is adjacent to the 3D view", "Canvas uses the selected material texture and useful zoom"]
+    },
+    {
+      "id": "texture_set_and_layers",
+      "label": "Texture set and layers dock",
+      "reference": [0.86, 0.02, 0.99, 0.76],
+      "candidate": [0.68, 0.08, 0.82, 0.80],
+      "priority": 5,
+      "same_state": false,
+      "checks": ["Texture set list and layer stack share the right-side dock", "No unrelated default Properties editor displaces the Painter panels"]
+    }
+  ]
+}
