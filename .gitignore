@@ -25,6 +25,8 @@ UnrealHost/Intermediate/
 UnrealHost/Saved/
 UnrealHost/DerivedDataCache/
 ue_asset_atlas.exe
+ue_asset_atlas.exe.WebView2/
+RustApp/target/
 *.zip
 
 work/texturecraft-build/

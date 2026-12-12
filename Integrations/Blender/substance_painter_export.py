@@ -32,9 +32,10 @@ CHANNEL_KEYWORDS = {
     "base_color": ("basecolor", "base_color", "albedo", "diffuse", "color", "col"),
     "metallic": ("metallic", "metalness", "metal"),
     "roughness": ("roughness", "rough"),
-    "normal": ("normal", "norm", "nrm"),
+    "normal": ("normal_opengl", "normal_directx", "normal", "norm", "nrm"),
     "height": ("height", "displacement", "disp", "bump"),
-    "ao": ("ambientocclusion", "ambient_occlusion", "ao"),
+    "ao": ("mixed_ao", "ambientocclusion", "ambient_occlusion", "ao"),
+    "opacity": ("opacity", "alpha", "transparency"),
     "emissive": ("emissive", "emission", "emit"),
 }
 
@@ -95,6 +96,77 @@ def _classify_channel(stem: str) -> str | None:
     return None
 
 
+def _detect_udim(objs) -> bool:
+    for obj in objs:
+        if obj is None or obj.type != "MESH":
+            continue
+        mesh = obj.data
+        uv_layer = getattr(mesh.uv_layers, "active", None)
+        if uv_layer is None and mesh.uv_layers:
+            uv_layer = mesh.uv_layers[0]
+        if uv_layer is None:
+            continue
+        for item in uv_layer.data:
+            uv = item.uv
+            if uv.x >= 1.001 or uv.y >= 1.001 or uv.x < -0.001 or uv.y < -0.001:
+                return True
+    return False
+
+
+def _find_companion_high_poly(low_objs: list) -> list:
+    highs = []
+    seen = set()
+    for low in low_objs:
+        base = re.sub(r"(_low(?:\.\d+)?)$", "", low.name, flags=re.IGNORECASE)
+        candidates = (f"{base}_high", f"{low.name}_high", f"{base}_High")
+        for cand_name in candidates:
+            cand = bpy.data.objects.get(cand_name)
+            if cand is not None and cand.type == "MESH" and cand not in low_objs and cand.name not in seen:
+                seen.add(cand.name)
+                highs.append(cand)
+    return highs
+
+
+def _export_open_painter_baked_maps(low_objs: list, out_dir: str) -> dict[str, str]:
+    exported: dict[str, str] = {}
+    scene = getattr(bpy.context, "scene", None)
+    project = getattr(scene, "open_painter", None) if scene else None
+    if project is None:
+        return exported
+    target_set = set(low_objs)
+    matched_sets = [
+        ts for ts in getattr(project, "texture_sets", ())
+        if any(getattr(ref, "object", None) in target_set for ref in getattr(ts, "assignments", ()))
+    ]
+    if not matched_sets:
+        return exported
+    os.makedirs(out_dir, exist_ok=True)
+    for ts in matched_sets:
+        for prop in getattr(ts, "baked_maps", ()):
+            img = getattr(prop, "image", None)
+            kind = getattr(prop, "kind", "")
+            if img is None or not kind or not getattr(img, "has_data", False):
+                continue
+            out_path = os.path.join(out_dir, f"{_sanitize_filename(ts.name)}_{kind}.png")
+            prev_path = img.filepath_raw
+            prev_fmt = img.file_format
+            try:
+                img.filepath_raw = out_path
+                img.file_format = "PNG"
+                img.save()
+                if os.path.isfile(out_path):
+                    exported[kind] = out_path
+            except Exception:
+                pass
+            finally:
+                try:
+                    img.filepath_raw = prev_path
+                    img.file_format = prev_fmt
+                except Exception:
+                    pass
+    return exported
+
+
 def _find_pbr_maps(search_dirs: list[str], prefix_hint: str = "") -> dict[str, str]:
     candidates: list[tuple[str, str, str]] = []
     seen_dirs = set()
@@ -127,10 +199,15 @@ def _find_pbr_maps(search_dirs: list[str], prefix_hint: str = "") -> dict[str, s
     return result
 
 
-def _load_image_node(nodes, path: str, colorspace: str, location: tuple[int, int]):
+def _load_image_node(nodes, path: str, colorspace: str, location: tuple[int, int], is_udim: bool = False):
     tex = nodes.new("ShaderNodeTexImage")
     tex.location = location
     img = bpy.data.images.load(path, check_existing=True)
+    if is_udim or re.search(r"[._]10\d\d\.", os.path.basename(path)):
+        try:
+            img.source = "TILED"
+        except Exception:
+            pass
     img.reload()
     try:
         img.colorspace_settings.name = colorspace
@@ -140,7 +217,106 @@ def _load_image_node(nodes, path: str, colorspace: str, location: tuple[int, int
     return tex
 
 
-def _apply_pbr_to_object(obj, maps: dict[str, str]) -> str:
+def _apply_pbr_to_material(mat, maps: dict[str, str], normal_format: str = "OpenGL", is_udim: bool = False) -> str:
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nodes = nt.nodes
+    links = nt.links
+    nodes.clear()
+
+    out = nodes.new("ShaderNodeOutputMaterial")
+    out.location = (520, 0)
+
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (180, 0)
+    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    base_socket = None
+    if "base_color" in maps and os.path.isfile(maps["base_color"]):
+        tex_bc = _load_image_node(nodes, maps["base_color"], "sRGB", (-520, 360), is_udim=is_udim)
+        base_socket = tex_bc.outputs["Color"]
+
+    if "ao" in maps and os.path.isfile(maps["ao"]):
+        tex_ao = _load_image_node(nodes, maps["ao"], "Non-Color", (-520, 620), is_udim=is_udim)
+        if base_socket is not None:
+            mix = nodes.new("ShaderNodeMix")
+            mix.data_type = "RGBA"
+            mix.blend_type = "MULTIPLY"
+            mix.location = (-160, 400)
+            mix.inputs["Factor"].default_value = 1.0
+            links.new(base_socket, mix.inputs["A"])
+            links.new(tex_ao.outputs["Color"], mix.inputs["B"])
+            links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+        else:
+            links.new(tex_ao.outputs["Color"], bsdf.inputs["Base Color"])
+    elif base_socket is not None:
+        links.new(base_socket, bsdf.inputs["Base Color"])
+
+    if "metallic" in maps and os.path.isfile(maps["metallic"]):
+        tex = _load_image_node(nodes, maps["metallic"], "Non-Color", (-520, 80), is_udim=is_udim)
+        links.new(tex.outputs["Color"], bsdf.inputs["Metallic"])
+
+    if "roughness" in maps and os.path.isfile(maps["roughness"]):
+        tex = _load_image_node(nodes, maps["roughness"], "Non-Color", (-520, -180), is_udim=is_udim)
+        links.new(tex.outputs["Color"], bsdf.inputs["Roughness"])
+
+    normal_out_socket = None
+    if "normal" in maps and os.path.isfile(maps["normal"]):
+        tex_n = _load_image_node(nodes, maps["normal"], "Non-Color", (-680, -460), is_udim=is_udim)
+        nrm_map = nodes.new("ShaderNodeNormalMap")
+        nrm_map.location = (-180, -440)
+        if str(normal_format).lower() == "directx":
+            sep = nodes.new("ShaderNodeSeparateColor")
+            sep.location = (-460, -460)
+            inv = nodes.new("ShaderNodeMath")
+            inv.operation = "SUBTRACT"
+            inv.location = (-360, -520)
+            inv.inputs[0].default_value = 1.0
+            comb = nodes.new("ShaderNodeCombineColor")
+            comb.location = (-280, -460)
+            links.new(tex_n.outputs["Color"], sep.inputs["Color"])
+            links.new(sep.outputs["Red"], comb.inputs["Red"])
+            links.new(sep.outputs["Green"], inv.inputs[1])
+            links.new(inv.outputs["Value"], comb.inputs["Green"])
+            links.new(sep.outputs["Blue"], comb.inputs["Blue"])
+            links.new(comb.outputs["Color"], nrm_map.inputs["Color"])
+        else:
+            links.new(tex_n.outputs["Color"], nrm_map.inputs["Color"])
+        normal_out_socket = nrm_map.outputs["Normal"]
+
+    if "height" in maps and os.path.isfile(maps["height"]):
+        tex_h = _load_image_node(nodes, maps["height"], "Non-Color", (-520, -740), is_udim=is_udim)
+        bump = nodes.new("ShaderNodeBump")
+        bump.location = (-20, -600)
+        bump.inputs["Strength"].default_value = 0.25
+        bump.inputs["Distance"].default_value = 0.01
+        links.new(tex_h.outputs["Color"], bump.inputs["Height"])
+        if normal_out_socket is not None:
+            links.new(normal_out_socket, bump.inputs["Normal"])
+        normal_out_socket = bump.outputs["Normal"]
+
+    if normal_out_socket is not None:
+        links.new(normal_out_socket, bsdf.inputs["Normal"])
+
+    if "opacity" in maps and os.path.isfile(maps["opacity"]) and "Alpha" in bsdf.inputs:
+        tex_op = _load_image_node(nodes, maps["opacity"], "Non-Color", (-520, -980), is_udim=is_udim)
+        links.new(tex_op.outputs["Color"], bsdf.inputs["Alpha"])
+
+    if "emissive" in maps and os.path.isfile(maps["emissive"]) and "Emission Color" in bsdf.inputs:
+        tex_e = _load_image_node(nodes, maps["emissive"], "sRGB", (-520, -1220), is_udim=is_udim)
+        links.new(tex_e.outputs["Color"], bsdf.inputs["Emission Color"])
+        if "Emission Strength" in bsdf.inputs:
+            bsdf.inputs["Emission Strength"].default_value = 1.0
+
+    return mat.name
+
+
+def _apply_pbr_to_object(
+    obj,
+    maps: dict[str, str],
+    normal_format: str = "OpenGL",
+    is_udim: bool = False,
+) -> str:
     mat_name = f"{obj.name}_SP_PBR"
     mat = obj.active_material
     if mat is None:
@@ -149,60 +325,142 @@ def _apply_pbr_to_object(obj, maps: dict[str, str]) -> str:
             obj.data.materials[0] = mat
         else:
             obj.data.materials.append(mat)
-
-    mat.use_nodes = True
-    nt = mat.node_tree
-    nodes = nt.nodes
-    links = nt.links
-    nodes.clear()
-
-    out = nodes.new("ShaderNodeOutputMaterial")
-    out.location = (450, 0)
-
-    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.location = (120, 0)
-    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
-
-    if "base_color" in maps:
-        tex = _load_image_node(nodes, maps["base_color"], "sRGB", (-420, 320))
-        links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-
-    if "metallic" in maps:
-        tex = _load_image_node(nodes, maps["metallic"], "Non-Color", (-420, 60))
-        links.new(tex.outputs["Color"], bsdf.inputs["Metallic"])
-
-    if "roughness" in maps:
-        tex = _load_image_node(nodes, maps["roughness"], "Non-Color", (-420, -200))
-        links.new(tex.outputs["Color"], bsdf.inputs["Roughness"])
-
-    normal_socket = bsdf.inputs["Normal"]
-    if "height" in maps:
-        tex_h = _load_image_node(nodes, maps["height"], "Non-Color", (-420, -720))
-        bump = nodes.new("ShaderNodeBump")
-        bump.location = (-120, -560)
-        bump.inputs["Strength"].default_value = 0.25
-        bump.inputs["Distance"].default_value = 0.01
-        links.new(tex_h.outputs["Color"], bump.inputs["Height"])
-        links.new(bump.outputs["Normal"], normal_socket)
-        normal_socket = bump.inputs["Normal"]
-
-    if "normal" in maps:
-        tex_n = _load_image_node(nodes, maps["normal"], "Non-Color", (-420, -460))
-        nrm_map = nodes.new("ShaderNodeNormalMap")
-        nrm_map.location = (-140, -340)
-        links.new(tex_n.outputs["Color"], nrm_map.inputs["Color"])
-        links.new(nrm_map.outputs["Normal"], normal_socket)
-
-    if "emissive" in maps and "Emission Color" in bsdf.inputs:
-        tex_e = _load_image_node(nodes, maps["emissive"], "sRGB", (-420, -980))
-        links.new(tex_e.outputs["Color"], bsdf.inputs["Emission Color"])
-        if "Emission Strength" in bsdf.inputs:
-            bsdf.inputs["Emission Strength"].default_value = 1.0
-
-    return mat.name
+    return _apply_pbr_to_material(mat, maps, normal_format=normal_format, is_udim=is_udim)
 
 
-def _import_painter_object_into_scene(mesh_path: str, tex_dir: str, base_name: str) -> tuple[bool, str]:
+def _sync_to_open_painter(
+    obj,
+    mat,
+    maps: dict[str, str],
+    mesh_maps: dict[str, str],
+    layer_name: str,
+    spp_path: str = "",
+):
+    """Mirror imported Substance Painter channels & baked mesh maps into Open Painter's set when enabled."""
+    if spp_path:
+        obj["sp_project_path"] = spp_path
+    if mat is not None:
+        mat["sp_texture_set"] = layer_name
+    scene = getattr(bpy.context, "scene", None)
+    project = getattr(scene, "open_painter", None) if scene else None
+    if project is None:
+        return
+    try:
+        import importlib
+        bake_manager = importlib.import_module("bl_ext.user_default.open_painter.baking.bake_manager")
+        ts = next(
+            (
+                item for item in project.texture_sets
+                if item.material == mat or any(ref.object == obj and item.name == mat.name for ref in item.assignments)
+            ),
+            None,
+        )
+        if ts is None:
+            ts = next(
+                (item for item in project.texture_sets if any(ref.object == obj for ref in item.assignments)),
+                None,
+            )
+        if ts is None:
+            return
+        for kind, img_path in (mesh_maps or {}).items():
+            if not img_path or not os.path.isfile(img_path):
+                continue
+            img = bpy.data.images.load(img_path, check_existing=True)
+            img.reload()
+            try:
+                img.colorspace_settings.name = "Non-Color"
+            except Exception:
+                pass
+            bake_manager.register_map(ts, kind, img)
+        layer = next((l for l in ts.layers if l.name == layer_name), None)
+        if layer is None and maps:
+            try:
+                layer = ts.layers.add()
+                layer.name = layer_name
+                layer.layer_type = "FILL"
+            except Exception:
+                layer = None
+        if layer is not None:
+            ch_map = {
+                "base_color": "BASE_COLOR",
+                "metallic": "METALLIC",
+                "roughness": "ROUGHNESS",
+                "normal": "NORMAL",
+                "height": "HEIGHT",
+                "opacity": "OPACITY",
+                "emissive": "EMISSIVE",
+            }
+            for src_key, op_ch in ch_map.items():
+                img_path = maps.get(src_key)
+                if not img_path or not os.path.isfile(img_path):
+                    continue
+                img = bpy.data.images.load(img_path, check_existing=True)
+                ch_prop = next((c for c in getattr(layer, "channels", ()) if c.channel == op_ch), None)
+                if ch_prop is None and hasattr(layer, "channels"):
+                    try:
+                        ch_prop = layer.channels.add()
+                        ch_prop.channel = op_ch
+                    except Exception:
+                        ch_prop = None
+                if ch_prop is not None:
+                    ch_prop.enabled = True
+                    if hasattr(ch_prop, "image"):
+                        ch_prop.image = img
+    except Exception:
+        pass
+
+
+def _resolve_slot_material(obj, ts_name: str, slot_fallback: int):
+    for idx, mat in enumerate(obj.data.materials):
+        if mat is not None and (mat.name == ts_name or mat.name.lower() == ts_name.lower()):
+            return idx, mat
+    if 0 <= slot_fallback < len(obj.data.materials) and obj.data.materials[slot_fallback] is not None and len(obj.data.materials) == 1:
+        return slot_fallback, obj.data.materials[slot_fallback]
+    mat = bpy.data.materials.get(ts_name) or bpy.data.materials.new(name=ts_name)
+    obj.data.materials.append(mat)
+    return len(obj.data.materials) - 1, mat
+
+
+def _apply_roundtrip_manifest_to_object(obj, manifest_path: str) -> tuple[list[str], int]:
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+    normal_format = manifest.get("normal_format", "OpenGL")
+    is_udim = bool(manifest.get("use_udim", False))
+    spp_path = manifest.get("spp_path", "") or ""
+    obj["sp_roundtrip_manifest"] = manifest_path
+    if spp_path:
+        obj["sp_project_path"] = spp_path
+
+    applied_mats: list[str] = []
+    total_maps = 0
+    for idx, ts_entry in enumerate(manifest.get("texture_sets", ())):
+        ts_name = ts_entry.get("name") or f"{obj.name}_Set{idx}"
+        channels = ts_entry.get("channels", {}) or {}
+        mesh_maps = ts_entry.get("mesh_maps", {}) or {}
+        if not channels and not mesh_maps:
+            continue
+        _slot_idx, mat = _resolve_slot_material(obj, ts_name, idx)
+        if channels:
+            _apply_pbr_to_material(mat, channels, normal_format=normal_format, is_udim=is_udim)
+        _sync_to_open_painter(
+            obj,
+            mat,
+            channels,
+            mesh_maps,
+            layer_name=f"{ts_name}_SP",
+            spp_path=spp_path,
+        )
+        applied_mats.append(mat.name)
+        total_maps += len(channels) + len(mesh_maps)
+    return applied_mats, total_maps
+
+
+def _import_painter_object_into_scene(
+    mesh_path: str,
+    tex_dir: str,
+    base_name: str,
+    manifest_path: str = "",
+) -> tuple[bool, str]:
     before_objs = set(bpy.data.objects.keys())
     if mesh_path and os.path.isfile(mesh_path):
         ext = os.path.splitext(mesh_path)[1].lower()
@@ -214,29 +472,44 @@ def _import_painter_object_into_scene(mesh_path: str, tex_dir: str, base_name: s
             bpy.ops.wm.obj_import(filepath=mesh_path)
 
     new_objs = [bpy.data.objects[name] for name in bpy.data.objects.keys() if name not in before_objs and bpy.data.objects[name].type == "MESH"]
+    is_existing_target = False
     if not new_objs:
         target = bpy.data.objects.get(base_name)
         if target and target.type == "MESH":
             new_objs = [target]
+            is_existing_target = True
 
     if not new_objs:
         return False, "No mesh object imported or matched in Blender scene"
 
+    if not manifest_path and tex_dir:
+        candidate = os.path.join(tex_dir, "sp_roundtrip_manifest.json")
+        if os.path.isfile(candidate):
+            manifest_path = candidate
+
+    if manifest_path and os.path.isfile(manifest_path):
+        summary = []
+        for idx, obj in enumerate(new_objs):
+            if not is_existing_target:
+                obj.name = f"{base_name}_SP" if idx == 0 else f"{base_name}_SP_{idx}"
+            mats, total = _apply_roundtrip_manifest_to_object(obj, manifest_path)
+            summary.append(f"{obj.name}:{len(mats)}mat/{total}map")
+        return True, f"Lossless round-trip applied ({', '.join(summary)})"
+
     maps = _find_pbr_maps([tex_dir], "") if tex_dir else {}
     for idx, obj in enumerate(new_objs):
-        if obj.name in before_objs:
-            continue
-        desired = f"{base_name}_SP" if idx == 0 else f"{base_name}_SP_{idx}"
-        obj.name = desired
+        if not is_existing_target:
+            desired = f"{base_name}_SP" if idx == 0 else f"{base_name}_SP_{idx}"
+            obj.name = desired
         if maps:
-            _apply_pbr_to_object(obj, maps)
+            _apply_pbr_to_object(obj, maps, is_udim=_detect_udim([obj]))
 
     return True, f"Added {len(new_objs)} Substance Painter object(s) with {len(maps)} PBR map(s)"
 
 
 class _BlenderReceiverHandler(socketserver.StreamRequestHandler):
     def handle(self):
-        raw = self.rfile.readline(65536).decode("utf-8", errors="replace").strip()
+        raw = self.rfile.readline(262144).decode("utf-8", errors="replace").strip()
         if not raw:
             return
         try:
@@ -264,6 +537,7 @@ def _poll_painter_push():
                 data.get("mesh_path", ""),
                 data.get("tex_dir", ""),
                 data.get("object_name", "PainterAsset"),
+                manifest_path=data.get("manifest_path", ""),
             )
     return 0.75
 
@@ -309,12 +583,37 @@ class SUBSTANCE_PAINTER_AddonPreferences(AddonPreferences):
             layout.prop(self, "live_link_mode")
 
 
+def _export_selected_fbx(filepath: str, has_ngons: bool):
+    bpy.ops.export_scene.fbx(
+        filepath=filepath,
+        use_selection=True,
+        object_types={"MESH"},
+        use_mesh_modifiers=True,
+        mesh_smooth_type="FACE",
+        use_tspace=not has_ngons,
+        apply_scale_options="FBX_SCALE_ALL",
+        axis_forward="-Y",
+        axis_up="Z",
+    )
+
+
 class EXPORT_OT_substance_painter(Operator):
-    """Export selected mesh object(s) to FBX and open in Adobe Substance 3D Painter"""
+    """Export selected mesh(es), companion _high mesh, and Open Painter baked maps to Substance 3D Painter"""
 
     bl_idname = "export_scene.substance_painter"
     bl_label = "Substance 3D Painter (.fbx)"
     bl_options = {"REGISTER"}
+
+    launch_painter: BoolProperty(
+        name="Launch Substance Painter",
+        default=True,
+        options={"SKIP_SAVE"},
+    )
+    export_dir_override: StringProperty(
+        name="Export Directory Override",
+        default="",
+        options={"SKIP_SAVE"},
+    )
 
     def execute(self, context):
         selected_meshes = [obj for obj in context.selected_objects if obj.type == "MESH"]
@@ -341,6 +640,9 @@ class EXPORT_OT_substance_painter(Operator):
             use_live_link = True
             live_link_mode = "RELOAD"
 
+        if self.export_dir_override:
+            export_dir = self.export_dir_override
+
         os.makedirs(export_dir, exist_ok=True)
         active = context.active_object if context.active_object in selected_meshes else selected_meshes[0]
         base_name = _sanitize_filename(active.name)
@@ -348,53 +650,98 @@ class EXPORT_OT_substance_painter(Operator):
 
         has_ngons = any(len(p.vertices) > 4 for obj in selected_meshes for p in obj.data.polygons)
         try:
-            bpy.ops.export_scene.fbx(
-                filepath=fbx_path,
-                use_selection=True,
-                object_types={"MESH"},
-                use_mesh_modifiers=True,
-                mesh_smooth_type="FACE",
-                use_tspace=not has_ngons,
-                apply_scale_options="FBX_SCALE_ALL",
-                axis_forward="-Y",
-                axis_up="Z",
-            )
+            _export_selected_fbx(fbx_path, has_ngons)
         except Exception as exc:
             self.report({"ERROR"}, f"FBX export failed: {exc}")
             return {"CANCELLED"}
 
-        # Record origin Blender file & object so Painter can export back as an additional object
-        session_path = os.path.join(export_dir, "bridge_session.json")
+        high_objs = _find_companion_high_poly(selected_meshes)
+        high_fbx_path = ""
+        if high_objs:
+            high_fbx_path = os.path.join(export_dir, f"{base_name}_high.fbx")
+            prev_selected = list(context.selected_objects)
+            prev_active = context.view_layer.objects.active
+            try:
+                for obj in prev_selected:
+                    obj.select_set(False)
+                for h_obj in high_objs:
+                    h_obj.select_set(True)
+                context.view_layer.objects.active = high_objs[0]
+                high_ngons = any(len(p.vertices) > 4 for obj in high_objs for p in obj.data.polygons)
+                _export_selected_fbx(high_fbx_path, high_ngons)
+            except Exception:
+                high_fbx_path = ""
+            finally:
+                for obj in list(context.selected_objects):
+                    obj.select_set(False)
+                for obj in prev_selected:
+                    try:
+                        obj.select_set(True)
+                    except Exception:
+                        pass
+                context.view_layer.objects.active = prev_active
+
+        use_udim = _detect_udim(selected_meshes)
+        baked_maps_dir = os.path.join(export_dir, "baked_maps", base_name)
+        baked_maps = _export_open_painter_baked_maps(selected_meshes, baked_maps_dir)
+        material_slots = [
+            mat.name for obj in selected_meshes for mat in obj.data.materials if mat is not None
+        ]
+
+        manifest = {
+            "schema_version": 1,
+            "mesh_path": fbx_path,
+            "high_mesh_path": high_fbx_path,
+            "object_name": active.name,
+            "use_udim": use_udim,
+            "normal_format": "OpenGL",
+            "resolution": 2048,
+            "material_slots": material_slots,
+            "baked_maps": baked_maps,
+            "blend_file": bpy.data.filepath,
+            "blender_exe": bpy.app.binary_path,
+        }
+        atlas_manifest_path = os.path.join(export_dir, "atlas_roundtrip_manifest.json")
         try:
-            with open(session_path, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "blend_file": bpy.data.filepath,
-                        "object_name": active.name,
-                        "mesh_path": fbx_path,
-                        "blender_exe": bpy.app.binary_path,
-                    },
-                    f,
-                    indent=2,
-                )
+            with open(atlas_manifest_path, "w", encoding="utf-8") as f:
+                json.dump(manifest, f, indent=2)
         except Exception:
             pass
 
-        if use_live_link:
+        session_path = os.path.join(export_dir, "bridge_session.json")
+        try:
+            with open(session_path, "w", encoding="utf-8") as f:
+                json.dump(manifest, f, indent=2)
+        except Exception:
+            pass
+
+        if use_live_link and self.launch_painter:
             ok, data = _send_live_link_request(
-                {"action": "open_or_reload", "mesh_path": fbx_path, "mode": live_link_mode},
+                {
+                    "action": "open_or_reload",
+                    "mesh_path": fbx_path,
+                    "high_mesh_path": high_fbx_path,
+                    "use_udim": use_udim,
+                    "normal_format": "OpenGL",
+                    "resolution": 2048,
+                    "baked_maps": baked_maps,
+                    "mode": live_link_mode,
+                },
                 timeout=3.0,
             )
             if ok:
-                self.report({"INFO"}, f"Exported '{base_name}.fbx' -> Substance 3D Painter ({data.get('message', 'OK')})")
+                self.report(
+                    {"INFO"},
+                    f"Exported '{base_name}.fbx' ({len(material_slots)} slot, {len(baked_maps)} baked maps) -> Substance 3D Painter ({data.get('message', 'OK')})",
+                )
                 return {"FINISHED"}
 
-        if not os.path.isfile(painter_exe):
+        if not self.launch_painter or not os.path.isfile(painter_exe):
             self.report(
-                {"ERROR"},
-                f"Exported '{fbx_path}', but Substance 3D Painter executable not found at: {painter_exe}",
+                {"INFO"},
+                f"Exported lossless bridge package '{fbx_path}'.",
             )
-            return {"CANCELLED"}
+            return {"FINISHED"}
 
         try:
             subprocess.Popen([painter_exe, "--mesh", fbx_path])
@@ -407,10 +754,10 @@ class EXPORT_OT_substance_painter(Operator):
 
 
 class IMPORT_OT_substance_painter_textures(Operator):
-    """Import Substance 3D Painter PBR textures (or drop .spp / texture file) onto the active mesh"""
+    """Import Substance 3D Painter manifest / .spp / PBR textures losslessly onto the active mesh"""
 
     bl_idname = "import_scene.substance_painter_textures"
-    bl_label = "Substance 3D Painter Textures (.spp / PBR)"
+    bl_label = "Substance 3D Painter Textures (.spp / Manifest / PBR)"
     bl_options = {"REGISTER", "UNDO"}
 
     filepath: StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})
@@ -442,53 +789,106 @@ class IMPORT_OT_substance_painter_textures(Operator):
             if prefs
             else os.path.join(tempfile.gettempdir(), "blender_substance_bridge")
         )
+        painter_exe = prefs.preferences.painter_exe if prefs else DEFAULT_PAINTER_EXE
         tex_out_dir = os.path.join(bridge_dir, "textures_from_painter", _sanitize_filename(target_obj.name))
 
         ext = os.path.splitext(path)[1].lower()
+        if ext == ".json" and os.path.isfile(path):
+            mats, total = _apply_roundtrip_manifest_to_object(target_obj, path)
+            self.report({"INFO"}, f"Applied manifest to '{target_obj.name}': {len(mats)} material(s), {total} map(s).")
+            return {"FINISHED"}
+
         search_dirs: list[str] = []
         prefix_hint = ""
+        manifest_path = ""
 
         if ext == ".spp":
             spp_dir = os.path.dirname(path)
             spp_stem = os.path.splitext(os.path.basename(path))[0]
             prefix_hint = spp_stem
-            search_dirs.extend([
+            for cand_dir in (
                 spp_dir,
                 os.path.join(spp_dir, "textures"),
                 os.path.join(spp_dir, "export"),
                 os.path.join(spp_dir, f"{spp_stem}_textures"),
-            ])
-            maps = _find_pbr_maps(search_dirs, prefix_hint)
-            if not maps:
+                tex_out_dir,
+            ):
+                m_cand = os.path.join(cand_dir, "sp_roundtrip_manifest.json")
+                if os.path.isfile(m_cand):
+                    manifest_path = m_cand
+                    break
+                search_dirs.append(cand_dir)
+
+            if not manifest_path:
                 os.makedirs(tex_out_dir, exist_ok=True)
                 ok, data = _send_live_link_request(
                     {"action": "export_to_blender", "spp_path": path, "export_dir": tex_out_dir},
-                    timeout=30.0,
+                    timeout=45.0,
                 )
                 if ok:
-                    search_dirs.insert(0, tex_out_dir)
-                    maps = _find_pbr_maps(search_dirs, "")
+                    if data.get("manifest_path") and os.path.isfile(data["manifest_path"]):
+                        manifest_path = data["manifest_path"]
+                    elif os.path.isfile(os.path.join(tex_out_dir, "sp_roundtrip_manifest.json")):
+                        manifest_path = os.path.join(tex_out_dir, "sp_roundtrip_manifest.json")
+                    else:
+                        search_dirs.insert(0, tex_out_dir)
                 else:
-                    self.report(
-                        {"WARNING"},
-                        f"No exported PBR textures found next to '{os.path.basename(path)}' and Painter Live Link was unavailable ({data.get('error', '')}).",
-                    )
-                    return {"CANCELLED"}
+                    maps = _find_pbr_maps(search_dirs, prefix_hint)
+                    if not maps:
+                        if os.path.isfile(painter_exe):
+                            try:
+                                subprocess.Popen([painter_exe, path])
+                                self.report(
+                                    {"WARNING"},
+                                    f"Launched Substance Painter for '{os.path.basename(path)}'; click File > Export to Blender once loaded.",
+                                )
+                                return {"CANCELLED"}
+                            except Exception:
+                                pass
+                        self.report(
+                            {"WARNING"},
+                            f"No exported PBR textures or manifest found next to '{os.path.basename(path)}' and Painter Live Link was unavailable ({data.get('error', '')}).",
+                        )
+                        return {"CANCELLED"}
         elif os.path.isdir(path):
+            m_cand = os.path.join(path, "sp_roundtrip_manifest.json")
+            if os.path.isfile(m_cand):
+                manifest_path = m_cand
             search_dirs.extend([path, os.path.join(path, "textures"), os.path.join(path, "export")])
-            maps = _find_pbr_maps(search_dirs, "")
         else:
             parent_dir = os.path.dirname(path)
+            m_cand = os.path.join(parent_dir, "sp_roundtrip_manifest.json")
+            if os.path.isfile(m_cand):
+                manifest_path = m_cand
             stem = os.path.splitext(os.path.basename(path))[0]
             prefix_hint = _extract_prefix(stem)
             search_dirs.append(parent_dir)
-            maps = _find_pbr_maps(search_dirs, prefix_hint)
 
+        if manifest_path and os.path.isfile(manifest_path):
+            mats, total = _apply_roundtrip_manifest_to_object(target_obj, manifest_path)
+            if ext == ".spp":
+                target_obj["sp_project_path"] = path
+            self.report(
+                {"INFO"},
+                f"Imported lossless Painter manifest to '{target_obj.name}': {len(mats)} material(s), {total} map(s).",
+            )
+            return {"FINISHED"}
+
+        maps = _find_pbr_maps(search_dirs, prefix_hint)
         if not maps:
             self.report({"ERROR"}, "Could not match any Substance Painter PBR maps (BaseColor/Roughness/Metallic/Normal).")
             return {"CANCELLED"}
 
-        mat_name = _apply_pbr_to_object(target_obj, maps)
+        mat_name = _apply_pbr_to_object(target_obj, maps, is_udim=_detect_udim([target_obj]))
+        mat = target_obj.active_material
+        _sync_to_open_painter(
+            target_obj,
+            mat,
+            maps,
+            {},
+            layer_name=mat_name,
+            spp_path=path if ext == ".spp" else "",
+        )
         self.report(
             {"INFO"},
             f"Applied {len(maps)} PBR map(s) ({', '.join(maps.keys())}) to '{target_obj.name}' [{mat_name}].",
@@ -497,7 +897,7 @@ class IMPORT_OT_substance_painter_textures(Operator):
 
 
 class IMPORT_OT_substance_painter_live_pull(Operator):
-    """Ask the running Substance 3D Painter to export textures and apply them to the active mesh"""
+    """Pull full multi-Texture-Set PBR + mesh maps + manifest from running Substance 3D Painter"""
 
     bl_idname = "import_scene.substance_painter_live_pull"
     bl_label = "Pull Textures from Running Substance Painter"
@@ -520,27 +920,37 @@ class IMPORT_OT_substance_painter_live_pull(Operator):
 
         ok, data = _send_live_link_request(
             {"action": "export_to_blender", "export_dir": tex_out_dir},
-            timeout=30.0,
+            timeout=45.0,
         )
         if not ok:
             self.report({"ERROR"}, f"Substance Painter Live Link failed: {data.get('error', 'Not connected')}")
             return {"CANCELLED"}
+
+        manifest_path = data.get("manifest_path") or os.path.join(tex_out_dir, "sp_roundtrip_manifest.json")
+        if manifest_path and os.path.isfile(manifest_path):
+            mats, total = _apply_roundtrip_manifest_to_object(target_obj, manifest_path)
+            self.report(
+                {"INFO"},
+                f"Pulled lossless Substance Painter project -> '{target_obj.name}' ({len(mats)} material(s), {total} map(s)).",
+            )
+            return {"FINISHED"}
 
         maps = _find_pbr_maps([tex_out_dir], "")
         if not maps:
             self.report({"ERROR"}, f"Painter exported to '{tex_out_dir}', but no PBR maps were matched.")
             return {"CANCELLED"}
 
-        mat_name = _apply_pbr_to_object(target_obj, maps)
+        mat_name = _apply_pbr_to_object(target_obj, maps, is_udim=_detect_udim([target_obj]))
+        _sync_to_open_painter(target_obj, target_obj.active_material, maps, {}, layer_name=mat_name)
         self.report({"INFO"}, f"Pulled {len(maps)} PBR map(s) from Substance Painter -> '{mat_name}'.")
         return {"FINISHED"}
 
 
 class FILEHANDLER_FH_substance_painter(FileHandler):
     bl_idname = "FILEHANDLER_FH_substance_painter"
-    bl_label = "Import Substance 3D Painter (.spp / PBR Textures)"
+    bl_label = "Import Substance 3D Painter (.spp / Manifest / PBR Textures)"
     bl_import_operator = "import_scene.substance_painter_textures"
-    bl_file_extensions = ".spp;.png;.tga;.exr;.tif;.tiff"
+    bl_file_extensions = ".spp;.json;.png;.tga;.exr;.tif;.tiff"
 
     @classmethod
     def poll_drop(cls, context):

@@ -306,8 +306,29 @@ ls.remove(ts, pbr_layer_index)  # The importer fixture lived in a TemporaryDirec
 native_ui = importlib.import_module("bl_ext.user_default.open_painter.ui.native")
 painter_mode_probe = type("PainterModeProbe", (), {"substance_painter_mode": True})()
 standalone_probe = type("StandaloneProbe", (), {"substance_painter_mode": False})()
-assert native_ui.should_show_native_asset_shelf(painter_mode_probe) is False, "Atlas mode should use its left Asset Browser without duplicate bottom shelves"
+painter_mode_probe.open_painter = object()
+properties_dock_context = type("PainterPropertiesDockContext", (), {"scene": painter_mode_probe})()
+painter_screen_probe = type(
+    "PainterScreenProbe",
+    (),
+    {"areas": [type("PainterPropertiesArea", (), {
+        "type": "PROPERTIES",
+        "spaces": [type("PainterPropertiesSpace", (), {"type": "PROPERTIES", "context": "PHYSICS"})()],
+    })()]},
+)()
+empty_screen_probe = type("EmptyScreenProbe", (), {"areas": []})()
+assert native_ui._painter_properties_dock_available(painter_screen_probe), "Painter Properties dock was not recognized"
+assert native_ui.should_show_native_asset_shelf(painter_mode_probe, painter_screen_probe) is True, "3D Asset Shelf should be the material browser beside the Painter layer dock"
+assert native_ui.should_show_native_asset_shelf(painter_mode_probe, empty_screen_probe) is False, "Fallback Painter sidebar should replace the Asset Shelf when the integrated dock is missing"
 assert native_ui.should_show_native_asset_shelf(standalone_probe) is True, "Standalone Open Painter should retain the native Asset Shelf"
+assert native_ui.PROPERTIES_CLASSES[0].poll(properties_dock_context), "Atlas Painter Properties dock is hidden while the Open Painter editor is mounted"
+asset_dock_context = type(
+    "PainterAssetDockContext",
+    (),
+    {"scene": painter_mode_probe, "area": type("Painter3DArea", (), {"type": "VIEW_3D"})()},
+)()
+assert native_ui.OP_PT_native_library.poll(asset_dock_context), "Fallback Assets panel should remain available in the 3D sidebar"
+print("CHECK_5C_ONE_CLICK_ASSET_SHELF_AND_LAYER_DOCK_OK")
 print("CHECK_5C_CONTEXT_ASSET_SHELF_LAYOUT_OK")
 shelf_library = importlib.import_module("bl_ext.user_default.open_painter.ui.shelf_library")
 assert shelf_library.current(), "Open Painter asset library is missing or stale"
@@ -327,6 +348,218 @@ rich_materials = [
  ]
 assert len(rich_materials) >= 20, f"Expected rendered material thumbnails, got {len(rich_materials)}"
 print("CHECK_5C_ASSET_SHELF_PREVIEWS_OK", len(shelf_images), "items", len(rich_materials), "256px material previews")
+
+# Each material application in Painter mode must append a new editable Fill layer,
+# including repeated applications of the same asset; it must never overwrite the prior fill.
+material_layer_ids = []
+layer_count_before_material = len(ts.layers)
+previous_ids = {layer.id for layer in ts.layers}
+with bpy.context.temp_override(window=win, screen=win.screen, area=area):
+    for expected_count in (1, 2):
+        material_apply_result = bpy.ops.open_painter.native_asset(
+            "EXEC_DEFAULT", entry_key="Fine Wood", apply_now=True
+        )
+        assert "FINISHED" in material_apply_result
+        assert len(ts.layers) == layer_count_before_material + expected_count, (
+            f"Fine Wood application {expected_count} did not append exactly one layer"
+        )
+        added = [layer for layer in ts.layers if layer.id not in previous_ids]
+        assert len(added) == 1
+        material_layer_ids.extend(layer.id for layer in added)
+        previous_ids = {layer.id for layer in ts.layers}
+fine_wood_layers = [layer for layer in ts.layers if layer.id in material_layer_ids]
+assert len(fine_wood_layers) == 2 and len(set(material_layer_ids)) == 2
+assert all(layer.type == "FILL" for layer in fine_wood_layers)
+assert all("Fine Wood" in layer.name for layer in fine_wood_layers)
+for layer in reversed(fine_wood_layers):
+    ls.remove(ts, ls.index_of(ts, layer.id))
+print("CHECK_5C_REPEATED_MATERIAL_ADDS_NEW_FILL_LAYERS_OK", len(fine_wood_layers))
+
+# Dropping a material targets the mesh under the cursor, even when that mesh is not selected.
+assert "NO_ASSET_DRAG" not in native_ui.VIEW3D_AST_open_painter.bl_options
+original_texture_set_id = ts.id
+drop_target = make_uv_cube("UnselectedDropTarget", loc=(2.0, 0.0, 0.0))
+drop_target.select_set(False)
+previous_active_object = bpy.context.view_layer.objects.active
+preview_original_mesh = drop_target.data
+preview_original_material = bpy.data.materials.new("DropPreviewRestoreProbe")
+if len(drop_target.data.materials):
+    drop_target.data.materials[0] = preview_original_material
+else:
+    drop_target.data.materials.append(preview_original_material)
+preview_link = bpy.data.objects.new("DropPreviewSharedMeshProbe", preview_original_mesh)
+scene.collection.objects.link(preview_link)
+layer_count_before_hover_preview = len(ts.layers)
+preview_ray_cast = native_ui._native_asset_drop_target
+
+
+def _preview_ray_cast_probe(_context, event):
+    if event.mouse_region_x == 1:
+        return drop_target, 0
+    raise ValueError("Pointer is off the mesh")
+
+
+class _DragPreviewContext:
+    area = type("Area", (), {"type": "VIEW_3D", "tag_redraw": lambda self: None})()
+    region = type("Region", (), {"type": "WINDOW"})()
+    workspace = type("Workspace", (), {
+        "status_text_set": lambda self, value: setattr(self, "status", value)
+    })()
+
+
+class _DragPreviewOperator:
+    _clear_preview = native_ui.OP_OT_native_asset_drag._clear_preview
+    _update_preview = native_ui.OP_OT_native_asset_drag._update_preview
+    cancel = native_ui.OP_OT_native_asset_drag.cancel
+
+
+preview_probe = _DragPreviewOperator()
+preview_probe._entry_key = native_ui.categories.key(native_ui.entry_for_key("Fine Wood"))
+preview_probe._preview_state = None
+preview_context = _DragPreviewContext()
+native_ui._native_asset_drop_target = _preview_ray_cast_probe
+try:
+    _DragPreviewOperator._update_preview(
+        preview_probe, preview_context, type("Move", (), {"mouse_region_x": 1})()
+    )
+    assert preview_probe._preview_state is not None, "Hover did not create a material preview"
+    preview_material = preview_probe._preview_state["material"]
+    preview_material_name = preview_material.name
+    preview_shader = next(node for node in preview_material.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
+    assert tuple(round(value, 3) for value in preview_shader.inputs["Base Color"].default_value[:3]) == (0.4, 0.2, 0.08)
+    assert preview_link.data == preview_original_mesh
+    assert drop_target.data != preview_original_mesh, "Preview changed a mesh shared by another object"
+    assert preview_original_mesh.materials[0].name == preview_original_material.name
+    assert len(ts.layers) == layer_count_before_hover_preview
+    _DragPreviewOperator._update_preview(
+        preview_probe, preview_context, type("Move", (), {"mouse_region_x": 0})()
+    )
+    assert preview_probe._preview_state is None, "Leaving the mesh did not deactivate preview"
+    assert drop_target.data == preview_original_mesh
+    assert drop_target.material_slots[0].material.name == preview_original_material.name
+    assert preview_material_name not in bpy.data.materials
+    assert len(ts.layers) == layer_count_before_hover_preview
+    _DragPreviewOperator._update_preview(
+        preview_probe, preview_context, type("Move", (), {"mouse_region_x": 1})()
+    )
+    _DragPreviewOperator.cancel(preview_probe, preview_context)
+    assert preview_probe._preview_state is None and drop_target.material_slots[0].material.name == preview_original_material.name
+    assert len(ts.layers) == layer_count_before_hover_preview
+finally:
+    native_ui._native_asset_drop_target = preview_ray_cast
+def _assert_smart_recipe_preview(recipe_name, source_ids, min_images, require_ao=False, require_noise=False):
+    entry = next(e for e in native_ui.catalog() if e[0] == recipe_name and e[1] == "SMART_RECIPE")
+    before_images = {image.as_pointer() for image in bpy.data.images}
+    state = native_ui._show_native_asset_drop_preview(drop_target, 0, entry)
+    assert state is not None, f"{recipe_name} did not create a preview"
+    material = state["material"]
+    nodes = material.node_tree.nodes
+    textures = [node for node in nodes if node.type == "TEX_IMAGE"]
+    loaded_sources = {
+        node.image.get("open_painter_generated_source")
+        for node in textures if node.image is not None
+    }
+    assert set(source_ids).issubset(loaded_sources), (recipe_name, loaded_sources)
+    assert len(textures) >= min_images, (recipe_name, len(textures))
+    assert any(node.type == "VALTORGB" for node in nodes), recipe_name
+    if require_ao:
+        assert any(node.type == "AMBIENT_OCCLUSION" for node in nodes), recipe_name
+    if require_noise:
+        assert any(node.type == "TEX_NOISE" for node in nodes), recipe_name
+    shader = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
+    assert all(shader.inputs[channel].is_linked for channel in ("Base Color", "Roughness", "Normal")), recipe_name
+    temporary_image_names = [image.name for image in state["preview_images"]]
+    native_ui._clear_native_asset_drop_preview(state)
+    assert drop_target.material_slots[0].material.name == preview_original_material.name
+    assert all(bpy.data.images.get(name) is None for name in temporary_image_names)
+    assert not [image for image in bpy.data.images if image.as_pointer() not in before_images]
+    assert len(ts.layers) == layer_count_before_hover_preview
+
+
+_assert_smart_recipe_preview(
+    "Clean Brushed Steel", {"brushed_relief_v2", "abrasion_mask_v2"}, 2
+)
+_assert_smart_recipe_preview(
+    "Worn Brushed Steel", {"brushed_relief_v2", "abrasion_mask_v2"}, 2,
+    require_ao=True, require_noise=True,
+)
+_assert_smart_recipe_preview(
+    "Old Brass", {"brass_tarnish", "rust_relief_v2"}, 2
+)
+print("CHECK_5C_SMART_RECIPE_LAYERS_MASKS_AND_CLEANUP_OK")
+
+bpy.data.objects.remove(preview_link, do_unlink=True)
+print("CHECK_5C_HOVER_PREVIEW_ENTER_LEAVE_CANCEL_RESTORE_OK")
+
+baked_curv = bpy.data.images.new("__OP_Bake_UnselectedDropTarget_CURVATURE", width=16, height=16)
+baked_ao = bpy.data.images.new("__OP_Bake_UnselectedDropTarget_AO", width=16, height=16)
+try:
+    worn_entry = next(e for e in native_ui.catalog() if e[0] == "Worn Brushed Steel" and e[1] == "SMART_RECIPE")
+    baked_state = native_ui._show_native_asset_drop_preview(drop_target, 0, worn_entry)
+    assert baked_state is not None, "Baked-map hover preview did not create material"
+    baked_nodes = baked_state["material"].node_tree.nodes
+    sampled_names = {
+        node.image.name for node in baked_nodes
+        if node.type == "TEX_IMAGE" and node.image is not None
+    }
+    assert baked_curv.name in sampled_names and baked_ao.name in sampled_names, sampled_names
+    assert not any(node.type == "AMBIENT_OCCLUSION" for node in baked_nodes), "Expected baked AO image to replace AO node"
+    native_ui._clear_native_asset_drop_preview(baked_state)
+    assert bpy.data.images.get(baked_curv.name) is not None and bpy.data.images.get(baked_ao.name) is not None
+finally:
+    for img in (baked_curv, baked_ao):
+        if bpy.data.images.get(img.name) is not None:
+            bpy.data.images.remove(img)
+print("CHECK_5D_BAKED_MAP_HOVER_PREVIEW_OK")
+
+drop_texture_set = native_ui._ensure_asset_drop_texture_set(scene, drop_target, 0)
+assert not drop_target.select_get(), "Asset drop must not select the target mesh"
+assert bpy.context.view_layer.objects.active == previous_active_object, "Asset drop must not replace Blender's active object"
+assert any(ref.object == drop_target and ref.slot_index == 0 for ref in drop_texture_set.assignments)
+with bpy.context.temp_override(
+    window=win, screen=win.screen, area=area, object=drop_target, active_object=drop_target
+):
+    dropped_material_result = bpy.ops.open_painter.native_asset(
+        "EXEC_DEFAULT", entry_key="Fine Wood", apply_now=True
+    )
+assert "FINISHED" in dropped_material_result
+assert scene.open_painter.texture_sets[scene.open_painter.active_texture_set].id == drop_texture_set.id
+assert len(drop_texture_set.layers) == 1 and drop_texture_set.layers[0].name == "Fine Wood"
+assert drop_texture_set.layers[0].type == "FILL"
+drop_set_index = next(i for i, item in enumerate(scene.open_painter.texture_sets) if item.id == drop_texture_set.id)
+importlib.import_module("bl_ext.user_default.open_painter.core.texture_set_manager").remove(scene, drop_set_index)
+original_texture_set_index = next(i for i, item in enumerate(scene.open_painter.texture_sets) if item.id == original_texture_set_id)
+scene.open_painter.active_texture_set = original_texture_set_index
+ts = scene.open_painter.texture_sets[original_texture_set_index]
+assert scene.open_painter.texture_sets[scene.open_painter.active_texture_set].id == original_texture_set_id
+bpy.data.objects.remove(drop_target, do_unlink=True)
+print("CHECK_5C_UNSELECTED_MESH_ASSET_DROP_TARGET_OK")
+
+# 5E. One-click Selected UV Island mask action on active layer
+assert scene.substance_painter_mode is True
+bpy.context.view_layer.objects.active = low
+low.select_set(True)
+if not len(ts.layers):
+    ls.add(ts, "FILL")
+uv_mask_before_ids = {m.id for m in ls.active(ts).masks}
+prev_mode = low.mode
+try:
+    if prev_mode != "EDIT":
+        bpy.ops.object.mode_set(mode="EDIT")
+    with bpy.context.temp_override(window=win, screen=win.screen, area=area, object=low, active_object=low):
+        uv_island_result = bpy.ops.paint.open_painter_mask_from_uv_islands("EXEC_DEFAULT")
+    assert "FINISHED" in uv_island_result, uv_island_result
+    active_uv_layer = ls.active(ts)
+    added_uv_masks = [m for m in active_uv_layer.masks if m.id not in uv_mask_before_ids]
+    assert len(added_uv_masks) == 1, len(added_uv_masks)
+    assert added_uv_masks[0].source == "MESH" and added_uv_masks[0].mesh.kind == "UV_ISLAND"
+    assert added_uv_masks[0].mesh.island == -1 and added_uv_masks[0].mesh.object == low
+    rm_idx = next(i for i, m in enumerate(active_uv_layer.masks) if m.id == added_uv_masks[0].id)
+    active_uv_layer.masks.remove(rm_idx)
+finally:
+    if low.mode != prev_mode:
+        bpy.ops.object.mode_set(mode=prev_mode)
+print("CHECK_5E_SELECTED_UV_ISLAND_MASK_OK")
 
 # 5D. Export every installed destination preset to disposable task-owned folders
 from pathlib import Path

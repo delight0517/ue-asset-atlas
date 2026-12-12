@@ -1,0 +1,9 @@
+Substance Painter stencil S parity baseline
+Captured before source/task-card edits.
+Canonical root: C:\Users\delig\Desktop\app dev\ue-asset-atlas
+Branch: main
+HEAD: b293900bfbf877886b58e2f43492018b339b1fb4
+Porcelain entries: 211
+Path inventory SHA-256: 9ed6829340d6daa7c6aa8188f985912f079b8e428f27e654737e97f5f2a56168
+
+Complete git status --porcelain=v1 --untracked-files=all captured at baseline:

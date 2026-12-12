@@ -1,15 +1,12 @@
 name: Build & Release Windows Installer
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to update (e.g. v1.0.0)'
-        required: false
-        default: 'v1.0.0'
+        description: 'New public release tag (for example v1.0.1)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -20,6 +17,53 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate release and push version commit
+        id: release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ("${{ github.ref_name }}" -ne "main") { throw "Releases must be dispatched from main." }
+          $tag = "${{ inputs.tag }}"
+          if ($tag -notmatch '^v([0-9]+)[.]([0-9]+)[.]([0-9]+)$') { throw "Release tag must use vMAJOR.MINOR.PATCH." }
+          $version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+          $refCheck = gh api "repos/delight0517/ue-asset-atlas/git/ref/tags/$tag" 2>&1
+          $refCode = $LASTEXITCODE
+          if ($refCode -eq 0) { throw "Tag $tag already exists; choose a new version." }
+          if (($refCheck | Out-String) -notmatch 'Not Found|HTTP 404') { throw "Could not safely verify that tag $tag is unused." }
+          $releaseCheck = gh api "repos/delight0517/ue-asset-atlas/releases/tags/$tag" 2>&1
+          $releaseCode = $LASTEXITCODE
+          if ($releaseCode -eq 0) { throw "Release $tag already exists; releases cannot be overwritten." }
+          if (($releaseCheck | Out-String) -notmatch 'Not Found|HTTP 404') { throw "Could not safely verify that release $tag is new." }
+          $manifestPath = "RustApp/Cargo.toml"
+          $manifest = Get-Content $manifestPath -Raw
+          $manifest = [regex]::Replace($manifest, '(?m)^version[ ]*=[ ]*"[^"]+"', ('version = "' + $version + '"'), 1)
+          Set-Content -Path $manifestPath -Value $manifest -NoNewline -Encoding utf8
+          $lockPath = "RustApp/Cargo.lock"
+          $lock = Get-Content $lockPath -Raw
+          $pattern = '(?s)(\[\[package\]\]\r?\nname = "ue_asset_atlas"\r?\nversion = )"[^"]+"'
+          $updated = [regex]::Replace($lock, $pattern, { param($m) $m.Groups[1].Value + '"' + $version + '"' }, 1)
+          if ($updated -eq $lock) { throw "Cargo.lock root package entry was not found." }
+          Set-Content -Path $lockPath -Value $updated -NoNewline -Encoding utf8
+          $uiPath = "website/dist/index.html"
+          $ui = Get-Content $uiPath -Raw
+          $ui = [regex]::Replace($ui, 'v[0-9]+[.][0-9]+[.][0-9]+', "v$version")
+          Set-Content -Path $uiPath -Value $ui -NoNewline -Encoding utf8
+          $installerPath = "Installer/Install-UEAssetAtlas.ps1"
+          $installer = Get-Content $installerPath -Raw
+          $installer = [regex]::Replace($installer, "(-Name 'DisplayVersion' -Value ')[^']+'", { param($m) $m.Groups[1].Value + $version + "'" }, 1)
+          Set-Content -Path $installerPath -Value $installer -NoNewline -Encoding utf8
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- RustApp/Cargo.toml RustApp/Cargo.lock website/dist/index.html Installer/Install-UEAssetAtlas.ps1
+          git commit -m "chore(release): $tag"
+          if ($LASTEXITCODE -ne 0) { throw "Could not create the version commit." }
+          git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { throw "Could not push the version commit to main." }
+          $commit = git rev-parse HEAD
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+          "ATLAS_RELEASE_TAG=$tag" >> $env:GITHUB_ENV
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -38,14 +82,15 @@ jobs:
       - name: Build & Package Installer
         shell: pwsh
         run: |
-          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } elseif ("${{ github.ref_name }}" -like "v*") { "${{ github.ref_name }}" } else { "v1.0.0" }
-          .\Tools\release_installer.ps1 -Tag $tag -SkipUpload
-          $dist = Get-ChildItem "$env:TEMP\ue_atlas_dist_*" | Select-Object -First 1
-          New-Item -ItemType Directory -Force -Path "$PWD\release_dist" | Out-Null
-          Copy-Item -Force "$($dist.FullName)\*" "$PWD\release_dist\"
+          .\Tools\release_installer.ps1 -Tag $env:ATLAS_RELEASE_TAG -OutputDirectory "$PWD\release_dist" -SkipUpload
 
-      - name: Upload to GitHub Release
+      - name: Publish new public GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag || (startsWith(github.ref_name, 'v') && github.ref_name) || 'v1.0.0' }}
+          tag_name: ${{ inputs.tag }}
+          target_commitish: ${{ steps.release.outputs.commit }}
+          name: UE Asset Atlas ${{ inputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: true
           files: release_dist/*

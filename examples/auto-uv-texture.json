@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "workflow": "atlas.texture_guided_auto_uv",
+  "description": "Apply a supplied base-color image to one selected Blender mesh, create a new UV map and preserve existing UVs.",
+  "request": {
+    "object_name": "Hero_Body",
+    "image_path": "C:/Project/Textures/hero_basecolor.png",
+    "method": "AUTO",
+    "angle_limit_degrees": 66,
+    "margin_pixels": 8,
+    "assign_material": true
+  },
+  "method_options": {
+    "AUTO": "Angle Based when edge seams exist; otherwise Blender Smart UV Project.",
+    "SMART": "Blender Smart UV Project; adjustable angle threshold.",
+    "ANGLE": "Angle Based unwrap; best when authored seams are present.",
+    "CONFORMAL": "Conformal unwrap; best when authored seams are present."
+  },
+  "result_checks": [
+    "New AtlasUV map exists.",
+    "Existing UV layers remain.",
+    "All coordinates lie inside the 0-1 image tile.",
+    "Image dimensions and requested pixel margin are reported.",
+    "Active material is copied before the supplied image replaces its Base Color connection."
+  ],
+  "limitations": [
+    "No automatic Mixamo/Roblox retargeting or semantic logo placement.",
+    "Review UV islands before publishing."
+  ]
+}

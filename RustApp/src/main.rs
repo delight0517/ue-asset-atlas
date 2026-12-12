@@ -1,14 +1,15 @@
 #![windows_subsystem = "windows"]
 
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
 use tao::window::WindowBuilder;
@@ -16,12 +17,49 @@ use wry::WebViewBuilder;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const PORT: u16 = 4178;
+const ROBLOX_BRIDGE_PORT: u16 = 28860;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const GITHUB_LATEST_API: &str = "https://api.github.com/repos/delight0517/ue-asset-atlas/releases/latest";
+
+struct RobloxBridgeState {
+    queue: VecDeque<String>,
+    results: HashMap<String, (String, Instant)>,
+    last_poll_at: Option<Instant>,
+    place_name: String,
+    hub_listening: bool,
+}
+
+impl RobloxBridgeState {
+    fn new() -> Self {
+        Self {
+            queue: VecDeque::new(),
+            results: HashMap::new(),
+            last_poll_at: None,
+            place_name: String::new(),
+            hub_listening: false,
+        }
+    }
+
+    fn status_json(&self, plugin_installed: bool) -> String {
+        let age_opt = self.last_poll_at.map(|t| t.elapsed().as_secs_f64());
+        let studio_connected = age_opt.map(|a| a < 5.0).unwrap_or(false);
+        let age_json = match age_opt {
+            Some(a) => format!("{a:.2}"),
+            None => "null".to_string(),
+        };
+        format!(
+            "{{\"ok\":true,\"hub\":\"ue_asset_atlas\",\"http_listening\":{},\"port\":{ROBLOX_BRIDGE_PORT},\"studio_connected\":{studio_connected},\"last_poll_age_sec\":{age_json},\"place\":\"{}\",\"pending_commands\":{},\"plugin_installed\":{plugin_installed}}}",
+            self.hub_listening,
+            json_escape(&self.place_name),
+            self.queue.len()
+        )
+    }
+}
 
 struct AppState {
     repo_root: PathBuf,
     ocean_proc: Option<Child>,
+    roblox: Arc<Mutex<RobloxBridgeState>>,
 }
 
 fn find_repo_root() -> PathBuf {
@@ -63,6 +101,241 @@ fn json_escape(s: &str) -> String {
         }
     }
     out
+}
+
+fn extract_json_string_field(json_text: &str, key: &str) -> Option<String> {
+    let bytes = json_text.as_bytes();
+    let needle = format!("\"{key}\"");
+    let mut idx = 0;
+    while idx < bytes.len() {
+        let rel = json_text[idx..].find(&needle)?;
+        let pos = idx + rel;
+        let mut cursor = pos + needle.len();
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] != b':' {
+            idx = pos + needle.len();
+            continue;
+        }
+        cursor += 1;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] != b'"' {
+            idx = pos + needle.len();
+            continue;
+        }
+        cursor += 1;
+        let mut out = String::new();
+        while cursor < bytes.len() {
+            let b = bytes[cursor];
+            if b == b'\\' && cursor + 1 < bytes.len() {
+                out.push(bytes[cursor + 1] as char);
+                cursor += 2;
+                continue;
+            }
+            if b == b'"' {
+                return Some(out);
+            }
+            out.push(b as char);
+            cursor += 1;
+        }
+        return None;
+    }
+    None
+}
+
+fn roblox_plugin_installed() -> bool {
+    let Ok(local_app) = std::env::var("LOCALAPPDATA") else {
+        return false;
+    };
+    PathBuf::from(local_app)
+        .join("Roblox")
+        .join("Plugins")
+        .join("BlenderRobloxMCPBridge.lua")
+        .is_file()
+}
+
+fn sync_roblox_plugin(repo_root: &Path) {
+    let Ok(local_app) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+    let src = repo_root
+        .join("Tools")
+        .join("game_engine_mcp")
+        .join("roblox_plugin")
+        .join("BlenderRobloxMCPBridge.lua");
+    if !src.is_file() {
+        return;
+    }
+    let dst_dir = PathBuf::from(local_app).join("Roblox").join("Plugins");
+    let dst = dst_dir.join("BlenderRobloxMCPBridge.lua");
+    if file_needs_sync(&src, &dst) {
+        let _ = fs::create_dir_all(&dst_dir);
+        let _ = fs::copy(&src, &dst);
+    }
+}
+
+fn fetch_external_roblox_hub_status() -> Option<String> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], ROBLOX_BRIDGE_PORT));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(400)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    stream
+        .write_all(b"GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .ok()?;
+    let mut buf = Vec::new();
+    let _ = stream.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    let (_, body) = text.split_once("\r\n\r\n")?;
+    let trimmed = body.trim();
+    if trimmed.starts_with('{') {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn handle_roblox_bridge_client(mut stream: TcpStream, roblox_state: Arc<Mutex<RobloxBridgeState>>) {
+    let (req, req_body) = match read_http_request(&mut stream) {
+        Some(v) => v,
+        None => return,
+    };
+    let first_line = req.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let _method = parts.next().unwrap_or("GET");
+    let raw_target = parts.next().unwrap_or("/");
+    let (path_only, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
+
+    if path_only == "/poll" {
+        let place = query_param(query, "place");
+        let cmd_json = {
+            let mut st = roblox_state.lock().unwrap();
+            st.last_poll_at = Some(Instant::now());
+            if !place.is_empty() {
+                st.place_name = place;
+            }
+            st.queue.pop_front()
+        };
+        let body = cmd_json.unwrap_or_else(|| "null".to_string());
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/result" {
+        let body_str = String::from_utf8_lossy(&req_body).into_owned();
+        if let Some(cmd_id) = extract_json_string_field(&body_str, "id") {
+            if !cmd_id.is_empty() {
+                let mut st = roblox_state.lock().unwrap();
+                let now = Instant::now();
+                st.results.retain(|_, (_, ts)| now.duration_since(*ts) < Duration::from_secs(120));
+                st.results.insert(cmd_id, (body_str, now));
+            }
+        }
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", b"{\"ok\":true}");
+        return;
+    }
+
+    if path_only == "/status" {
+        let plugin_ok = roblox_plugin_installed();
+        let body = roblox_state.lock().unwrap().status_json(plugin_ok);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/dispatch" {
+        let body_str = String::from_utf8_lossy(&req_body).into_owned();
+        let cmd_id = match extract_json_string_field(&body_str, "id") {
+            Some(id) if !id.is_empty() => id,
+            _ => {
+                write_http(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    b"{\"ok\":false,\"error\":\"Missing command id\"}",
+                );
+                return;
+            }
+        };
+        let wait_ms = query_param(query, "wait_ms")
+            .parse::<u64>()
+            .unwrap_or(8000)
+            .clamp(500, 30_000);
+        {
+            let mut st = roblox_state.lock().unwrap();
+            st.queue.push_back(body_str);
+        }
+        let deadline = Instant::now() + Duration::from_millis(wait_ms);
+        while Instant::now() < deadline {
+            if let Some((result_json, _)) = roblox_state.lock().unwrap().results.remove(&cmd_id) {
+                write_http(
+                    &mut stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    result_json.as_bytes(),
+                );
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        write_http(
+            &mut stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            b"{\"ok\":false,\"queued\":true,\"hub\":\"ue_asset_atlas\",\"note\":\"Roblox Studio plugin did not reply within timeout (ensure Studio is open with Blender MCP Bridge enabled).\"}",
+        );
+        return;
+    }
+
+    write_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found");
+}
+
+fn request_roblox_bridge_handover() {
+    let addr = SocketAddr::from(([127, 0, 0, 1], ROBLOX_BRIDGE_PORT));
+    if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+        let _ = stream.write_all(
+            b"POST /handover HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        let _ = stream.flush();
+        let mut buf = [0u8; 256];
+        let _ = stream.read(&mut buf);
+    }
+}
+
+fn spawn_roblox_bridge_hub(repo_root: PathBuf, roblox_state: Arc<Mutex<RobloxBridgeState>>) {
+    thread::spawn(move || {
+        sync_roblox_plugin(&repo_root);
+        loop {
+            match TcpListener::bind(("127.0.0.1", ROBLOX_BRIDGE_PORT)) {
+                Ok(listener) => {
+                    roblox_state.lock().unwrap().hub_listening = true;
+                    for stream in listener.incoming().flatten() {
+                        let st = Arc::clone(&roblox_state);
+                        thread::spawn(move || handle_roblox_bridge_client(stream, st));
+                    }
+                    roblox_state.lock().unwrap().hub_listening = false;
+                }
+                Err(_) => {
+                    roblox_state.lock().unwrap().hub_listening = false;
+                    request_roblox_bridge_handover();
+                    thread::sleep(Duration::from_millis(300));
+                    if let Ok(listener) = TcpListener::bind(("127.0.0.1", ROBLOX_BRIDGE_PORT)) {
+                        roblox_state.lock().unwrap().hub_listening = true;
+                        for stream in listener.incoming().flatten() {
+                            let st = Arc::clone(&roblox_state);
+                            thread::spawn(move || handle_roblox_bridge_client(stream, st));
+                        }
+                        roblox_state.lock().unwrap().hub_listening = false;
+                        continue;
+                    }
+                    thread::sleep(Duration::from_secs(2));
+                }
+            }
+        }
+    });
 }
 
 fn write_http(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
@@ -139,14 +412,22 @@ fn run_install_plugins(repo_root: &Path, plugins_csv: &str) -> (bool, String) {
         .stderr(Stdio::piped())
         .output()
     {
-        Ok(out) if out.status.success() => (
-            true,
-            if clean_plugins.is_empty() || clean_plugins == "all" {
-                "전체 Blender & Substance Painter 플러그인 설치·활성화 완료!".to_string()
+        Ok(out) if out.status.success() => {
+            let stdout_str = String::from_utf8_lossy(&out.stdout);
+            let live_note = if stdout_str.contains("BLENDER_RUNNING_LIVE_HOT_RELOAD") {
+                " (실행 중인 Blender는 닫지 않고 라이브 핫 리로드로 즉시 반영됩니다)"
             } else {
-                format!("선택한 플러그인 설치·활성화 완료: {clean_plugins}")
-            },
-        ),
+                ""
+            };
+            (
+                true,
+                if clean_plugins.is_empty() || clean_plugins == "all" {
+                    format!("전체 Blender & Substance Painter 플러그인 설치·활성화 완료!{live_note}")
+                } else {
+                    format!("선택한 플러그인 설치·활성화 완료: {clean_plugins}{live_note}")
+                },
+            )
+        }
         Ok(out) => {
             let err = String::from_utf8_lossy(&out.stderr);
             (false, format!("설치 오류: {}", err.trim()))
@@ -370,6 +651,63 @@ fn run_blender_profile_script(repo_root: &Path, args: &[&str]) -> String {
     }
 }
 
+fn is_atlas_release_tag(tag: &str) -> bool {
+    let Some(version) = tag.strip_prefix('v') else { return false; };
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|part| {
+        !part.is_empty()
+            && part.bytes().all(|byte| byte.is_ascii_digit())
+            && part.parse::<u64>().is_ok()
+            && (*part == "0" || !part.starts_with('0'))
+    })
+}
+
+fn run_atlas_release_control(repo_root: &Path, action: &str, expected_tag: Option<&str>) -> String {
+    if !matches!(action, "Preflight" | "Publish" | "Status") {
+        return "{\"ok\":false,\"message\":\"지원하지 않는 릴리스 작업입니다.\"}".to_string();
+    }
+    let script = repo_root.join("Tools").join("atlas_release_control.ps1");
+    if !script.is_file() {
+        return "{\"ok\":false,\"message\":\"Atlas 릴리스 도구를 찾을 수 없습니다.\"}".to_string();
+    }
+    let ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    match Command::new(ps_exe)
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .arg("-Action")
+        .arg(action)
+        .args(expected_tag.map(|tag| vec!["-ExpectedTag", tag]).unwrap_or_default())
+        .current_dir(repo_root)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+    {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if stdout.starts_with('{') {
+                stdout
+            } else {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let detail = if !stderr.is_empty() { stderr } else { stdout };
+                format!("{{\"ok\":false,\"message\":\"{}\"}}", json_escape(&detail))
+            }
+        }
+        Err(e) => format!("{{\"ok\":false,\"message\":\"릴리스 도구 실행 실패: {}\"}}", json_escape(&e.to_string())),
+    }
+}
+
+fn has_local_release_origin(request: &str) -> bool {
+    request.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        if key.trim().eq_ignore_ascii_case("origin") {
+            Some(matches!(value.trim(), "http://127.0.0.1:4178" | "http://localhost:4178"))
+        } else {
+            None
+        }
+    }).unwrap_or(false)
+}
+
 fn read_http_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let mut raw = Vec::with_capacity(8192);
     let mut chunk = [0u8; 8192];
@@ -417,8 +755,24 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
         None => return,
     };
     let first_line = req.lines().next().unwrap_or("");
+    let method = first_line.split_whitespace().next().unwrap_or("");
     let raw_target = first_line.split_whitespace().nth(1).unwrap_or("/");
     let (path_only, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
+
+    if path_only == "/__api/roblox_bridge_status" {
+        let rbx = Arc::clone(&state.lock().unwrap().roblox);
+        let (listening, local_json) = {
+            let guard = rbx.lock().unwrap();
+            (guard.hub_listening, guard.status_json(roblox_plugin_installed()))
+        };
+        let body = if listening {
+            local_json
+        } else {
+            fetch_external_roblox_hub_status().unwrap_or(local_json)
+        };
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
 
     if path_only == "/__api/blender_profile/scan" {
         let root = state.lock().unwrap().repo_root.clone();
@@ -580,6 +934,34 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
         return;
     }
 
+    if path_only == "/__api/release_preflight" || path_only == "/__api/release_status" {
+        if method != "GET" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"GET 요청만 허용됩니다.\"}");
+            return;
+        }
+        let action = if path_only.ends_with("_status") { "Status" } else { "Preflight" };
+        let root = state.lock().unwrap().repo_root.clone();
+        let body = run_atlas_release_control(&root, action, None);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/publish_release" {
+        if method != "POST" || !has_local_release_origin(&req) {
+            write_http(&mut stream, "403 Forbidden", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"Atlas 앱 안에서만 공개 요청을 시작할 수 있습니다.\"}");
+            return;
+        }
+        let expected_tag = String::from_utf8_lossy(&req_body).trim().to_string();
+        if !is_atlas_release_tag(&expected_tag) {
+            write_http(&mut stream, "400 Bad Request", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"버전 확인 값이 올바르지 않습니다. 먼저 공개 준비를 다시 확인하세요.\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body = run_atlas_release_control(&root, "Publish", Some(&expected_tag));
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
     if path_only == "/__api/check_update" {
         let force = query.contains("force=1") || query.contains("force=true");
         let body = check_github_update(force);
@@ -606,6 +988,28 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
         }
         let pending = marker.is_file();
         let body = format!("{{\"pending\":{pending}}}");
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/sync_bridges" {
+        let repo_root = state.lock().unwrap().repo_root.clone();
+        let (ok, msg) = run_install_plugins(&repo_root, "all");
+        let body = format!("{{\"ok\":{ok},\"message\":\"{}\"}}", json_escape(&msg));
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/auto_update_setting" {
+        if query.contains("enabled=1") || query.contains("enabled=true") {
+            set_auto_update_enabled(true);
+            let repo_root = state.lock().unwrap().repo_root.clone();
+            spawn_blender_bridge_self_heal(repo_root);
+        } else if query.contains("enabled=0") || query.contains("enabled=false") {
+            set_auto_update_enabled(false);
+        }
+        let enabled = is_auto_update_enabled();
+        let body = format!("{{\"ok\":true,\"auto_update\":{enabled}}}");
         write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
         return;
     }
@@ -678,91 +1082,217 @@ fn run_uv_mask_bake(job_path: &str) -> i32 {
                     })
                     .collect()
             } else {
-                vec![0u8; pixel_count]
+                vec![0; pixel_count]
             }
         } else {
-            vec![0u8; pixel_count]
+            vec![0; pixel_count]
         }
     } else {
-        vec![0u8; pixel_count]
+        vec![0; pixel_count]
     };
 
-    let fill_val: u8 = if mode == "SUB_BLACK" { 0 } else { 1 };
+    let mut tri_mask = vec![0u8; pixel_count];
     let wf = width as f32;
     let hf = height as f32;
-    let wi = width as i32;
-    let hi = height as i32;
-
-    let mut tri_mask = vec![0u8; pixel_count];
     for t in &tris {
-        let (x0, y0, x1, y1, x2, y2) = (t[0] * wf, t[1] * hf, t[2] * wf, t[3] * hf, t[4] * wf, t[5] * hf);
-        let min_x = x0.min(x1).min(x2).floor().max(0.0) as i32;
-        let max_x = x0.max(x1).max(x2).ceil().min(wf - 1.0) as i32;
-        let min_y = y0.min(y1).min(y2).floor().max(0.0) as i32;
-        let max_y = y0.max(y1).max(y2).ceil().min(hf - 1.0) as i32;
-        let denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
-        if denom.abs() < 1e-8 {
+        let ax = t[0] * wf;
+        let ay = (1.0 - t[1]) * hf;
+        let bx = t[2] * wf;
+        let by = (1.0 - t[3]) * hf;
+        let cx = t[4] * wf;
+        let cy = (1.0 - t[5]) * hf;
+
+        let min_x = ax.min(bx).min(cx).floor().max(0.0) as usize;
+        let max_x = ax.max(bx).max(cx).ceil().min(wf - 1.0) as usize;
+        let min_y = ay.min(by).min(cy).floor().max(0.0) as usize;
+        let max_y = ay.max(by).max(cy).ceil().min(hf - 1.0) as usize;
+
+        let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        if area.abs() < 1e-6 {
             continue;
         }
-        let inv_d = 1.0 / denom;
+        let inv_area = 1.0 / area;
+
         for py in min_y..=max_y {
-            let cy = py as f32 + 0.5;
+            let ppy = py as f32 + 0.5;
             for px in min_x..=max_x {
-                let cx = px as f32 + 0.5;
-                let w0 = ((y1 - y2) * (cx - x2) + (x2 - x1) * (cy - y2)) * inv_d;
-                let w1 = ((y2 - y0) * (cx - x2) + (x0 - x2) * (cy - y2)) * inv_d;
+                let ppx = px as f32 + 0.5;
+                let w0 = ((bx - ppx) * (cy - ppy) - (by - ppy) * (cx - ppx)) * inv_area;
+                let w1 = ((cx - ppx) * (ay - ppy) - (cy - ppy) * (ax - ppx)) * inv_area;
                 let w2 = 1.0 - w0 - w1;
                 if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
-                    tri_mask[(py as usize) * width + (px as usize)] = 1;
+                    tri_mask[py * width + px] = 1;
                 }
             }
         }
     }
 
-    // Apply UV island dilation padding (anti-seam bleeding)
-    if pad_px > 0 && mode != "SUB_BLACK" {
-        let mut dilated = tri_mask.clone();
-        for py in 0..hi {
-            for px in 0..wi {
-                if tri_mask[(py as usize) * width + (px as usize)] == 1 {
-                    for dy in -pad_px..=pad_px {
-                        let ny = py + dy;
-                        if ny < 0 || ny >= hi { continue; }
-                        for dx in -pad_px..=pad_px {
-                            let nx = px + dx;
-                            if nx < 0 || nx >= wi { continue; }
-                            dilated[(ny as usize) * width + (nx as usize)] = 1;
+    if pad_px > 0 {
+        let mut padded = tri_mask.clone();
+        for _ in 0..pad_px {
+            let prev = padded.clone();
+            for y in 0..height {
+                for x in 0..width {
+                    let idx = y * width + x;
+                    if prev[idx] == 1 {
+                        continue;
+                    }
+                    let mut hit = false;
+                    for dy in -1i32..=1 {
+                        for dx in -1i32..=1 {
+                            let nx = x as i32 + dx;
+                            let ny = y as i32 + dy;
+                            if nx >= 0 && ny >= 0 && (nx as usize) < width && (ny as usize) < height {
+                                if prev[(ny as usize) * width + (nx as usize)] == 1 {
+                                    hit = true;
+                                    break;
+                                }
+                            }
                         }
+                        if hit {
+                            break;
+                        }
+                    }
+                    if hit {
+                        padded[idx] = 1;
                     }
                 }
             }
         }
-        tri_mask = dilated;
+        tri_mask = padded;
     }
 
-    for i in 0..pixel_count {
-        if tri_mask[i] == 1 {
-            mask[i] = fill_val;
+    match mode.as_str() {
+        "ADD_WHITE" => {
+            for i in 0..pixel_count {
+                if tri_mask[i] == 1 {
+                    mask[i] = 1;
+                }
+            }
+        }
+        "SUB_BLACK" => {
+            for i in 0..pixel_count {
+                if tri_mask[i] == 1 {
+                    mask[i] = 0;
+                }
+            }
+        }
+        _ => {
+            mask = tri_mask;
         }
     }
 
-    let mut out_bytes = Vec::with_capacity(pixel_count * 16);
-    let one = 1.0f32.to_le_bytes();
-    let zero = 0.0f32.to_le_bytes();
-    for &m in &mask {
-        let v = if m == 1 { one } else { zero };
-        out_bytes.extend_from_slice(&v);
-        out_bytes.extend_from_slice(&v);
-        out_bytes.extend_from_slice(&v);
-        out_bytes.extend_from_slice(&one);
+    let mut out_bytes = vec![0u8; pixel_count * 16];
+    let white_px: [u8; 16] = [
+        0x00, 0x00, 0x80, 0x3F,
+        0x00, 0x00, 0x80, 0x3F,
+        0x00, 0x00, 0x80, 0x3F,
+        0x00, 0x00, 0x80, 0x3F,
+    ];
+    let black_px: [u8; 16] = [
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x80, 0x3F,
+    ];
+    for (i, &m) in mask.iter().enumerate() {
+        let src = if m == 1 { &white_px } else { &black_px };
+        out_bytes[i * 16..(i + 1) * 16].copy_from_slice(src);
     }
 
     if let Err(e) = fs::write(&out_path, &out_bytes) {
         eprintln!("Failed to write mask output: {e}");
         return 1;
     }
-    println!("UV_MASK_BAKED_OK tris={} px={}", tris.len(), pixel_count);
     0
+}
+
+fn auto_update_settings_path() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    base.join("UEAssetAtlas").join("auto_update.json")
+}
+
+fn is_auto_update_enabled() -> bool {
+    let p = auto_update_settings_path();
+    if let Ok(txt) = fs::read_to_string(&p) {
+        if txt.contains("\"enabled\":false") || txt.contains("\"enabled\": false") {
+            return false;
+        }
+    }
+    true
+}
+
+fn set_auto_update_enabled(enabled: bool) {
+    let p = auto_update_settings_path();
+    if let Some(parent) = p.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&p, format!("{{\"enabled\":{enabled}}}"));
+}
+
+fn file_needs_sync(src: &Path, dst: &Path) -> bool {
+    if !src.is_file() {
+        return false;
+    }
+    if !dst.is_file() {
+        return true;
+    }
+    let (Ok(sm), Ok(dm)) = (fs::metadata(src), fs::metadata(dst)) else {
+        return true;
+    };
+    if sm.len() != dm.len() {
+        return true;
+    }
+    if let (Ok(st), Ok(dt)) = (sm.modified(), dm.modified()) {
+        return st > dt;
+    }
+    false
+}
+
+fn spawn_blender_bridge_self_heal(repo_root: PathBuf) {
+    thread::spawn(move || {
+        let appdata = match std::env::var("APPDATA") {
+            Ok(v) if !v.is_empty() => PathBuf::from(v),
+            _ => return,
+        };
+        let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+        let blender_pf = PathBuf::from(pf).join("Blender Foundation");
+        let src_blender = repo_root.join("Integrations").join("Blender");
+        let src_sp_mode = src_blender.join("substance_painter_mode.py");
+        let src_mcp = src_blender.join("blender_game_mcp_bridge.py");
+        let src_export = src_blender.join("substance_painter_export.py");
+
+        let mut needs_sync = false;
+        if let Ok(entries) = fs::read_dir(&blender_pf) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if let Some(ver) = name.strip_prefix("Blender ") {
+                    let ver_dir = appdata.join("Blender Foundation").join("Blender").join(ver);
+                    let addons_dir = ver_dir.join("scripts").join("addons");
+                    let sp_mode = addons_dir.join("substance_painter_mode.py");
+                    let mcp_bridge = addons_dir.join("blender_game_mcp_bridge.py");
+                    let sp_export = addons_dir.join("substance_painter_export.py");
+                    let bootstrap = ver_dir.join("scripts").join("startup").join("ue_atlas_auto_bootstrap.py");
+                    let watch_missing = fs::read_to_string(&bootstrap)
+                        .map(|s| !s.contains("_ue_atlas_watch_hot_reload"))
+                        .unwrap_or(true);
+                    if file_needs_sync(&src_sp_mode, &sp_mode)
+                        || file_needs_sync(&src_mcp, &mcp_bridge)
+                        || file_needs_sync(&src_export, &sp_export)
+                        || watch_missing
+                    {
+                        needs_sync = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if needs_sync || is_auto_update_enabled() {
+            let _ = run_install_plugins(&repo_root, "all");
+        }
+    });
 }
 
 fn main() {
@@ -773,9 +1303,13 @@ fn main() {
     }
 
     let repo_root = find_repo_root();
+    let roblox_state = Arc::new(Mutex::new(RobloxBridgeState::new()));
+    spawn_roblox_bridge_hub(repo_root.clone(), Arc::clone(&roblox_state));
+    spawn_blender_bridge_self_heal(repo_root.clone());
     let state = Arc::new(Mutex::new(AppState {
         repo_root: repo_root.clone(),
         ocean_proc: None,
+        roblox: Arc::clone(&roblox_state),
     }));
 
     // Start built-in Rust HTTP + API server
@@ -818,3 +1352,6 @@ fn main() {
         }
     });
 }
+
+
+

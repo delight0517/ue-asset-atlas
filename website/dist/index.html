@@ -31,6 +31,16 @@
         <h1>Shared 3D work.<br><span>One place to find it.</span></h1>
         <p class="hero-lede">A lightweight Unreal archive that keeps models, source files, materials, and next steps connected—without scattering copies across projects.</p>
         <div class="hero-actions"><a id="download-installer-btn" class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-Setup-v1.0.0.exe">⬇️ Windows 인스톨러 다운로드 (.exe)</a><button id="launch-ocean-btn" class="button button-primary" type="button" hidden>🌊 Unreal Ocean 실행 (경량)</button><a class="button button-quiet" href="#tutorial">📖 튜토리얼 보기 <span aria-hidden="true">↓</span></a><button id="check-update-btn" class="button button-quiet" type="button" hidden>🔄 업데이트 확인 (v1.0.0)</button><label id="auto-update-label" hidden style="display:inline-flex;align-items:center;gap:5px;padding:7px 10px;border-radius:10px;background:rgba(24,21,18,0.75);border:1px solid rgba(212,136,78,0.4);font-size:12.5px;cursor:pointer;"><input id="auto-update-toggle" type="checkbox"> 자동 업데이트</label><select id="update-plugin-mode" hidden style="padding:8px 10px;border-radius:10px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.45);font-size:13px;"><option value="all">업데이트 시: 신규 포함 전부 자동 ON</option><option value="selective">업데이트 시: 신규 플러그인 선택 ON</option></select><button id="apply-update-btn" class="button button-primary" type="button" hidden>⬇️ 새 버전 받기</button></div>
+      <section id="atlas-release-panel" hidden aria-label="Atlas version publishing" style="margin:12px 0;padding:12px;border-radius:12px;background:rgba(24,21,18,.86);border:1px solid rgba(212,136,78,.45);">
+        <strong>Atlas 새 버전 공개 · delight0517</strong>
+        <p style="margin:6px 0;font-size:13px;opacity:.86;">GitHub main의 검토·push된 버전을 새 공개 릴리스로 빌드합니다. 인증 정보는 앱에 저장하지 않습니다.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="atlas-release-publish-btn" class="button button-primary" type="button">새 버전 공개 준비 확인</button>
+          <button id="atlas-release-status-btn" class="button button-quiet" type="button">공개 상태 확인</button>
+          <a id="atlas-release-actions-link" class="button button-quiet" href="https://github.com/delight0517/ue-asset-atlas/actions/workflows/release-installer.yml" target="_blank" rel="noreferrer" hidden>GitHub 작업 보기 ↗</a>
+        </div>
+        <div id="atlas-release-status" role="status" aria-live="polite" style="margin-top:8px;font-size:13px;"></div>
+      </section>
         <div class="hero-facts"><span><b>UE 5.8</b> current target</span><span><b>Local first</b> project data</span><span><b>MIT</b> source license</span></div>
       </div>
       <div class="hero-demo" aria-label="Interactive 3D preview of a shared asset archive">
@@ -55,7 +65,7 @@
         <p>복잡한 설정 없이, 블렌더에서 모델 선택 → 섭페 색칠 → 블렌더로 바로 가져오기 → Seam/UV 자동 재정렬까지 4단계로 끝납니다.</p>
       </div>
       <div class="setup-grid">
-        <article class="setup-step">
+        <article id="step01-plugin-manager" class="setup-step">
           <span>01</span>
           <h3>최초 1회 플러그인 연결 · Plugin Manager</h3>
           <p>원하는 Blender 애드온만 골라서 설치·활성화하거나 전체를 한 번에 설치할 수 있습니다.</p>
@@ -70,6 +80,9 @@
             <label><input type="checkbox" value="blend_drop_importer" checked> .blend 드래그 앤 드롭 폴더 임포트</label>
             <label><input type="checkbox" value="auto_uv_texture_preview" checked> UV Editor 선택 오브젝트 텍스처 자동 표시</label>
             <label><input type="checkbox" value="select_holes_4key" checked> Edit Mode 4키 구멍(Hole) 선택 (3ds Max Border)</label>
+            <label><input type="checkbox" value="z0_floor_scale" checked> 📐 Z=0 바닥 고정 스케일 (개별 · 통합 그룹)</label>
+            <label><input type="checkbox" value="solid_ghost_zone" checked> 👻 Solid View 반투명 + 클릭 잠금 공간 존 (Ghost Zone)</label>
+            <label><input type="checkbox" value="collection_instance_offset" checked> 📌 1클릭 컬렉션 Instance Offset 지정 (원본 이동 없음)</label>
             <label><input type="checkbox" value="substance_painter_mode" checked> 🎨 블렌더 섭페 모드 (스마트 마스크·레이어·원클릭 진입)</label>
             <label><input type="checkbox" value="principled_baker" checked> 🔥 Principled Baker (오픈소스 PBR 일괄 베이킹)</label>
             <label><input type="checkbox" value="ucupaint" checked> UCupaint (섭페식 PBR 레이어·마스크)</label>
@@ -80,46 +93,64 @@
           </div>
           <small id="install-dcc-status" style="display:block;margin-top:8px;opacity:0.9;"></small>
         </article>
-        <article class="setup-step">
+        <article id="step02-send-painter" class="setup-step">
           <span>02</span>
           <h3>블렌더 → 섭페 · Send to Painter</h3>
           <p>블렌더에서 오브젝트 선택 후 <b>N 키 &gt; Seam &amp; Painter</b> 탭의 <b>Send to Painter</b>를 누르세요.<br><small style="opacity:0.78;">EN: Select a mesh in Blender, open N-panel &gt; Seam &amp; Painter &gt; Send to Painter (or File &gt; Export).</small></p>
           <code>Ctrl + Alt + Shift + E</code>
         </article>
-        <article class="setup-step">
+        <article id="step03-import-drop" class="setup-step">
           <span>03</span>
           <h3>섭페 → 블렌더 · Import &amp; Drop</h3>
           <p>섭페 <b>File &gt; Export to Blender (Add Object)</b>를 누르면 <b>&lt;이름&gt;_SP</b>로 추가되며, PNG/.spp를 블렌더 화면에 <b>드래그 앤 드롭</b>해도 즉시 적용됩니다.<br><small style="opacity:0.78;">EN: In Painter use File &gt; Export to Blender, or drag &amp; drop PNG/.spp onto the Blender viewport.</small></p>
           <code>Ctrl + Alt + Shift + I</code>
         </article>
-        <article class="setup-step">
+        <article id="step04-seam-autobake" class="setup-step">
           <span>04</span>
           <h3>Seam 수정 &amp; 자동 리베이킹 · Auto-Bake</h3>
           <p><b>Tab (Edit Mode)</b>에서 Seam 수정 후 <b>Re-Unwrap &amp; Auto-Bake</b>를 누르면 기존 텍스처가 새 UV에 맞춰 자동 구워집니다. (취소: <b>Ctrl+Z</b>)<br><small style="opacity:0.78;">EN: Edit seams in Tab, click Re-Unwrap &amp; Auto-Bake to transfer textures to the new UV (1-step Ctrl+Z undo).</small></p>
           <code>Ctrl + Alt + Shift + U</code>
         </article>
-        <article class="setup-step">
+        <article id="step05-ctrl-t-cage" class="setup-step">
           <span>05</span>
           <h3>포토샵 Ctrl+T 케이지 · 4변 G/S/R 변형</h3>
           <p>Edit Mode에서 <b>Ctrl+Alt+Shift+T</b>를 누르면 4변·4모서리 케이지가 뜹니다. (처음부터 마우스를 따라 움직이지 않음!)<br>변/모서리를 <b>클릭·드래그</b>하거나 선택 후 <b>G(이동) · S(크기) · R(회전) + X/Y/숫자</b>로 정교하게 조절하고 <b>Enter</b>로 확정!<br><small style="opacity:0.78;">EN: Press Ctrl+Alt+Shift+T for 4-edge/corner Cage. Click &amp; drag any edge/corner, or press G/S/R (+X/Y/numbers). V/X/Y/Z switches plane; Enter confirms.</small></p>
           <code>Click Edge/Corner · G/S/R · V/X/Y/Z</code>
         </article>
-        <article class="setup-step">
+        <article id="step06-group-outline" class="setup-step">
           <span>06</span>
           <h3>같은 텍스처 아웃라인 · Group Outlines</h3>
           <p>같은 텍스처를 쓰는 오브젝트끼리 3D 화면에 같은 색 아웃라인이 표시됩니다. <b>Send Texture Group to Painter</b>로 한꺼번에 내보내세요.<br><small style="opacity:0.78;">EN: Meshes sharing a texture show matching colored outlines. Click Send Texture Group to Painter to export together.</small></p>
           <code>Seam &amp; Painter &gt; Texture Group Outlines</code>
         </article>
-        <article class="setup-step">
+        <article id="step07-ucupaint" class="setup-step">
           <span>07</span>
           <h3>블렌더 내 섭페식 레이어·마스크 · UCupaint</h3>
           <p>블렌더 <b>N 키 &gt; Ucupaint</b> 탭에서 <b>Quick Ucupaint Node Setup</b>을 누르면 섭페처럼 여러 PBR 레이어·마스크·이펙트(엣지 웨어/AO/블렌드 모드)를 쌓아 바로 페인팅할 수 있습니다.<br><small style="opacity:0.78;">EN: Open N-panel &gt; Ucupaint &gt; Quick Ucupaint Node Setup for Substance-style PBR layers, masks, and effects directly in Blender.</small></p>
           <code>N 키 &gt; Ucupaint (3.0.2)</code>
         </article>
+        <article id="z0-floor-scale-card" class="setup-step">
+          <span>08</span>
+          <h3>Z=0 바닥 고정 스케일 · 개별 &amp; 통합 그룹</h3>
+          <p><b>개별 모드</b>에서는 각 오브젝트가 자기 최저 바닥면(<code>Z=0</code>)을 딛고 크기 조절되고, <b>통합 그룹 모드</b>에서는 집(벽·지붕·창문 등)처럼 여러 오브젝트를 하나의 덩어리로 묶어 전체 비율·접합부 그대로 바닥 <code>Z=0</code>을 유지하며 늘리거나 줄입니다.<br><small style="opacity:0.78;">EN: Scale each object anchored at Z=0 (Individual) or scale multiple objects together as one house/group anchored at the shared bottom face Z=0.</small></p>
+          <code>N 키 &gt; Atlas Z=0 · Ctrl + Alt + Shift + Z</code>
+        </article>
+        <article id="solid-ghost-zone-card" class="setup-step">
+          <span>09</span>
+          <h3>Solid View 반투명 + 클릭 불가 공간 · Atlas Ghost</h3>
+          <p>Solid View 모드 그대로 지정한 공간 박스·벽 메쉬만 GPU 반투명으로 비쳐 보이면서 <b>클릭 불가(<code>hide_select</code>)</b>로 잠가, 바깥 영역을 잘못 누르지 않고 안쪽 오브젝트만 자유롭게 작업할 수 있습니다.<br><small style="opacity:0.78;">EN: Render spatial zone objects semi-transparently in Solid View while keeping them unclickable (N &gt; Atlas Ghost).</small></p>
+          <code>N 키 &gt; Atlas Ghost · Ctrl + Alt + Shift + G</code>
+        </article>
+        <article id="col-offset-card" class="setup-step">
+          <span>10</span>
+          <h3>1클릭 컬렉션 피벗 · Collection Instance Offset</h3>
+          <p>원본 문·가구 오브젝트를 <code>(0,0,0)</code>으로 옮기지 않고 <b>바닥 정중앙/정중앙/앞쪽 중앙</b>에 3D 커서를 놓음과 동시에 컬렉션 <b>Instance Offset</b>을 한 번에 설정합니다. 즉시 인스턴스 배치 테스트도 가능합니다.<br><small style="opacity:0.78;">EN: Auto-place 3D cursor and set Collection Instance Offset at bottom-center without moving original assets (N &gt; Atlas Offset).</small></p>
+          <code>N 키 &gt; Atlas Offset · Ctrl + Alt + Shift + O</code>
+        </article>
       </div>
       <div class="setup-callout">
         <span class="callout-symbol">★</span>
-        <p><b>팁:</b> 블렌더에서 <b>N 키</b>를 누르면 우측에 <b>Seam &amp; Painter</b> 탭이 열립니다. 모든 버튼과 단축키 안내가 한곳에 모여 있어 메뉴를 찾아다닐 필요가 없습니다.</p>
+        <p><b>팁:</b> 블렌더에서 <b>N 키</b>를 누르면 우측에 <b>Seam &amp; Painter</b> / <b>Atlas Z=0</b> / <b>Atlas Ghost</b> / <b>Atlas Offset</b> 탭이 열립니다. 모든 버튼과 단축키 안내가 한곳에 모여 있어 메뉴를 찾아다닐 필요가 없습니다.</p>
       </div>
 
       <article id="blender-profile-sync" class="setup-step" style="margin-top:20px;width:100%;">
@@ -215,11 +246,31 @@
           localStorage.setItem("atlas_update_plugin_mode", updPluginMode.value);
         });
       }
+      async function syncAllBridgesNonDisruptive() {
+        if (!isLocalApp) return;
+        try {
+          const r = await fetch("/__api/sync_bridges");
+          const d = await r.json();
+          if (status && d && d.message) {
+            status.textContent = (d.ok ? "✅ " : "⚠️ ") + d.message;
+          }
+        } catch (_) {}
+      }
       if (autoUpdToggle) {
         autoUpdToggle.checked = localStorage.getItem("atlas_auto_update") === "1";
+        if (isLocalApp) {
+          fetch("/__api/auto_update_setting?enabled=" + (autoUpdToggle.checked ? "1" : "0")).catch(() => {});
+          if (autoUpdToggle.checked) syncAllBridgesNonDisruptive();
+        }
         autoUpdToggle.addEventListener("change", () => {
           localStorage.setItem("atlas_auto_update", autoUpdToggle.checked ? "1" : "0");
-          if (autoUpdToggle.checked) runUpdateCheck(true);
+          if (isLocalApp) {
+            fetch("/__api/auto_update_setting?enabled=" + (autoUpdToggle.checked ? "1" : "0")).catch(() => {});
+          }
+          if (autoUpdToggle.checked) {
+            syncAllBridgesNonDisruptive();
+            runUpdateCheck(true);
+          }
         });
       }
       if (isLocalApp) {
@@ -296,6 +347,88 @@
         });
       }
 
+      const releasePanel = document.getElementById("atlas-release-panel");
+      const releasePublishBtn = document.getElementById("atlas-release-publish-btn");
+      const releaseStatusBtn = document.getElementById("atlas-release-status-btn");
+      const releaseStatus = document.getElementById("atlas-release-status");
+      const releaseActionsLink = document.getElementById("atlas-release-actions-link");
+      let releaseReady = false;
+      let releaseVersion = "";
+      if (isLocalApp && releasePanel) releasePanel.hidden = false;
+
+      async function atlasReleasePreflight() {
+        releaseReady = false;
+        if (releasePublishBtn) {
+          releasePublishBtn.disabled = true;
+          releasePublishBtn.textContent = "⏳ 공개 준비 확인 중...";
+        }
+        try {
+          const r = await fetch("/__api/release_preflight", { cache: "no-store" });
+          const d = await r.json();
+          releaseReady = !!(d && d.ok && d.ready);
+          releaseVersion = releaseReady ? d.version : "";
+          if (releaseStatus) {
+            releaseStatus.textContent = releaseReady
+              ? `✅ ${d.message} 다음 버전: ${d.version} · ${d.account} · 커밋 ${String(d.source_commit || "").slice(0, 8)}`
+              : "⚠️ " + ((d && d.message) || "공개 준비 상태를 확인하지 못했습니다.");
+          }
+          if (releasePublishBtn) {
+            releasePublishBtn.disabled = false;
+            releasePublishBtn.textContent = releaseReady ? `${d.version} 새 버전 공개` : "다시 공개 준비 확인";
+          }
+        } catch (err) {
+          if (releaseStatus) releaseStatus.textContent = "❌ 공개 준비 확인 실패: " + err;
+          if (releasePublishBtn) {
+            releasePublishBtn.disabled = false;
+            releasePublishBtn.textContent = "다시 공개 준비 확인";
+          }
+        }
+        return releaseReady;
+      }
+
+      if (releasePublishBtn) {
+        releasePublishBtn.addEventListener("click", async () => {
+          if (!isLocalApp) return;
+          if (!releaseReady && !(await atlasReleasePreflight())) return;
+          if (!window.confirm(`GitHub의 delight0517/ue-asset-atlas에 ${releaseVersion}을 공개할까요? GitHub Actions가 Windows 설치 파일을 만들고 공개 릴리스로 게시합니다.`)) return;
+          releasePublishBtn.disabled = true;
+          releasePublishBtn.textContent = "⏳ GitHub에 공개 작업 요청 중...";
+          try {
+            const r = await fetch("/__api/publish_release", { method: "POST", headers: { "Content-Type": "text/plain" }, body: releaseVersion, cache: "no-store" });
+            const d = await r.json();
+            if (releaseStatus) releaseStatus.textContent = (d && d.ok ? "✅ " : "❌ ") + ((d && d.message) || "완료");
+            if (d && d.ok && releaseActionsLink) releaseActionsLink.hidden = false;
+            releaseReady = false;
+            releasePublishBtn.disabled = !(d && d.ok);
+            releasePublishBtn.textContent = d && d.ok ? "새 버전 공개 준비 확인" : "다시 공개 준비 확인";
+          } catch (err) {
+            if (releaseStatus) releaseStatus.textContent = "❌ 공개 작업 요청 실패: " + err;
+            releasePublishBtn.disabled = false;
+            releasePublishBtn.textContent = "다시 공개 준비 확인";
+          }
+        });
+      }
+
+      if (releaseStatusBtn) {
+        releaseStatusBtn.addEventListener("click", async () => {
+          if (!isLocalApp) return;
+          releaseStatusBtn.disabled = true;
+          try {
+            const r = await fetch("/__api/release_status", { cache: "no-store" });
+            const d = await r.json();
+            const latest = d && d.releases && d.releases[0] ? d.releases[0].tagName : "아직 없음";
+            const run = d && d.runs && d.runs[0];
+            const runText = run ? ` · 작업 ${run.status}${run.conclusion ? " / " + run.conclusion : ""}` : "";
+            if (releaseStatus) releaseStatus.textContent = (d && d.ok ? `최신 공개 버전: ${latest}${runText}` : ((d && d.message) || "공개 상태를 읽지 못했습니다."));
+            if (releaseActionsLink && run) releaseActionsLink.hidden = false;
+          } catch (err) {
+            if (releaseStatus) releaseStatus.textContent = "❌ 공개 상태 확인 실패: " + err;
+          } finally {
+            releaseStatusBtn.disabled = false;
+          }
+        });
+      }
+
       const chkUpd = document.getElementById("check-update-btn");
       const appUpd = document.getElementById("apply-update-btn");
       const verBadge = document.getElementById("app-version-badge");
@@ -358,7 +491,12 @@
       if (chkUpd) {
         chkUpd.addEventListener("click", () => runUpdateCheck(true));
         runUpdateCheck(false);
-        setInterval(() => runUpdateCheck(false), 6 * 3600 * 1000);
+        setInterval(() => {
+          if (autoUpdToggle && autoUpdToggle.checked) {
+            syncAllBridgesNonDisruptive();
+          }
+          runUpdateCheck(false);
+        }, 30 * 60 * 1000);
       }
       if (appUpd) {
         appUpd.addEventListener("click", () => triggerApplyUpdate(false));
@@ -514,7 +652,7 @@
       }
       if (isLocalApp) { scanBlenderProfile(); }
 
-      // Floating AI Assistant + Auto Router Widget
+      // Floating AI Assistant + Auto Router Widget (PC Router + UI Locator)
       const chatFab = document.getElementById("atlas-chat-fab");
       const chatBox = document.getElementById("atlas-chat-box");
       const chatClose = document.getElementById("atlas-chat-close");
@@ -523,6 +661,7 @@
       const chatSend = document.getElementById("atlas-chat-send");
       const chatMode = document.getElementById("atlas-chat-mode");
       const chatKey = document.getElementById("atlas-chat-key");
+      const routerStatusBadge = document.getElementById("atlas-router-status");
 
       if (chatKey) {
         chatKey.value = localStorage.getItem("atlas_openrouter_key") || "";
@@ -534,13 +673,48 @@
         chatMode.addEventListener("change", () => localStorage.setItem("atlas_router_mode", chatMode.value));
       }
 
-      function appendChatMsg(role, text, badge) {
+      function jumpToUiTarget(selector) {
+        if (!selector) return;
+        const targetEl = document.querySelector(selector);
+        if (!targetEl) return;
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetEl.classList.remove("atlas-ui-highlight");
+        void targetEl.offsetWidth;
+        targetEl.classList.add("atlas-ui-highlight");
+        setTimeout(() => targetEl.classList.remove("atlas-ui-highlight"), 2800);
+      }
+
+      async function refreshRouterStatus() {
+        if (!routerStatusBadge || !isLocalApp) return;
+        try {
+          const r = await fetch("/__api/assistant_chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+            body: JSON.stringify({ message: "__status__", mode: "status", api_key: "" })
+          });
+          const d = await r.json();
+          if (d && d.router_status) {
+            routerStatusBadge.textContent = (d.pc_router_up || d.ollama_up ? "🟢 " : "🟡 ") + d.router_status;
+          }
+        } catch (_) {}
+      }
+      if (isLocalApp) { refreshRouterStatus(); }
+
+      function appendChatMsg(role, text, badge, uiTarget, uiLabel) {
         if (!chatMsgs) return;
         const div = document.createElement("div");
         div.style.cssText = role === "user"
           ? "align-self:flex-end;max-width:85%;padding:8px 11px;border-radius:10px;background:#d4884e;color:#181512;font-weight:500;white-space:pre-wrap;"
-          : "align-self:flex-start;max-width:90%;padding:8px 11px;border-radius:10px;background:rgba(255,255,255,0.07);color:#f5efe6;border:1px solid rgba(212,136,78,0.25);white-space:pre-wrap;";
+          : "align-self:flex-start;max-width:92%;padding:8px 11px;border-radius:10px;background:rgba(255,255,255,0.07);color:#f5efe6;border:1px solid rgba(212,136,78,0.25);white-space:pre-wrap;";
         div.textContent = text;
+        if (role !== "user" && uiTarget) {
+          const jumpBtn = document.createElement("button");
+          jumpBtn.type = "button";
+          jumpBtn.style.cssText = "display:block;margin-top:7px;padding:4px 9px;border-radius:7px;background:rgba(212,136,78,0.2);color:#f5efe6;border:1px solid rgba(212,136,78,0.55);font-size:11.5px;cursor:pointer;";
+          jumpBtn.textContent = "📍 " + (uiLabel || uiTarget) + " UI 위치로 이동";
+          jumpBtn.addEventListener("click", () => jumpToUiTarget(uiTarget));
+          div.appendChild(jumpBtn);
+        }
         if (badge) {
           const b = document.createElement("div");
           b.style.cssText = "margin-top:4px;font-size:10.5px;opacity:0.65;";
@@ -572,7 +746,10 @@
             })
           });
           const d = await r.json();
-          appendChatMsg("ai", (d && d.reply) ? d.reply : "응답을 받지 못했습니다.", d && d.router ? d.router : "auto");
+          if (routerStatusBadge && d && d.router_status) {
+            routerStatusBadge.textContent = "🟢 " + d.router_status;
+          }
+          appendChatMsg("ai", (d && d.reply) ? d.reply : "응답을 받지 못했습니다.", d && d.router ? d.router : "auto", d && d.ui_target ? d.ui_target : "", d && d.ui_label ? d.ui_label : "");
         } catch (err) {
           appendChatMsg("ai", "오류: " + err, "error");
         } finally {
@@ -583,7 +760,10 @@
       if (chatFab && chatBox) {
         chatFab.addEventListener("click", () => {
           chatBox.hidden = !chatBox.hidden;
-          if (!chatBox.hidden && chatInput) chatInput.focus();
+          if (!chatBox.hidden) {
+            refreshRouterStatus();
+            if (chatInput) chatInput.focus();
+          }
         });
       }
       if (chatClose && chatBox) chatClose.addEventListener("click", () => { chatBox.hidden = true; });
@@ -599,36 +779,44 @@
     })();
   </script>
 
-  <style>#atlas-chat-box[hidden]{display:none!important;}</style>
+  <style>#atlas-chat-box[hidden]{display:none!important;}.atlas-ui-highlight{outline:2px solid #d4884e!important;box-shadow:0 0 0 6px rgba(212,136,78,0.28),0 12px 32px rgba(212,136,78,0.25)!important;transition:box-shadow 0.25s ease,outline 0.25s ease;}</style>
   <button id="atlas-chat-fab" type="button" style="position:fixed;right:20px;bottom:28px;z-index:9999;padding:12px 18px;border-radius:999px;background:#d4884e;color:#181512;font-weight:700;border:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);cursor:pointer;font-size:14px;">💬 Atlas AI 도우미</button>
   <div id="app-version-badge" style="position:fixed;right:22px;bottom:6px;z-index:9998;font-size:11px;color:rgba(245,239,230,0.55);font-family:monospace;pointer-events:none;">v1.0.0</div>
-  <section id="atlas-chat-box" hidden aria-label="UE Asset Atlas AI Assistant" style="position:fixed;right:20px;bottom:84px;z-index:9999;width:390px;max-width:calc(100vw - 32px);height:500px;max-height:calc(100vh - 100px);display:flex;flex-direction:column;border-radius:14px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.5);box-shadow:0 16px 40px rgba(0,0,0,0.65);overflow:hidden;font-size:13px;">
+  <section id="atlas-chat-box" hidden aria-label="UE Asset Atlas AI Assistant" style="position:fixed;right:20px;bottom:84px;z-index:9999;width:410px;max-width:calc(100vw - 32px);height:530px;max-height:calc(100vh - 100px);display:flex;flex-direction:column;border-radius:14px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.5);box-shadow:0 16px 40px rgba(0,0,0,0.65);overflow:hidden;font-size:13px;">
     <header style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(212,136,78,0.14);border-bottom:1px solid rgba(212,136,78,0.28);">
-      <strong>🤖 UE Asset Atlas AI 도우미</strong>
+      <div>
+        <strong>🤖 UE Asset Atlas AI 가이드</strong>
+        <div id="atlas-router-status" style="font-size:11px;opacity:0.8;margin-top:2px;">🔌 PC AI Auto Router 연결 확인 중...</div>
+      </div>
       <button id="atlas-chat-close" type="button" style="background:none;border:none;color:#f5efe6;cursor:pointer;font-size:16px;">✕</button>
     </header>
     <div style="display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.02);">
       <select id="atlas-chat-mode" style="flex:1;padding:5px 8px;border-radius:6px;background:#241f1a;color:#f5efe6;border:1px solid rgba(212,136,78,0.35);font-size:12px;">
-        <option value="auto">Auto Router (권장)</option>
+        <option value="auto">Auto Router (PC AI + 내장)</option>
         <option value="ollama">Ollama 로컬 AI</option>
         <option value="openrouter">OpenRouter Auto</option>
-        <option value="offline">오프라인 매뉴얼 (0토큰)</option>
+        <option value="offline">오프라인 가이드 (0토큰)</option>
       </select>
       <input id="atlas-chat-key" type="password" placeholder="OpenRouter Key (선택)" style="width:140px;padding:5px 8px;border-radius:6px;background:#241f1a;color:#f5efe6;border:1px solid rgba(212,136,78,0.35);font-size:12px;">
     </div>
     <div style="display:flex;gap:4px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid rgba(255,255,255,0.06);">
+      <button class="atlas-chip" type="button" data-q="Solid View에서 특정 오브젝트 반투명 + 클릭 안되게 공간 지정하는 법" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.26);color:#f5efe6;border:1px solid rgba(212,136,78,0.55);cursor:pointer;">👻 Solid 반투명·클릭잠금</button>
+      <button class="atlas-chip" type="button" data-q="원본 이동 없이 컬렉션 Instance Offset 1클릭 설정하는 법" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.26);color:#f5efe6;border:1px solid rgba(212,136,78,0.55);cursor:pointer;">📌 1클릭 Instance Offset</button>
+      <button class="atlas-chip" type="button" data-q="바닥 Z=0 유지하면서 개별 및 집 전체 통합 스케일하는 법과 UI 위치 알려줘" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.26);color:#f5efe6;border:1px solid rgba(212,136,78,0.55);cursor:pointer;">📐 Z=0 바닥 고정 스케일</button>
+      <button class="atlas-chip" type="button" data-q="UE Asset Atlas 주요 기능들과 각각 UI 위치가 어디인지 알려줘" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.18);color:#f5efe6;border:1px solid rgba(212,136,78,0.35);cursor:pointer;">📍 기능·UI 위치 안내</button>
       <button class="atlas-chip" type="button" data-q="4키 구멍 선택 어떻게 써?" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.18);color:#f5efe6;border:1px solid rgba(212,136,78,0.35);cursor:pointer;">4키 구멍 선택</button>
       <button class="atlas-chip" type="button" data-q="UV에서 선택한 점 3D에서 지우는 법과 면 색상 강조 알려줘" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.18);color:#f5efe6;border:1px solid rgba(212,136,78,0.35);cursor:pointer;">UV 점 정리/색상 강조</button>
       <button class="atlas-chip" type="button" data-q="블렌더 플러그인 다른 PC로 옮기는 법" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.18);color:#f5efe6;border:1px solid rgba(212,136,78,0.35);cursor:pointer;">플러그인 Export/적용</button>
       <button class="atlas-chip" type="button" data-q="단축키 전부 알려줘" style="font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(212,136,78,0.18);color:#f5efe6;border:1px solid rgba(212,136,78,0.35);cursor:pointer;">단축키 요약</button>
     </div>
     <div id="atlas-chat-msgs" style="flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;">
-      <div style="align-self:flex-start;max-width:90%;padding:8px 11px;border-radius:10px;background:rgba(255,255,255,0.07);color:#f5efe6;border:1px solid rgba(212,136,78,0.25);">안녕하세요! <b>UE Asset Atlas AI 도우미</b>입니다. 앱 사용법, 단축키, UV/Seam, 블렌더 플러그인 내보내기 등 무엇이든 물어보세요.</div>
+      <div style="align-self:flex-start;max-width:92%;padding:8px 11px;border-radius:10px;background:rgba(255,255,255,0.07);color:#f5efe6;border:1px solid rgba(212,136,78,0.25);">안녕하세요! <b>UE Asset Atlas AI 가이드</b>입니다. 원하는 기능을 물어보시면 <b>📍 UI 위치 · 🧭 사용 방법 · ✨ 실행 시 결과</b>를 알려드리고 해당 UI 위치로 바로 이동해 드립니다.</div>
     </div>
     <div style="display:flex;gap:6px;padding:8px 10px;border-top:1px solid rgba(212,136,78,0.25);background:#1f1b17;">
-      <input id="atlas-chat-input" type="text" placeholder="사용법을 물어보세요..." style="flex:1;padding:8px 10px;border-radius:8px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.35);font-size:13px;">
+      <input id="atlas-chat-input" type="text" placeholder="사용법이나 UI 위치를 물어보세요..." style="flex:1;padding:8px 10px;border-radius:8px;background:#181512;color:#f5efe6;border:1px solid rgba(212,136,78,0.35);font-size:13px;">
       <button id="atlas-chat-send" type="button" style="padding:8px 14px;border-radius:8px;background:#d4884e;color:#181512;font-weight:700;border:none;cursor:pointer;">전송</button>
     </div>
   </section>
 </body>
 </html>
+
