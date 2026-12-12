@@ -2,6 +2,12 @@
 
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformFileManager.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformMisc.h"
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#include "Windows/WindowsPlatformMisc.h"
+#endif
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Interfaces/IPluginManager.h"
@@ -201,7 +207,58 @@ bool UArchiveCatalogSubsystem::OpenLinkedFile(const FString& Id, const FString& 
 	return true;
 }
 
-bool UArchiveCatalogSubsystem::OpenInSubstancePainter(const FString& Id, const FString& FilePath, FString& OutError) const
+TArray<FString> UArchiveCatalogSubsystem::FindSubstancePainterExecutables()
+{
+	TArray<FString> ParentDirs;
+	TArray<FString> SteamRoots;
+#if PLATFORM_WINDOWS
+	FString SteamRoot;
+	if (FWindowsPlatformMisc::QueryRegKey(HKEY_CURRENT_USER, TEXT("Software\\Valve\\Steam"), TEXT("SteamPath"), SteamRoot)) SteamRoots.Add(SteamRoot);
+	if (FWindowsPlatformMisc::QueryRegKey(HKEY_LOCAL_MACHINE, TEXT("SOFTWARE\\WOW6432Node\\Valve\\Steam"), TEXT("InstallPath"), SteamRoot)) SteamRoots.Add(SteamRoot);
+#endif
+	for (const FString& Root : SteamRoots)
+	{
+		ParentDirs.Add(Root / TEXT("steamapps/common"));
+		TArray<FString> Lines;
+		FFileHelper::LoadFileToStringArray(Lines, *(Root / TEXT("steamapps/libraryfolders.vdf")));
+		for (const FString& Line : Lines)
+		{
+			TArray<FString> Quoted;
+			Line.ParseIntoArray(Quoted, TEXT("\""), true);
+			// A library line is: <tab> "path" <tabs> "D:\\SteamLibrary"
+			if (Quoted.Num() >= 4 && Quoted[1] == TEXT("path")) ParentDirs.Add(Quoted[3].Replace(TEXT("\\\\"), TEXT("/")) / TEXT("steamapps/common"));
+		}
+	}
+	for (const TCHAR* Variable : { TEXT("ProgramFiles"), TEXT("ProgramFiles(x86)") })
+	{
+		const FString Base = FPlatformMisc::GetEnvironmentVariable(Variable);
+		if (!Base.IsEmpty())
+		{
+			ParentDirs.Add(Base / TEXT("Adobe"));
+			ParentDirs.Add(Base / TEXT("Allegorithmic"));
+		}
+	}
+
+	TArray<FString> Result;
+	for (FString Parent : ParentDirs)
+	{
+		FPaths::NormalizeDirectoryName(Parent);
+		TArray<FString> Folders;
+		IFileManager::Get().FindFiles(Folders, *(Parent / TEXT("*Painter*")), false, true);
+		for (const FString& Folder : Folders)
+		{
+			for (const TCHAR* ExeName : { TEXT("Adobe Substance 3D Painter.exe"), TEXT("Substance 3D Painter.exe"), TEXT("Adobe Substance Painter.exe"), TEXT("Substance Painter.exe") })
+			{
+				const FString Exe = Parent / Folder / ExeName;
+				// FString comparison ignores case, so the same install is listed once.
+				if (FPaths::FileExists(Exe)) Result.AddUnique(Exe);
+			}
+		}
+	}
+	return Result;
+}
+
+bool UArchiveCatalogSubsystem::OpenInSubstancePainter(const FString& Id, const FString& FilePath, FString& OutError, const FString& PainterExe) const
 {
 	const FBLArchiveEntry* Entry = FindEntry(Id);
 	if (!Entry || !Entry->Files.ContainsByPredicate([&FilePath](const FBLArchiveFileLink& Link) { return Link.Path == FilePath; }))
@@ -216,25 +273,27 @@ bool UArchiveCatalogSubsystem::OpenInSubstancePainter(const FString& Id, const F
 		return false;
 	}
 
-	const FString Ext = FPaths::GetExtension(FullPath, true).ToLower();
-	if (Ext == TEXT(".spp"))
+	const bool bProjectFile = FPaths::GetExtension(FullPath, true).ToLower() == TEXT(".spp");
+	// Without an explicit version, a project file follows the Windows file association.
+	if (bProjectFile && PainterExe.IsEmpty())
 	{
 		FPlatformProcess::LaunchFileInDefaultExternalApplication(*FullPath);
 		return true;
 	}
 
-	const FString PainterExe = TEXT("C:/Program Files/Adobe/Adobe Substance 3D Painter/Adobe Substance 3D Painter.exe");
-	if (!FPaths::FileExists(PainterExe))
+	const TArray<FString> Installs = FindSubstancePainterExecutables();
+	const FString Exe = !PainterExe.IsEmpty() ? PainterExe : (Installs.IsEmpty() ? FString() : Installs[0]);
+	if (Exe.IsEmpty() || !Installs.Contains(Exe))
 	{
-		OutError = TEXT("Adobe Substance 3D Painter.exe was not found at the default install path.");
+		OutError = TEXT("No installed Substance 3D Painter was found (Steam libraries and Program Files).");
 		return false;
 	}
 
-	const FString Args = FString::Printf(TEXT("--mesh \"%s\""), *FullPath);
-	const FProcHandle Proc = FPlatformProcess::CreateProc(*PainterExe, *Args, true, false, false, nullptr, 0, nullptr, nullptr);
+	const FString Args = FString::Printf(bProjectFile ? TEXT("\"%s\"") : TEXT("--mesh \"%s\""), *FullPath);
+	const FProcHandle Proc = FPlatformProcess::CreateProc(*Exe, *Args, true, false, false, nullptr, 0, nullptr, nullptr);
 	if (!Proc.IsValid())
 	{
-		OutError = TEXT("Failed to launch Adobe Substance 3D Painter.");
+		OutError = TEXT("Failed to launch Substance 3D Painter.");
 		return false;
 	}
 	return true;

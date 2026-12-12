@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Substance 3D Painter Bridge (Export & Import)",
     "author": "Open Source Bridge",
-    "version": (1, 2, 0),
+    "version": (1, 3, 0),
     "blender": (4, 1, 0),
     "location": "File > Export / Import, N-Panel (Seam & Painter), Drag-and-Drop",
     "description": "Two-way bridge with Substance 3D Painter: hotkeys, drag-and-drop PBR, and live object import",
@@ -15,14 +15,22 @@ import re
 import socket
 import socketserver
 import subprocess
-import tempfile
 import threading
 import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy.types import AddonPreferences, FileHandler, Operator
 
 
-DEFAULT_PAINTER_EXE = r"C:\Program Files\Adobe\Adobe Substance 3D Painter\Adobe Substance 3D Painter.exe"
+PAINTER_EXE_NAMES = (
+    "Adobe Substance 3D Painter.exe",
+    "Substance 3D Painter.exe",
+    "Adobe Substance Painter.exe",
+    "Substance Painter.exe",
+)
+# Fixed, user-visible exchange folder. Re-exporting the same object overwrites its files.
+DEFAULT_EXPORT_DIR = os.path.join(os.path.expanduser("~"), "Documents", "AtlasPainterBridge")
+# Fixed pointer so the Painter-side plugin can find a user-chosen exchange folder.
+BRIDGE_CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".atlas_painter_bridge.json")
 PAINTER_LIVE_LINK_HOST = "127.0.0.1"
 PAINTER_LIVE_LINK_PORT = 49876
 BLENDER_RECEIVER_PORT = 49877
@@ -48,6 +56,170 @@ addon_keymaps = []
 def _sanitize_filename(name: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_")
     return cleaned or "SelectedObject"
+
+
+def _registry_values(root, key_path: str, names: tuple[str, ...]) -> dict[str, str]:
+    import winreg
+
+    values: dict[str, str] = {}
+    try:
+        with winreg.OpenKey(root, key_path) as key:
+            for name in names:
+                try:
+                    values[name] = str(winreg.QueryValueEx(key, name)[0])
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return values
+
+
+def _registry_painter_dirs() -> list[str]:
+    """Install folders of Painter entries listed in Windows 'Installed apps'."""
+    if os.name != "nt":
+        return []
+    import winreg
+
+    dirs: list[str] = []
+    for root, base in (
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ):
+        try:
+            with winreg.OpenKey(root, base) as key:
+                subkeys = [winreg.EnumKey(key, i) for i in range(winreg.QueryInfoKey(key)[0])]
+        except OSError:
+            continue
+        for sub in subkeys:
+            info = _registry_values(root, f"{base}\\{sub}", ("DisplayName", "InstallLocation"))
+            name = info.get("DisplayName", "").lower()
+            if "substance" in name and "painter" in name and info.get("InstallLocation"):
+                dirs.append(info["InstallLocation"].strip('"'))
+    return dirs
+
+
+def _steam_painter_dirs() -> list[str]:
+    """Painter folders in every Steam library listed in libraryfolders.vdf."""
+    if os.name != "nt":
+        return []
+    import winreg
+
+    roots = [
+        _registry_values(winreg.HKEY_CURRENT_USER, r"SOFTWARE\Valve\Steam", ("SteamPath",)).get("SteamPath", ""),
+        _registry_values(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", ("InstallPath",)).get(
+            "InstallPath", ""
+        ),
+    ]
+    libraries: list[str] = []
+    for steam_root in filter(None, roots):
+        libraries.append(steam_root)
+        try:
+            with open(os.path.join(steam_root, "steamapps", "libraryfolders.vdf"), "r", encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            continue
+        libraries.extend(p.replace("\\\\", "\\") for p in re.findall(r'"path"\s+"([^"]+)"', text))
+    return [d for lib in libraries for d in _painter_subdirs(os.path.join(lib, "steamapps", "common"))]
+
+
+def _painter_subdirs(parent: str) -> list[str]:
+    try:
+        return [e.path for e in os.scandir(parent) if e.is_dir() and "painter" in e.name.lower()]
+    except OSError:
+        return []
+
+
+def _file_version(path: str) -> str:
+    """Windows file version of an executable ('' when unavailable)."""
+    if os.name != "nt":
+        return ""
+    import ctypes
+
+    try:
+        api = ctypes.windll.version
+        size = api.GetFileVersionInfoSizeW(path, None)
+        if not size:
+            return ""
+        data = ctypes.create_string_buffer(size)
+        block = ctypes.c_void_p()
+        length = ctypes.c_uint()
+        if not api.GetFileVersionInfoW(path, 0, size, data):
+            return ""
+        if not api.VerQueryValueW(data, "\\", ctypes.byref(block), ctypes.byref(length)) or not length.value:
+            return ""
+        info = ctypes.cast(block, ctypes.POINTER(ctypes.c_uint32 * 4)).contents
+        ms, ls = info[2], info[3]
+        return f"{ms >> 16}.{ms & 0xFFFF}.{ls >> 16}"
+    except Exception:
+        return ""
+
+
+def find_painter_installs() -> list[dict]:
+    """Every Substance Painter found on this PC, newest version first."""
+    candidates = [(d, "Steam") for d in _steam_painter_dirs()]
+    candidates += [(d, "설치됨") for d in _registry_painter_dirs()]
+    for env in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(env)
+        if base:
+            for vendor in ("Adobe", "Allegorithmic"):
+                candidates += [(d, vendor) for d in _painter_subdirs(os.path.join(base, vendor))]
+
+    installs: list[dict] = []
+    seen = set()
+    for folder, source in candidates:
+        for exe_name in PAINTER_EXE_NAMES:
+            exe = os.path.normpath(os.path.join(folder, exe_name))
+            key = os.path.normcase(os.path.realpath(exe))
+            if key in seen or not os.path.isfile(exe):
+                continue
+            seen.add(key)
+            version = _file_version(exe)
+            label = f"Substance 3D Painter {version or '(버전 확인 불가)'} - {source}"
+            installs.append({"exe": exe, "version": version, "label": label})
+    installs.sort(key=lambda i: [int(n) for n in re.findall(r"\d+", i["version"])], reverse=True)
+    return installs
+
+
+def resolve_painter_exe(saved: str = "") -> str:
+    """The saved executable when it still exists, else the newest detected install."""
+    saved = bpy.path.abspath(saved) if saved else ""
+    if saved and os.path.isfile(saved):
+        return saved
+    installs = find_painter_installs()
+    return installs[0]["exe"] if installs else ""
+
+
+def _addon_prefs():
+    addon = bpy.context.preferences.addons.get(__name__)
+    return addon.preferences if addon else None
+
+
+def _bridge_dir(override: str = "") -> str:
+    """Absolute exchange folder; also records it for the Painter-side plugin."""
+    prefs = _addon_prefs()
+    folder = override or (prefs.export_dir if prefs else "")
+    folder = os.path.normpath(bpy.path.abspath(folder)) if folder else DEFAULT_EXPORT_DIR
+    os.makedirs(folder, exist_ok=True)
+    if not override:
+        try:
+            with open(BRIDGE_CONFIG_PATH, "w", encoding="utf-8") as f:
+                json.dump({"export_dir": folder}, f)
+        except OSError:
+            pass
+    return folder
+
+
+_painter_enum_cache: list[tuple[str, str, str]] = []
+
+
+def _painter_enum_items(_self, _context):
+    # Blender needs the returned strings kept alive on the Python side.
+    global _painter_enum_cache
+    _painter_enum_cache = [(i["exe"], i["label"], i["exe"]) for i in find_painter_installs()] or [
+        ("NONE", "Substance Painter를 찾지 못함", "")
+    ]
+    return _painter_enum_cache
 
 
 def _send_live_link_request(payload_dict: dict, timeout: float = 15.0) -> tuple[bool, dict]:
@@ -548,15 +720,15 @@ class SUBSTANCE_PAINTER_AddonPreferences(AddonPreferences):
     painter_exe: StringProperty(
         name="Substance 3D Painter Executable",
         subtype="FILE_PATH",
-        default=DEFAULT_PAINTER_EXE,
-        description="Path to Adobe Substance 3D Painter.exe",
+        default="",
+        description="Leave empty to auto-detect the installed Substance 3D Painter",
     )
 
     export_dir: StringProperty(
-        name="Bridge Exchange Directory",
+        name="섭페 내보내기 저장 위치",
         subtype="DIR_PATH",
-        default=os.path.join(tempfile.gettempdir(), "blender_substance_bridge"),
-        description="Folder where selected FBX meshes and exported PBR textures are exchanged",
+        default=DEFAULT_EXPORT_DIR,
+        description="Folder for exported meshes and textures. Re-exporting the same object overwrites its files",
     )
 
     use_live_link: BoolProperty(
@@ -577,6 +749,8 @@ class SUBSTANCE_PAINTER_AddonPreferences(AddonPreferences):
     def draw(self, context):
         layout = self.layout
         layout.prop(self, "painter_exe")
+        for install in find_painter_installs():
+            layout.label(text=f"감지됨: {install['label']}  ({install['exe']})")
         layout.prop(self, "export_dir")
         layout.prop(self, "use_live_link")
         if self.use_live_link:
@@ -614,6 +788,30 @@ class EXPORT_OT_substance_painter(Operator):
         default="",
         options={"SKIP_SAVE"},
     )
+    painter_choice: EnumProperty(
+        name="섭페 버전",
+        items=_painter_enum_items,
+        options={"SKIP_SAVE"},
+    )
+
+    def invoke(self, context, event):
+        # One install: export right away. Two or more: let the user pick the version.
+        installs = find_painter_installs()
+        if not self.launch_painter or len(installs) < 2:
+            return self.execute(context)
+        prefs = _addon_prefs()
+        saved = os.path.normcase(prefs.painter_exe) if prefs and prefs.painter_exe else ""
+        self.painter_choice = next(
+            (i["exe"] for i in installs if os.path.normcase(i["exe"]) == saved), installs[0]["exe"]
+        )
+        return context.window_manager.invoke_props_dialog(self, width=520)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "painter_choice")
+        prefs = _addon_prefs()
+        if prefs:
+            layout.prop(prefs, "export_dir", text="저장 위치")
 
     def execute(self, context):
         selected_meshes = [obj for obj in context.selected_objects if obj.type == "MESH"]
@@ -628,22 +826,22 @@ class EXPORT_OT_substance_painter(Operator):
                 f"Object(s) without UV map: {', '.join(missing_uv)}. Substance Painter requires UVs for painting.",
             )
 
-        prefs = context.preferences.addons.get(__name__)
-        if prefs:
-            painter_exe = prefs.preferences.painter_exe
-            export_dir = prefs.preferences.export_dir
-            use_live_link = prefs.preferences.use_live_link
-            live_link_mode = prefs.preferences.live_link_mode
+        prefs = _addon_prefs()
+        use_live_link = prefs.use_live_link if prefs else True
+        live_link_mode = prefs.live_link_mode if prefs else "RELOAD"
+
+        if self.properties.is_property_set("painter_choice") and os.path.isfile(self.painter_choice):
+            painter_exe = self.painter_choice
+            if prefs:
+                prefs.painter_exe = painter_exe
         else:
-            painter_exe = DEFAULT_PAINTER_EXE
-            export_dir = os.path.join(tempfile.gettempdir(), "blender_substance_bridge")
-            use_live_link = True
-            live_link_mode = "RELOAD"
+            painter_exe = resolve_painter_exe(prefs.painter_exe if prefs else "")
 
-        if self.export_dir_override:
-            export_dir = self.export_dir_override
-
-        os.makedirs(export_dir, exist_ok=True)
+        try:
+            export_dir = _bridge_dir(self.export_dir_override)
+        except OSError as exc:
+            self.report({"ERROR"}, f"저장 위치를 만들 수 없습니다: {exc}")
+            return {"CANCELLED"}
         active = context.active_object if context.active_object in selected_meshes else selected_meshes[0]
         base_name = _sanitize_filename(active.name)
         fbx_path = os.path.join(export_dir, f"{base_name}.fbx")
@@ -736,10 +934,18 @@ class EXPORT_OT_substance_painter(Operator):
                 )
                 return {"FINISHED"}
 
-        if not self.launch_painter or not os.path.isfile(painter_exe):
+        if not self.launch_painter:
             self.report(
                 {"INFO"},
                 f"Exported lossless bridge package '{fbx_path}'.",
+            )
+            return {"FINISHED"}
+
+        if not painter_exe:
+            self.report(
+                {"WARNING"},
+                f"'{fbx_path}' 저장 완료. 설치된 Substance Painter를 찾지 못해 열지 않았습니다 "
+                "(애드온 설정에서 실행 파일을 지정하세요).",
             )
             return {"FINISHED"}
 
@@ -749,7 +955,7 @@ class EXPORT_OT_substance_painter(Operator):
             self.report({"ERROR"}, f"Failed to launch Substance 3D Painter: {exc}")
             return {"CANCELLED"}
 
-        self.report({"INFO"}, f"Exported '{base_name}.fbx' and launched Substance 3D Painter.")
+        self.report({"INFO"}, f"'{fbx_path}' 저장 후 Substance 3D Painter를 실행했습니다.")
         return {"FINISHED"}
 
 
@@ -783,13 +989,9 @@ class IMPORT_OT_substance_painter_textures(Operator):
             self.report({"ERROR"}, "No file or folder selected.")
             return {"CANCELLED"}
 
-        prefs = context.preferences.addons.get(__name__)
-        bridge_dir = (
-            prefs.preferences.export_dir
-            if prefs
-            else os.path.join(tempfile.gettempdir(), "blender_substance_bridge")
-        )
-        painter_exe = prefs.preferences.painter_exe if prefs else DEFAULT_PAINTER_EXE
+        prefs = _addon_prefs()
+        bridge_dir = _bridge_dir()
+        painter_exe = resolve_painter_exe(prefs.painter_exe if prefs else "")
         tex_out_dir = os.path.join(bridge_dir, "textures_from_painter", _sanitize_filename(target_obj.name))
 
         ext = os.path.splitext(path)[1].lower()
@@ -909,12 +1111,7 @@ class IMPORT_OT_substance_painter_live_pull(Operator):
             self.report({"ERROR"}, "Select a target mesh object in Blender first.")
             return {"CANCELLED"}
 
-        prefs = context.preferences.addons.get(__name__)
-        bridge_dir = (
-            prefs.preferences.export_dir
-            if prefs
-            else os.path.join(tempfile.gettempdir(), "blender_substance_bridge")
-        )
+        bridge_dir = _bridge_dir()
         tex_out_dir = os.path.join(bridge_dir, "textures_from_painter", _sanitize_filename(target_obj.name))
         os.makedirs(tex_out_dir, exist_ok=True)
 
@@ -1201,6 +1398,10 @@ class VIEW3D_PT_substance_painter_bridge(bpy.types.Panel):
         r1 = col.row(align=True)
         r1.scale_y = 1.35
         r1.operator(EXPORT_OT_substance_painter.bl_idname, text="Send to Painter", icon="EXPORT")
+
+        prefs = _addon_prefs()
+        if prefs:
+            layout.prop(prefs, "export_dir", text="저장 위치")
 
         r2 = col.row(align=True)
         r2.scale_y = 1.2

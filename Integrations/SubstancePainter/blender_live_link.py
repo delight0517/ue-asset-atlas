@@ -17,7 +17,6 @@ import queue
 import socket
 import socketserver
 import subprocess
-import tempfile
 import threading
 
 import substance_painter.export as sp_export
@@ -36,7 +35,17 @@ except ImportError:
 HOST = "127.0.0.1"
 PORT = 49876
 BLENDER_RECEIVER_PORT = 49877
-BRIDGE_DIR = os.path.join(tempfile.gettempdir(), "blender_substance_bridge")
+DEFAULT_BRIDGE_DIR = os.path.join(os.path.expanduser("~"), "Documents", "AtlasPainterBridge")
+BRIDGE_CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".atlas_painter_bridge.json")
+
+
+def _bridge_dir() -> str:
+    """Exchange folder chosen in the Blender add-on (read on every use)."""
+    try:
+        with open(BRIDGE_CONFIG_PATH, "r", encoding="utf-8") as f:
+            return json.load(f).get("export_dir") or DEFAULT_BRIDGE_DIR
+    except (OSError, ValueError, AttributeError):
+        return DEFAULT_BRIDGE_DIR
 PREFERRED_BLENDERS = (
     r"C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64\blender.exe",
     r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe",
@@ -332,7 +341,8 @@ def _on_export_to_blender_clicked():
         sp_log.warning("Export to Blender: No Substance Painter project is open.")
         return
 
-    session_file = os.path.join(BRIDGE_DIR, "bridge_session.json")
+    bridge_dir = _bridge_dir()
+    session_file = os.path.join(bridge_dir, "bridge_session.json")
     session = {}
     if os.path.isfile(session_file):
         try:
@@ -350,7 +360,7 @@ def _on_export_to_blender_clicked():
     blend_file = session.get("blend_file", "")
     blender_exe = _pick_blender_exe(session.get("blender_exe", ""))
 
-    tex_dir = os.path.join(BRIDGE_DIR, "textures_from_painter", object_name)
+    tex_dir = os.path.join(bridge_dir, "textures_from_painter", object_name)
     res = _export_active_project_textures(tex_dir)
     if not res.get("ok"):
         sp_log.error(f"Export to Blender failed during texture export: {res.get('error')}")
