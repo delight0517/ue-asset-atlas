@@ -78,7 +78,7 @@ if os.path.isfile(sp_plugin_src):
         assert h_sp == h_spd, f"SP plugin mismatch {sp_plugin_dst}"
         print("SP_PLUGIN_SYNC_OK", h_sp)
 
-for extra_name in ("continuous_mesh_stitch.py", "atlas_addon_hot_reload.py", "atlas_antigravity_chat.py"):
+for extra_name in ("atlas_face_fill.py", "continuous_mesh_stitch.py","atlas_addon_hot_reload.py", "atlas_antigravity_chat.py"):
     extra_src = os.path.join(root, "Integrations", "Blender", extra_name)
     if os.path.isfile(extra_src):
         py_compile.compile(extra_src, doraise=True)

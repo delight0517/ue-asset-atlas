@@ -23,6 +23,13 @@ from math import atan2, floor, pi
 from random import Random
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, StringProperty
 
+try:
+    import atlas_face_fill
+except ImportError:
+    import sys
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+    import atlas_face_fill
+
 _addon_keymaps = []
 _substance_mode_keymaps = []
 _active_stencil_bypass = {}
@@ -2743,6 +2750,10 @@ class PAINT_OT_painter_shortcut(bpy.types.Operator):
             delta = max(1, round(brush.size * 0.1))
             brush.size = max(1, brush.size - delta) if self.action == "BRUSH_SMALLER" else min(5000, brush.size + delta)
         elif self.action == "INVERT_COLOR":
+            value = atlas_face_fill.invert_mask_color(context)
+            if value is not None:
+                self.report({"INFO"}, "마스크 칠: " + ("흰색" if value >= 0.5 else "검정"))
+                return {"FINISHED"}
             if hasattr(scene, "atlas_polygon_fill_value"):
                 scene.atlas_polygon_fill_value = (
                     0.0 if float(scene.atlas_polygon_fill_value) >= 0.5 else 1.0
@@ -3946,6 +3957,10 @@ def _atlas_polygon_fill_commit(context, img, target_kind, texture_set):
             synchronize(context, mask=bool(getattr(project, "paint_mask", False)))
         except Exception:
             pass
+    # A redraw alone keeps the viewport's accumulated frame with the old texture.
+    obj = getattr(context, "active_object", None)
+    if obj is not None and obj.type == "MESH":
+        obj.update_tag(refresh={"DATA"})
     screen = getattr(context, "screen", None)
     if screen is not None:
         for area in screen.areas:
@@ -4002,7 +4017,8 @@ def _atlas_point_tri_dist_sq_3d(p, a, b, c):
     return (p - (a + b + c) / 3.0).length_squared + 1.0
 
 
-def _atlas_collect_fill_uv_triangles(mesh, face_index, mode, hit_point_local=None, hit_uv=None):
+def _atlas_collect_fill_uv_triangles(mesh, face_index, mode, hit_point_local=None, hit_uv=None,
+                                     faces_out=None):
     """Collect UV triangles and a stroke-dedup key for TRIANGLE / POLYGON / MESH / UV_CHUNK."""
     import bmesh
 
@@ -4018,6 +4034,9 @@ def _atlas_collect_fill_uv_triangles(mesh, face_index, mode, hit_point_local=Non
         loops = hit_face.loops
         if len(loops) < 3:
             return [], None
+
+        if faces_out is not None:
+            faces_out.add(face_index)
 
         if mode == "TRIANGLE":
             tris = [(loops[0], loops[i], loops[i + 1]) for i in range(1, len(loops) - 1)]
@@ -4060,40 +4079,12 @@ def _atlas_collect_fill_uv_triangles(mesh, face_index, mode, hit_point_local=Non
             ]
             return uv_tris, (face_index, -1)
 
-        # MESH or UV_CHUNK: BFS flood fill across connected faces
-        visited = {hit_face.index}
-        queue = [hit_face]
-        collected_faces = [hit_face]
-        uv_eps_sq = 1e-9
-
-        def _edge_uv_match(f_a, f_b, edge):
-            v1, v2 = edge.verts[0], edge.verts[1]
-            uv_a1 = uv_a2 = uv_b1 = uv_b2 = None
-            for lp in f_a.loops:
-                if lp.vert == v1:
-                    uv_a1 = lp[uv_layer].uv
-                elif lp.vert == v2:
-                    uv_a2 = lp[uv_layer].uv
-            for lp in f_b.loops:
-                if lp.vert == v1:
-                    uv_b1 = lp[uv_layer].uv
-                elif lp.vert == v2:
-                    uv_b2 = lp[uv_layer].uv
-            if uv_a1 is None or uv_a2 is None or uv_b1 is None or uv_b2 is None:
-                return False
-            return (uv_a1 - uv_b1).length_squared <= uv_eps_sq and (uv_a2 - uv_b2).length_squared <= uv_eps_sq
-
-        while queue:
-            curr = queue.pop()
-            for edge in curr.edges:
-                for nbr in edge.link_faces:
-                    if nbr.index in visited:
-                        continue
-                    if mode == "UV_CHUNK" and not _edge_uv_match(curr, nbr, edge):
-                        continue
-                    visited.add(nbr.index)
-                    queue.append(nbr)
-                    collected_faces.append(nbr)
+        # MESH (bucket) or UV_CHUNK: flood up to the paint boundary lines
+        collected_faces = atlas_face_fill.flood_faces(
+            bm, hit_face, uv_layer if mode == "UV_CHUNK" else None)
+        visited = {f.index for f in collected_faces}
+        if faces_out is not None:
+            faces_out.update(visited)
 
         uv_tris = []
         for f in collected_faces:
@@ -4115,70 +4106,8 @@ def _atlas_collect_fill_uv_triangles(mesh, face_index, mode, hit_point_local=Non
 
 
 def _atlas_rasterize_uv_triangles(img, uv_tris, fill_value, bleed_px=2):
-    """Rasterize UV triangles into img.pixels using vectorized numpy edge functions."""
-    import numpy as np
-
-    if img is None or not uv_tris:
-        return 0
-    w, h = int(img.size[0]), int(img.size[1])
-    if w <= 0 or h <= 0:
-        return 0
-
-    mask = np.zeros((h, w), dtype=bool)
-    for (u0, v0), (u1, v1), (u2, v2) in uv_tris:
-        x0, y0 = u0 * w, v0 * h
-        x1, y1 = u1 * w, v1 * h
-        x2, y2 = u2 * w, v2 * h
-
-        area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-        if abs(area) < 1e-6:
-            continue
-
-        xmin = max(0, int(math.floor(min(x0, x1, x2))))
-        xmax = min(w - 1, int(math.ceil(max(x0, x1, x2))))
-        ymin = max(0, int(math.floor(min(y0, y1, y2))))
-        ymax = min(h - 1, int(math.ceil(max(y0, y1, y2))))
-        if xmax < xmin or ymax < ymin:
-            continue
-
-        xs = np.arange(xmin, xmax + 1, dtype=np.float32) + 0.5
-        ys = np.arange(ymin, ymax + 1, dtype=np.float32) + 0.5
-        gx, gy = np.meshgrid(xs, ys)
-
-        e0 = (x1 - x0) * (gy - y0) - (y1 - y0) * (gx - x0)
-        e1 = (x2 - x1) * (gy - y1) - (y2 - y1) * (gx - x1)
-        e2 = (x0 - x2) * (gy - y2) - (y0 - y2) * (gx - x2)
-
-        if area > 0.0:
-            inside = (e0 >= -1e-4) & (e1 >= -1e-4) & (e2 >= -1e-4)
-        else:
-            inside = (e0 <= 1e-4) & (e1 <= 1e-4) & (e2 <= 1e-4)
-
-        mask[ymin : ymax + 1, xmin : xmax + 1] |= inside
-
-    if not np.any(mask):
-        return 0
-
-    for _ in range(max(0, int(bleed_px))):
-        dilated = mask.copy()
-        if h > 1:
-            dilated[1:, :] |= mask[:-1, :]
-            dilated[:-1, :] |= mask[1:, :]
-        if w > 1:
-            dilated[:, 1:] |= mask[:, :-1]
-            dilated[:, :-1] |= mask[:, 1:]
-        mask = dilated
-
-    pixels = np.empty(w * h * 4, dtype=np.float32)
-    img.pixels.foreach_get(pixels)
-    pixels = pixels.reshape((h, w, 4))
-    val = float(max(0.0, min(1.0, fill_value)))
-    pixels[mask, 0] = val
-    pixels[mask, 1] = val
-    pixels[mask, 2] = val
-    pixels[mask, 3] = 1.0
-    img.pixels.foreach_set(pixels.ravel())
-    return int(np.count_nonzero(mask))
+    """Gray-value wrapper over the shared rasterizer."""
+    return atlas_face_fill.rasterize(img, uv_tris, (fill_value,) * 3, bleed_px)
 
 
 class PAINT_OT_atlas_polygon_fill_flip(bpy.types.Operator):
@@ -4190,6 +4119,10 @@ class PAINT_OT_atlas_polygon_fill_flip(bpy.types.Operator):
 
     def execute(self, context):
         scene = context.scene
+        value = atlas_face_fill.invert_mask_color(context)
+        if value is not None:
+            self.report({"INFO"}, f"Polygon Fill value: {value:.2f}")
+            return {"FINISHED"}
         new_val = 0.0 if float(getattr(scene, "atlas_polygon_fill_value", 1.0)) >= 0.5 else 1.0
         scene.atlas_polygon_fill_value = new_val
         if _open_painter_runtime_ready() and getattr(scene, "open_painter", None) is not None:
@@ -4277,8 +4210,10 @@ class PAINT_OT_atlas_polygon_fill_click(bpy.types.Operator):
             if hit_face_idx < 0:
                 return False
 
+        faces = set()
         uv_tris, stroke_key = _atlas_collect_fill_uv_triangles(
-            obj.data, hit_face_idx, mode, hit_point_local=hit_point_local, hit_uv=hit_uv
+            obj.data, hit_face_idx, mode, hit_point_local=hit_point_local, hit_uv=hit_uv,
+            faces_out=faces,
         )
         if not uv_tris or stroke_key in self._visited_keys:
             return False
@@ -4289,13 +4224,11 @@ class PAINT_OT_atlas_polygon_fill_click(bpy.types.Operator):
             self.report({"WARNING"}, "Polygon Fill 대상 마스크/페인트 이미지를 찾지 못했습니다.")
             return False
 
-        fill_val = float(getattr(scene, "atlas_polygon_fill_value", 1.0))
-        if target_kind == "OPEN_PAINTER":
-            project = getattr(scene, "open_painter", None)
-            if project is not None and getattr(project, "paint_mask", False):
-                fill_val = float(getattr(project, "paint_value", fill_val))
-        bleed_px = int(getattr(scene, "atlas_polygon_fill_bleed", 2))
-        filled_px = _atlas_rasterize_uv_triangles(img, uv_tris, fill_val, bleed_px=bleed_px)
+        filled_px = atlas_face_fill.rasterize(
+            img, uv_tris, atlas_face_fill.paint_rgb(context, img, target_kind),
+            bleed_px=int(getattr(scene, "atlas_polygon_fill_bleed", 2)),
+            protect=atlas_face_fill.neighbor_triangles(obj.data, faces),
+        )
         if filled_px > 0:
             _atlas_polygon_fill_commit(context, img, target_kind, texture_set)
             self._total_filled += filled_px
@@ -5999,8 +5932,7 @@ class VIEW3D_PT_substance_painter_mode(bpy.types.Panel):
             r1.operator(PAINT_OT_open_ucupaint_layer_stack.bl_idname, text="Ucupaint Layers", icon="RENDERLAYERS")
         elif hasattr(bpy.ops.paint, "open_painter_layers_window"):
             r1.operator("paint.open_painter_layers_window", text="레이어 창", icon="RENDERLAYERS")
-        if hasattr(bpy.ops.paint, "fill_selected_faces_mask"):
-            r1.operator("paint.fill_selected_faces_mask", text="면 채우기", icon="FACESEL")
+        r1.operator("paint.atlas_fill_faces", text="면 채우기", icon="FACESEL")
 
         if is_on:
             image_paint = scene.tool_settings.image_paint
@@ -6080,6 +6012,8 @@ class VIEW3D_PT_substance_painter_mode(bpy.types.Panel):
             pf_vals.prop(scene, "atlas_polygon_fill_value", text="Value")
             pf_vals.operator(PAINT_OT_atlas_polygon_fill_flip.bl_idname, text="X", icon="ARROW_LEFTRIGHT")
             pf_vals.prop(scene, "atlas_polygon_fill_bleed", text="Bleed")
+
+        atlas_face_fill.draw_panel(layout, context)
 
         box2 = layout.box()
         box2.label(text="Smart Layer UV Mask · 선택 면", icon="UV_FACESEL")
@@ -9181,6 +9115,7 @@ def register():
     _register_painter_brush_curve_controls()
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    atlas_face_fill.register(_atlas_polygon_fill_resolve_target, _atlas_polygon_fill_commit)
     if IMAGE_FH_atlas_drop_layer is not None:
         bpy.utils.register_class(IMAGE_FH_atlas_drop_layer)
     bpy.types.Scene.substance_painter_mode = BoolProperty(
@@ -9262,7 +9197,7 @@ def register():
         items=[
             ("TRIANGLE", "Tri", "Fill individual triangles", "MESH_DATA", 0),
             ("POLYGON", "Poly", "Fill quad/n-gon polygons", "FACESEL", 1),
-            ("MESH", "Mesh", "Fill connected mesh elements", "OBJECT_DATA", 2),
+            ("MESH", "Bucket", "Pour: fill connected faces up to the paint boundary lines", "OBJECT_DATA", 2),
             ("UV_CHUNK", "UV", "Fill connected UV islands", "UV_ISLANDSEL", 3),
         ],
         default="POLYGON",
@@ -9450,6 +9385,11 @@ def register():
             )
             kmi_view3d_fn.properties.action = action
             _track_sp_kmi(km, kmi_view3d_fn)
+
+        kmi_fill_faces = km.keymap_items.new(
+            "paint.atlas_fill_faces", type="BACK_SPACE", value="PRESS", alt=True, head=True
+        )
+        _track_sp_kmi(km, kmi_fill_faces)
 
         km_image = kc.keymaps.new(name="Image", space_type="IMAGE_EDITOR")
         kmi_pf_2d = km_image.keymap_items.new(
@@ -9711,6 +9651,7 @@ def unregister():
             bpy.utils.unregister_class(IMAGE_FH_atlas_drop_layer)
         except Exception:
             pass
+    atlas_face_fill.unregister()
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
 
