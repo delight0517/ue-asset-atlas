@@ -1,6 +1,7 @@
-"""Self-closing GUI check: painting a mask on real colors, mask thumbnails, "+" menu.
+"""Self-closing GUI check of the Painter screen: real mouse events on the layer stack.
 
-blender --factory-startup --window-geometry 0 0 1700 1150 --python verify_material_studio_gui.py \
+blender --factory-startup --enable-event-simulate --window-geometry 0 0 1900 1100 \
+    --python verify_material_studio_gui.py \
     -- <addons dir with ucupaint> <screenshot dir> [dir with a newer substance_painter_mode.py]
 """
 
@@ -13,150 +14,251 @@ import bpy
 
 bpy.context.preferences.view.show_splash = False  # must run before the window draws
 
-ADDONS, OUT =sys.argv[sys.argv.index("--") + 1:][:2]
+ADDONS, OUT = sys.argv[sys.argv.index("--") + 1:][:2]
 EXTRA = sys.argv[sys.argv.index("--") + 3:]
 sys.path.insert(0, ADDONS)
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "Integrations", "Blender")))
-# The studio module must come from this checkout, the painter add-on may come from EXTRA.
+# The studio modules must come from this checkout, the painter add-on may come from EXTRA.
 import atlas_material_studio as ams  # noqa: E402
+import atlas_painter_layers as apl  # noqa: E402
 
 sys.path[0:0] = EXTRA
 
 
-def view():
-    window = bpy.context.window_manager.windows[0]
-    area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
-    return window, area
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+    print("PASS", message)
 
 
-def region(area, kind):
-    return next(r for r in area.regions if r.type == kind)
+def window():
+    return bpy.context.window_manager.windows[0]
 
 
-def in_view(window, area):
-    return bpy.context.temp_override(window=window, area=area, region=region(area, "WINDOW"))
+def area_of(kind):
+    return max((a for a in window().screen.areas if a.type == kind), key=lambda a: a.width * a.height)
+
+
+def in_area(area):
+    region = next(r for r in area.regions if r.type == "WINDOW")
+    return bpy.context.temp_override(window=window(), area=area, region=region)
 
 
 def shot(name):
-    with bpy.context.temp_override(window=view()[0]):
+    with bpy.context.temp_override(window=window()):
         bpy.ops.screen.screenshot(filepath=os.path.join(OUT, name))
     print("SHOT", name)
 
 
+def obj():
+    return bpy.data.objects["파이프"]
+
+
+def yp():
+    return ams.yp_node_of(obj().active_material).node_tree.yp
+
+
+def names():
+    return [layer.name for layer in yp().layers]
+
+
+def point(action):
+    """Window coordinates of the middle of a layer stack widget."""
+    area = apl.dock_area(window().screen)
+    region = next(r for r in area.regions if r.type == "WINDOW")
+    with in_area(area):
+        items = apl.build(bpy.context, region.width, region.height,
+                          bpy.context.preferences.system.ui_scale)
+    widget = next(w for w in items if w.action == action)
+    return region.x + int(widget.x + widget.w / 2), region.y + int(widget.y + widget.h / 2)
+
+
+def event(kind, value, at, **modifiers):
+    window().event_simulate(type=kind, value=value, x=at[0], y=at[1], **modifiers)
+
+
+def click(action, button="LEFTMOUSE", **modifiers):
+    at = point(action)
+    event("MOUSEMOVE", "NOTHING", at)
+    event(button, "PRESS", at, **modifiers)
+    event(button, "RELEASE", at, **modifiers)
+
+
+def escape():
+    at = (window().width // 2, window().height // 2)
+    event("ESC", "PRESS", at)
+    event("ESC", "RELEASE", at)
+
+
 def setup():
-    bpy.context.preferences.view.ui_scale = 0.75
     addon_utils.enable("ucupaint", default_set=True)
     try:
         import substance_painter_mode
         substance_painter_mode.register()
     except Exception:
         traceback.print_exc()
-    # Scripts cannot switch sidebar tabs, so show the studio in the default "Item" tab.
-    for cls in ams.CLASSES:
-        if issubclass(cls, bpy.types.Panel):
-            cls.bl_category = "Item"
-    for name in ("VIEW3D_PT_item_transform", "VIEW3D_PT_transform"):
-        panel = getattr(bpy.types, name, None)
-        if panel is not None:
-            bpy.utils.unregister_class(panel)
     ams.register()
-    for obj in list(bpy.data.objects):
-        if obj.type == "MESH":
-            bpy.data.objects.remove(obj)
+    for item in list(bpy.data.objects):
+        if item.type == "MESH":
+            bpy.data.objects.remove(item)
 
 
 def build():
-    window, area = view()
-    area.spaces.active.show_region_ui = True
-    with in_view(window, area):
-        scene = bpy.context.scene
-        bpy.ops.mesh.primitive_cube_add(location=(30, 0, 0))
-        scene.ams_color = (0.05, 0.35, 0.08)
-        bpy.ops.ams.color_layer(target="NEW")
-        moss = bpy.context.active_object.active_material
-        moss.name = "이끼"
-        bpy.ops.mesh.primitive_cube_add()
-        obj = bpy.context.active_object
-        scene.ams_color = (0.7, 0.18, 0.08)
-        bpy.ops.ams.color_layer(target="NEW")
-        obj.active_material.name = "벽돌"
-        scene.ams_stack_source = moss
-        bpy.ops.ams.stack_material(mix_name="이끼 낀 벽돌")
-        yp = ams.yp_node_of(obj.active_material).node_tree.yp
-        index = next(i for i, layer in enumerate(yp.layers) if layer.name == "이끼")
-        bpy.ops.ams.paint(layer_index=index, mask_index=0)
+    """The four layers of the reference picture: Metal (masked), Wood, Layer 2 (hidden), Layer 1."""
+    area = area_of("VIEW_3D")
+    with in_area(area):
+        context = bpy.context
+        bpy.ops.mesh.primitive_monkey_add()
+        model = context.active_object
+        model.name = "파이프"
+        bpy.ops.object.shade_smooth()
+        context.scene.ams_color = (0.3, 0.3, 0.3)
+        apl.new_layer(context, "PAINT")
+        apl.new_layer(context, "PAINT")
+        context.scene.ams_color = (0.23, 0.07, 0.035)
+        apl.new_layer(context, "FILL")
+        yp().layers[0].name = "Wood"
+        context.scene.ams_color = (0.45, 0.2, 0.12)
+        apl.new_layer(context, "FILL")
+        yp().layers[0].name = "Metal"
+        yp().layers[names().index("Layer 2")].enable = False
+        bpy.ops.ams.add_mask(kind="BLACK")
+        for polygon in model.data.polygons:
+            polygon.select = polygon.center.z > 0.15
+        bpy.ops.ams.fill(value=1.0, selected_only=True)
+        bpy.ops.view3d.view_axis(type="FRONT")
         bpy.ops.view3d.view_selected()
 
 
-def stroke():
-    window, area = view()
-    main = region(area, "WINDOW")
-    ams._brush_color(bpy.context, (1.0, 1.0, 1.0))
-    paint = bpy.context.tool_settings.image_paint
-    for owner in (paint.brush, getattr(paint, "unified_paint_settings", None)):
-        if owner is not None:
-            owner.size = 90
-    cx, cy = main.width // 2, main.height // 2
-    spots = [(cx - 60 + i * 5, cy - 40 + i * 4) for i in range(24)]
-    points = [{
-        "name": "", "mouse": spot, "mouse_event": spot,
-        "pressure": 1.0, "size": 90, "time": float(i), "is_start": i == 0,
-        "location": (0, 0, 0), "x_tilt": 0.0, "y_tilt": 0.0,
-    } for i, spot in enumerate(spots)]
-    with in_view(window, area):
-        image, _uv = ams._paint_target(bpy.context)
-        before = ams.thumb_pixels(image).copy()
-        options = {}
-        if "override_location" in bpy.ops.paint.image_paint.get_rna_type().properties:
-            options["override_location"] = True
-        print("REGION", main.width, main.height, "options", options)
-        print("RESULT", bpy.ops.paint.image_paint(stroke=points, **options))
-        changed = int((abs(ams.thumb_pixels(image) - before) > 0.05).sum())
-        print("STROKE thumbnail values changed:", changed, "dirty:", image.is_dirty)
-        print("SHADING", area.spaces.active.shading.type, "MODE", bpy.context.mode)
+def open_painter():
+    with in_area(area_of("VIEW_3D")):
+        bpy.ops.ams.painter_screen()
+    return 14.0
 
 
-def painted():
-    shot("ms_paint.png")
-    bpy.utils.unregister_class(ams.AMS_PT_material)  # bring the layer list on screen
+def opened():
+    screen = window().screen
+    print("WORKSPACE", window().workspace.name,
+          sorted((a.type, a.x, a.y, a.width, a.height) for a in screen.areas))
+    dock = apl.dock_area(screen)
+    check(dock is not None, "layer stack area added to the Painter screen")
+    check(any(a.type == "IMAGE_EDITOR" for a in screen.areas), "2D view next to the 3D view")
+    check(any(a.type == "PROPERTIES" for a in screen.areas), "properties editor present")
+    print("MATERIAL", obj().active_material.name, "painter mode",
+          getattr(bpy.context.scene, "substance_painter_mode", None))
+    check(ams.yp_node_of(obj().active_material) is not None,
+          "the layered material stays on the object")
+    main = max((a for a in screen.areas if a.type == "VIEW_3D"), key=lambda a: a.width * a.height)
+    with in_area(main):
+        bpy.ops.view3d.view_axis(type="FRONT")
+    view = main.spaces.active.region_3d
+    view.view_location, view.view_distance = (0.0, 0.0, 0.0), 6.0
+    main.spaces.active.overlay.show_extras = False  # keep the camera and light out of the shot
+    check(names() == ["Metal", "Wood", "Layer 2", "Layer 1"], f"reference layers ({names()})")
+    click(("thumb", 0, 0))
 
 
-def layers():
-    shot("ms_masks.png")
-    window, area = view()
-    with in_view(window, area):
-        bpy.ops.ams.effect_layer(kind="NOISE")
+def mask_target():
+    shot("painter_screen.png")
+    check(yp().layers[0].masks[0].active_edit and obj().mode == "TEXTURE_PAINT",
+          "real click on the mask thumbnail paints the mask")
+    click(("thumb", 0, -1))
 
 
-def effect():
-    shot("ms_effect.png")
-    window, area = view()
-    for other in window.screen.areas:  # the "+ 믹스" button in the material tab
-        if other.type == "PROPERTIES":
-            other.spaces.active.context = "MATERIAL"
-    with in_view(window, area):
-        window.cursor_warp(window.width // 2, int(window.height * 0.7))
-        bpy.ops.wm.call_menu(name="AMS_MT_mixed")
+def content_target():
+    check(not yp().layers[0].masks[0].active_edit, "real click on the content thumbnail leaves the mask")
+    click(("eye", 2))
 
 
-def menu():
-    shot("ms_menu.png")
+def eye():
+    check(yp().layers[2].enable, "real click on the eye shows the layer")
+    click(("eye", 2))
 
 
-STEPS = [setup, build, stroke, painted, layers, effect, menu]
+def drag():
+    start, end = point(("name", 0)), point(("name", 1))
+    low = (end[0], end[1] - 14)
+    event("MOUSEMOVE", "NOTHING", start)
+    event("LEFTMOUSE", "PRESS", start)
+    event("MOUSEMOVE", "NOTHING", (start[0], start[1] - 12))
+    event("MOUSEMOVE", "NOTHING", low)
+    event("LEFTMOUSE", "RELEASE", low)
+
+
+def dragged():
+    check(names() == ["Wood", "Metal", "Layer 2", "Layer 1"], f"drag reorders layers ({names()})")
+    with in_area(apl.dock_area(window().screen)):
+        apl.move_step(bpy.context, 1, "UP")
+    click(("thumb", 0, 0))
+
+
+def open_blend():
+    click(("blend", 0))
+
+
+def blend_menu():
+    check(yp().layers[0].masks[0].active_edit, "the blend column keeps the mask target")
+    shot("painter_blend_menu.png")
+    escape()
+
+
+def hover():
+    event("MOUSEMOVE", "NOTHING", point(("tool", "FILL")))
+
+
+def hovered():
+    check(apl._state.get("tip") == "필 레이어", "hovering a toolbar icon names it")
+    shot("painter_tooltip.png")
+
+
+def open_context():
+    click(("row", 1), button="RIGHTMOUSE")
+
+
+def context_menu():
+    shot("painter_context_menu.png")
+    escape()
+
+
+def add_folder():
+    click(("tool", "FOLDER"))
+
+
+def folder_added():
+    check(yp().layers[yp().active_layer_index].type == "GROUP", "real click on the folder button")
+    shot("painter_folder.png")
+    with in_area(apl.dock_area(window().screen)):
+        apl.delete_layers(bpy.context, [yp().active_layer_index])
+    click(("thumb", 0, 0))
+
+
+def channel_view():
+    area = max((a for a in window().screen.areas if a.type == "VIEW_3D"),
+               key=lambda a: a.width * a.height)
+    with in_area(area):
+        bpy.ops.ams.view_channel(channel=0)
+
+
+def channel_shot():
+    shot("painter_channel.png")
+
+
+STEPS = [setup, build, open_painter, opened, mask_target, content_target, eye, drag, dragged,
+         hover, hovered, open_blend, blend_menu, open_context, context_menu, add_folder, folder_added,
+         channel_view, channel_shot]
 
 
 def run():
     try:
-        STEPS.pop(0)()
+        delay = STEPS.pop(0)()
     except Exception:
         traceback.print_exc()
         sys.stdout.flush()
         os._exit(1)
     sys.stdout.flush()
     if STEPS:
-        return 4.0
+        return delay or 2.0
     print("MATERIAL_STUDIO_GUI_OK")
     sys.stdout.flush()
     os._exit(0)

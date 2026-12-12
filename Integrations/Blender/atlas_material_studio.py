@@ -5,6 +5,7 @@
 real colors -> 4 check, bake, export.
 """
 
+import importlib
 import os
 import re
 import sys
@@ -17,7 +18,7 @@ from bpy.props import (
 bl_info = {
     "name": "Atlas Material Studio",
     "author": "UE Asset Atlas",
-    "version": (1, 1, 0),
+    "version": (1, 2, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > Seam & Painter",
     "category": "Material",
@@ -652,8 +653,13 @@ def _select_target(context, layer_index, mask_index):
 
 def _show_real_colors(context, yp):
     """Paint masks while the viewport keeps showing the finished material."""
-    if yp.preview_mode:
+    # A single channel view chosen in the Painter screen stays while painting.
+    if yp.preview_mode and yp.preview_mode_type != "CHANNEL":
         yp.preview_mode = False
+    _show_shading(context)
+
+
+def _show_shading(context):
     for window in context.window_manager.windows:
         for area in window.screen.areas:
             if area.type != "VIEW_3D":
@@ -977,6 +983,7 @@ class AMS_OT_mask_view(bpy.types.Operator):
             if layer is None or not any(mask.active_edit for mask in layer.masks):
                 self.report({"ERROR"}, "먼저 마스크 썸네일 아래의 '칠하기'를 눌러주세요")
                 return {"CANCELLED"}
+        yp.preview_mode = False
         _show_real_colors(context, yp)
         if self.mask_only:
             yp.preview_mode_type = "SPECIFIC_MASK"
@@ -988,6 +995,7 @@ class AMS_OT_mask_view(bpy.types.Operator):
 
 THUMB = 64
 _thumbs = None
+thumb_listeners = []  # callbacks(image or None) for other thumbnail caches
 
 
 def thumb_pixels(image):
@@ -1025,6 +1033,9 @@ def _thumb(image):
 
 def _refresh_thumb(image):
     """Re-read a cached thumbnail; True when it actually changed."""
+    if image is not None:
+        for callback in thumb_listeners:
+            callback(image)
     if _thumbs is None or image is None or image.name_full not in _thumbs:
         return False
     preview = _thumbs[image.name_full]
@@ -1036,6 +1047,8 @@ def _refresh_thumb(image):
 def _clear_thumbs():
     if _thumbs is not None:
         _thumbs.clear()
+    for callback in thumb_listeners:
+        callback(None)
 
 
 def _watch_strokes():
@@ -1173,6 +1186,10 @@ class AMS_PT_root(_Panel, bpy.types.Panel):
             row.menu("AMS_MT_mixed", text="", icon="ADD")
             if is_mix(obj.active_material):
                 layout.prop(obj.active_material, "name", text="믹스 이름")
+        if "painter_screen" in dir(bpy.ops.ams):
+            row = layout.row()
+            row.scale_y = 1.4
+            row.operator("ams.painter_screen", icon="RENDERLAYERS")
         if hasattr(context.scene, "substance_painter_mode"):
             on = context.scene.substance_painter_mode
             _ops(layout, "paint.enter_substance_mode",
@@ -1447,10 +1464,33 @@ def register():
         panel = getattr(bpy.types, name, None)
         if panel is not None:
             panel.append(_draw_in_material_tab)
+    layers = _painter_layers()
+    if layers is not None:
+        layers.register()
+
+
+def _painter_layers():
+    """The Painter style layer stack, shipped next to this file."""
+    # Under its add-on name this module must be importable as "atlas_material_studio".
+    sys.modules.setdefault("atlas_material_studio", sys.modules[__name__])
+    try:
+        import atlas_painter_layers
+    except ModuleNotFoundError as exc:
+        if exc.name != "atlas_painter_layers":
+            raise
+        return None
+    if atlas_painter_layers.ams is not sys.modules["atlas_material_studio"]:
+        # This module was reloaded (add-on update): the stack must see the new one.
+        sys.modules["atlas_material_studio"] = sys.modules[__name__]
+        atlas_painter_layers = importlib.reload(atlas_painter_layers)
+    return atlas_painter_layers
 
 
 def unregister():
     global _thumbs
+    layers = sys.modules.get("atlas_painter_layers")
+    if layers is not None:
+        layers.unregister()
     for timer in (_hide_later, _watch_strokes):
         if bpy.app.timers.is_registered(timer):
             bpy.app.timers.unregister(timer)
