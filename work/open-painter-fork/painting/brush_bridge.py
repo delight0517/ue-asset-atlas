@@ -83,6 +83,12 @@ def draw(layout, context):
     strength_owner = unified if getattr(unified, "use_unified_strength", False) else brush
     color_targ = unified if getattr(unified, "use_unified_color", False) else brush
 
+    color_row = brush_box.row(align=True)
+    color_row.prop(color_targ, "color", text="FG")
+    color_row.operator("paint.brush_colors_flip", text="", icon="ARROW_LEFTRIGHT")
+    if hasattr(color_targ, "secondary_color"):
+        color_row.prop(color_targ, "secondary_color", text="BG")
+
     row = brush_box.row(align=True)
     row.prop(size_owner, "size", text="Size")
     row.prop(brush, "use_pressure_size", text="", icon="STYLUS_PRESSURE")
@@ -106,7 +112,6 @@ def draw(layout, context):
             slider=True,
         )
 
-    brush_box.prop(color_targ, "color", text="Color")
     brush_box.prop(brush, "spacing", text="Spacing")
 
     slot = getattr(brush, "mask_texture_slot", None) or getattr(brush, "texture_slot", None)

@@ -3,7 +3,13 @@
 from pathlib import Path
 
 import bpy
+"""Painter arrangement using Blender panels, RNA widgets and its native asset shelf."""
+
+from pathlib import Path
+
+import bpy
 from bpy.app.handlers import persistent
+from bpy.utils import previews as bpy_previews
 from bpy_extras.io_utils import ImportHelper
 
 from ..constants import BLEND_ITEMS
@@ -37,6 +43,197 @@ def catalog(local=True):
 
 def handles():
     return [image for image in bpy.data.images if ASSET_KEY in image]
+
+
+_LAYER_PREVIEW_PENDING = set()
+_LAYER_PREVIEW_TIMER_ACTIVE = False
+_LAYER_PREVIEW_SIZE = 32
+_LAYER_PREVIEW_NAME_PREFIX = ".OP Layer Preview "
+try:
+    bpy_previews.remove(_LAYER_PREVIEW_COLLECTION)
+except Exception:
+    pass
+_LAYER_PREVIEW_COLLECTION = bpy_previews.new()
+_LAYER_PREVIEW_SIGNATURES = {}
+
+
+def _layer_preview_image(layer, texture_set=None, seen=None):
+    """Resolve this layer's texture or a representative descendant of a folder."""
+    seen = set() if seen is None else seen
+    layer_id = str(getattr(layer, "id", "") or "")
+    if layer_id in seen:
+        return None
+    seen.add(layer_id)
+
+    asset_key = str(layer.get("open_painter_asset_key", "") or "")
+    if asset_key:
+        image = next(
+            (item for item in bpy.data.images if item.get(ASSET_KEY) == asset_key),
+            None,
+        )
+        if image is not None:
+            return image
+
+    for channel_name in ("BASE_COLOR", "NORMAL", "ROUGHNESS", "METALLIC"):
+        channel = channel_for(layer, channel_name)
+        image = getattr(channel, "image", None) if channel is not None else None
+        if image is not None:
+            return image
+
+    if getattr(layer, "type", "") == "FOLDER" and texture_set is not None:
+        for child in texture_set.layers:
+            if child.parent_id == layer_id:
+                image = _layer_preview_image(child, texture_set, seen)
+                if image is not None:
+                    return image
+    return None
+
+
+def _layer_preview_color(layer, texture_set=None, seen=None):
+    """Return a representative Base Color for image-free fill and folder layers."""
+    seen = set() if seen is None else seen
+    layer_id = str(getattr(layer, "id", "") or "")
+    if layer_id in seen:
+        return None
+    seen.add(layer_id)
+
+    channel = channel_for(layer, "BASE_COLOR")
+    image = getattr(channel, "image", None) if channel is not None else None
+    if channel is not None and image is None:
+        try:
+            return tuple(float(value) for value in channel.color)
+        except Exception:
+            pass
+
+    if getattr(layer, "type", "") == "FOLDER" and texture_set is not None:
+        for child in texture_set.layers:
+            if child.parent_id == layer_id:
+                color = _layer_preview_color(child, texture_set, seen)
+                if color is not None:
+                    return color
+    return None
+
+
+def _layer_preview_signature(layer, source, color):
+    return repr((
+        source.name_full if source is not None else "",
+        tuple(source.size) if source is not None else (),
+        bool(source.is_dirty) if source is not None else False,
+        bool(getattr(layer, "dirty", False)),
+        color,
+    ))
+
+
+def _layer_preview_pixels(image, color=None, size=_LAYER_PREVIEW_SIZE):
+    """Build a compact independent preview buffer; never modify source/shelf images."""
+    from array import array
+
+    pixels = array("f")
+    if image is not None and image.size[0] > 0 and image.size[1] > 0 and image.has_data:
+        width, height = int(image.size[0]), int(image.size[1])
+        source = image.pixels
+        for y in range(size):
+            source_y = min(height - 1, int((y + 0.5) * height / size))
+            for x in range(size):
+                source_x = min(width - 1, int((x + 0.5) * width / size))
+                offset = (source_y * width + source_x) * 4
+                pixels.extend(source[offset:offset + 4])
+        return pixels
+
+    rgba = tuple(color or (0.45, 0.45, 0.45, 1.0))
+    if len(rgba) == 3:
+        rgba += (1.0,)
+    for _ in range(size * size):
+        pixels.extend(rgba[:4])
+    return pixels
+
+
+def _create_layer_preview(layer, texture_set=None):
+    """Create an independent custom UI icon; never add images to the artist's .blend."""
+    source = _layer_preview_image(layer, texture_set)
+    color = _layer_preview_color(layer, texture_set) if source is None else None
+    if source is None and color is None:
+        return 0
+
+    layer_id = str(getattr(layer, "id", "") or layer.as_pointer())
+    preview_name = _LAYER_PREVIEW_NAME_PREFIX + layer_id
+    signature = _layer_preview_signature(layer, source, color)
+    try:
+        preview = _LAYER_PREVIEW_COLLECTION.get(preview_name)
+        if (
+            preview is not None
+            and _LAYER_PREVIEW_SIGNATURES.get(preview_name) == signature
+            and preview.icon_id
+        ):
+            return int(preview.icon_id)
+
+        if preview is not None:
+            del _LAYER_PREVIEW_COLLECTION[preview_name]
+        preview = _LAYER_PREVIEW_COLLECTION.new(preview_name)
+        pixels = _layer_preview_pixels(source, color)
+        preview.image_size = (_LAYER_PREVIEW_SIZE, _LAYER_PREVIEW_SIZE)
+        preview.image_pixels_float = pixels
+        _LAYER_PREVIEW_SIGNATURES[preview_name] = signature
+        return int(preview.icon_id)
+    except Exception:
+        return 0
+
+
+def _flush_layer_preview_queue():
+    global _LAYER_PREVIEW_TIMER_ACTIVE
+    _LAYER_PREVIEW_TIMER_ACTIVE = False
+    pending = set(_LAYER_PREVIEW_PENDING)
+    _LAYER_PREVIEW_PENDING.clear()
+    texture_set = active_set(bpy.context)
+    if texture_set is not None:
+        wanted = {str(layer_id) for layer_id in pending}
+        for layer in texture_set.layers:
+            if str(layer.id) in wanted:
+                _create_layer_preview(layer, texture_set)
+    manager = getattr(bpy.context, "window_manager", None)
+    if manager is not None:
+        for window in manager.windows:
+            for area in window.screen.areas:
+                area.tag_redraw()
+    return None
+
+
+def _queue_layer_preview(layer):
+    global _LAYER_PREVIEW_TIMER_ACTIVE
+    layer_id = str(getattr(layer, "id", "") or "")
+    if not layer_id:
+        return
+    _LAYER_PREVIEW_PENDING.add(layer_id)
+    if _LAYER_PREVIEW_TIMER_ACTIVE:
+        return
+    try:
+        bpy.app.timers.register(_flush_layer_preview_queue, first_interval=0.1)
+        _LAYER_PREVIEW_TIMER_ACTIVE = True
+    except Exception:
+        pass
+
+
+def _layer_preview_icon(layer, texture_set=None, create=False):
+    """Read a cached icon; generate missing entries outside Blender's UI draw callback."""
+    source = _layer_preview_image(layer, texture_set)
+    color = _layer_preview_color(layer, texture_set) if source is None else None
+    if source is None and color is None:
+        return 0
+    signature = _layer_preview_signature(layer, source, color)
+    preview_name = _LAYER_PREVIEW_NAME_PREFIX + str(
+        getattr(layer, "id", "") or layer.as_pointer()
+    )
+    preview = _LAYER_PREVIEW_COLLECTION.get(preview_name)
+    if (
+        preview is not None
+        and _LAYER_PREVIEW_SIGNATURES.get(preview_name) == signature
+        and preview.icon_id
+    ):
+        return int(preview.icon_id)
+    if create:
+        return _create_layer_preview(layer, texture_set)
+    _queue_layer_preview(layer)
+    return 0
 
 
 @persistent
@@ -266,29 +463,10 @@ def missing_requirements(context, entry):
     return sorted(required - available)
 
 
-def select_click(context, entry, key):
-    """A shelf click: the first selects the asset, the second on the same asset applies it.
-
-    Returns True when the click should apply; otherwise the asset is recorded as the
-    session's pending asset and the status says what applying would do.
-    """
-    ui = selection.ui_state(context)
-    if ui.pending_asset == key:
-        return True
-    ui.pending_asset = key
-    target, _possible = application_target(context, entry)
-    context.scene.open_painter.status = f"Selected {entry[0]} · {target} · click again or press Apply"
-    screen = getattr(context, "screen", None)
-    if screen is not None:
-        for area in screen.areas:
-            area.tag_redraw()
-    return False
-
-
 class OP_OT_native_asset(SafeOperator, bpy.types.Operator):
-    """Select, then apply: a click in the shelf selects the asset (the Assets panel shows its
-    name, type, requirements and the exact target with an Apply button); a second click on the
-    same asset applies it. Scripts and buttons run execute(), which applies at once."""
+    """Apply an asset immediately when it is clicked in the shelf, as in Painter.
+
+    The Assets panel retains an explicit Apply action for the currently shown asset."""
     bl_idname = "open_painter.native_asset"
     bl_label = "Apply Painter Asset"
     bl_options = {"UNDO"}
@@ -310,7 +488,7 @@ class OP_OT_native_asset(SafeOperator, bpy.types.Operator):
                                     description="Smart masks only: remove the layer's masks before adding this one")
     replace_masks: bpy.props.BoolProperty(options={"HIDDEN", "SKIP_SAVE"})   # older scripts
     apply_now: bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"},
-                                      description="Apply on the first click instead of selecting")
+                                      description="Apply from an explicit Assets-panel action")
 
     @classmethod
     def description(cls, context, properties):
@@ -332,9 +510,9 @@ class OP_OT_native_asset(SafeOperator, bpy.types.Operator):
         except ValueError as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
-        if select_click(context, entry, key):
-            return self.execute(context)
-        return {"CANCELLED"}   # selection only: no document change, no undo step
+        # Painter applies a clicked material from the shelf immediately. Keep the
+        # Blender press/release guard above so one physical click creates only one layer.
+        return self.execute(context)
 
     # Blender's shelf invokes this with the active AssetRepresentation in context.
     def run(self, context):
@@ -387,6 +565,11 @@ class OP_OT_native_asset(SafeOperator, bpy.types.Operator):
             if context.area is not None:
                 context.area.tag_redraw()
             return
+        if entry[1] in {"FILL", "SMART", "SMART_RECIPE", "LIBRARY_SMART", "FILE"}:
+            try:
+                layer["open_painter_asset_key"] = categories.key(entry)
+            except Exception:
+                pass
         if entry[1] in {"BRUSH", "ALPHA"}:
             # Brushes and alphas change the tool, not the stack: the selected
             # mask stays the paint target.
@@ -394,6 +577,747 @@ class OP_OT_native_asset(SafeOperator, bpy.types.Operator):
         else:
             kind = selection.MASK if entry[1] == "SMART_MASK" else selection.CONTENT
         selection.select(context, layer.id, kind, ts=ts, synchronize=False)
+        if kind == selection.CONTENT:
+            _layer_preview_icon(layer, texture_set=ts, create=True)
+
+
+def _native_asset_drop_target(context, event):
+    """Ray-cast the Object Mode viewport under the pointer; selection is irrelevant."""
+    from bpy_extras import view3d_utils
+
+    area, region = context.area, context.region
+    if area is None or area.type != "VIEW_3D" or region is None or region.type != "WINDOW":
+        raise ValueError("Drop the material on a visible mesh in a 3D View.")
+    if getattr(context, "mode", "OBJECT") != "OBJECT":
+        raise ValueError("Switch to Object Mode before dropping a material.")
+    region_3d = getattr(context, "region_data", None)
+    if region_3d is None:
+        raise ValueError("The target 3D View has no active camera region.")
+    coord = (event.mouse_region_x, event.mouse_region_y)
+    if not (0 <= coord[0] < region.width and 0 <= coord[1] < region.height):
+        raise ValueError("Drop inside the 3D View over the target object.")
+    origin = view3d_utils.region_2d_to_origin_3d(region, region_3d, coord)
+    direction = view3d_utils.region_2d_to_vector_3d(region, region_3d, coord)
+    hit, _location, _normal, face_index, evaluated_obj, _matrix = context.scene.ray_cast(
+        context.evaluated_depsgraph_get(), origin, direction
+    )
+    if not hit or evaluated_obj is None:
+        raise ValueError("Drop the material directly on a visible mesh object.")
+    obj = getattr(evaluated_obj, "original", None) or evaluated_obj
+    if obj.type != "MESH":
+        raise ValueError("Painter materials can be dropped only on mesh objects.")
+    slot_index = int(getattr(obj, "active_material_index", 0))
+    mesh = getattr(evaluated_obj, "data", None)
+    if mesh is not None and 0 <= face_index < len(mesh.polygons):
+        slot_index = int(mesh.polygons[face_index].material_index)
+    if obj.material_slots:
+        slot_index = min(max(0, slot_index), len(obj.material_slots) - 1)
+    else:
+        slot_index = 0
+    return obj, slot_index
+
+
+def _ensure_asset_drop_texture_set(scene, obj, slot_index):
+    """Use the matching Painter set, or make a new set for this mesh material slot."""
+    project = getattr(scene, "open_painter", None)
+    if project is None:
+        raise ValueError("Enable Open Painter before dropping a material.")
+    for index, texture_set in enumerate(project.texture_sets):
+        if any(ref.object == obj and int(ref.slot_index) == int(slot_index)
+               for ref in texture_set.assignments):
+            project.active_texture_set = index
+            return texture_set
+
+    if obj.type != "MESH":
+        raise ValueError("Painter materials can be dropped only on mesh objects.")
+    if not obj.data.uv_layers:
+        raise ValueError(f"{obj.name} has no UV map. Unwrap it before texturing.")
+    if obj.library is not None or obj.data.library is not None:
+        raise ValueError("This linked mesh is read-only; make it local before texturing.")
+    if slot_index < 0 or (obj.material_slots and slot_index >= len(obj.material_slots)):
+        raise ValueError("The dropped-on material slot no longer exists.")
+
+    original_mesh = obj.data
+    copied_mesh = None
+    if original_mesh.users > 1:
+        copied_mesh = original_mesh.copy()
+        copied_mesh.name = original_mesh.name + " · Painter"
+        obj.data = copied_mesh
+    from ..core import texture_set_manager
+    existing_set_ids = {item.id for item in project.texture_sets}
+    try:
+        texture_set = texture_set_manager.create(scene, f"{obj.name} · Texture Set")
+        texture_set_manager.assign(scene, texture_set, obj, slot_index)
+    except Exception:
+        try:
+            for index in range(len(project.texture_sets) - 1, -1, -1):
+                if project.texture_sets[index].id not in existing_set_ids:
+                    texture_set_manager.remove(scene, index)
+        finally:
+            if copied_mesh is not None:
+                obj.data = original_mesh
+                if copied_mesh.users == 0:
+                    bpy.data.meshes.remove(copied_mesh)
+        raise
+    project.active_texture_set = next(
+        i for i, item in enumerate(project.texture_sets) if item.id == texture_set.id
+    )
+    return texture_set
+
+
+def _native_asset_drop_preview_layers(entry):
+    """Resolve bundled detail maps for an Open Painter material."""
+    name, kind, value, _color, _roughness, pattern = entry
+    if kind == "SMART_RECIPE":
+        from ..smart_materials.catalog import CATALOG
+        return list(CATALOG.get(name, {}).get("layers", ()))
+    if kind == "LIBRARY_SMART":
+        try:
+            from ..smart_materials import portable
+            return list(portable.header(value).get("layers", ()))
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+    pattern_sources = {
+        "wood": "fine_wood", "steel": "brushed_relief_v2",
+        "dirt": "surface_smudges", "concrete": "concrete_pores",
+        "fabric": "fabric_weave", "leather": "leather_relief_v2",
+        "stone": "granite_minerals", "rubber": "rubber_cracks_v2",
+        "brass": "brass_tarnish", "paint": "paint_loss_v2",
+        "metal": "machined_scratches", "rust": "rust_relief_v2",
+    }
+    source_id = pattern_sources.get(str(pattern or "").strip().lower())
+    if source_id and kind in {"FILL", "SMART"}:
+        return [{
+            "name": name,
+            "color": tuple(value[:3]) if isinstance(value, (tuple, list)) and len(value) >= 3 else _color,
+            "roughness": value[3] if isinstance(value, (tuple, list)) and len(value) >= 4 else _roughness,
+            "metallic": value[4] if isinstance(value, (tuple, list)) and len(value) >= 5 else 0.0,
+            "generated_source": {"id": source_id, "scale": (1.0, 1.0),
+                                 "color": 0.12, "roughness": 0.10, "height": 0.025},
+        }]
+    return []
+
+
+def _find_baked_mesh_map_image(obj, map_kind):
+    """Return an existing baked Open Painter mesh-map image for obj and map_kind."""
+    if obj is None or not map_kind:
+        return None
+    kind_upper = str(map_kind).strip().upper()
+    try:
+        from ..core.project_manager import active_project, active_set
+        ts = active_set(bpy.context)
+        sets = []
+        if ts is not None and any(ref.object == obj for ref in getattr(ts, "assignments", ())):
+            sets.append(ts)
+        project = active_project(bpy.context)
+        if project is not None:
+            for item in getattr(project, "texture_sets", ()):
+                if item not in sets and any(ref.object == obj for ref in getattr(item, "assignments", ())):
+                    sets.append(item)
+        for item in sets:
+            for entry in getattr(item, "baked_maps", ()):
+                img = getattr(entry, "image", None)
+                if getattr(entry, "kind", None) == kind_upper and img is not None and all(getattr(img, "size", (0, 0))):
+                    return img
+    except Exception:
+        pass
+    suffix = f"_{kind_upper}"
+    obj_name = getattr(obj, "name", "")
+    fallback = None
+    for img in bpy.data.images:
+        name = getattr(img, "name", "")
+        if not name.startswith("__OP_Bake_") or not name.endswith(suffix):
+            continue
+        if not all(getattr(img, "size", (0, 0))):
+            continue
+        if obj_name and obj_name in name:
+            return img
+        if fallback is None:
+            fallback = img
+    return fallback
+
+
+def _native_asset_drop_preview_material(entry, obj=None):
+    """Build a temporary layered PBR preview from the same Open Painter recipe."""
+    name, kind, value, color, roughness, _pattern = entry
+    if kind == "FILL" and isinstance(value, (tuple, list)) and len(value) >= 5:
+        color, roughness, metallic = value[:3], value[3], value[4]
+    else:
+        metallic = 0.0
+    rgba = tuple(float(component) for component in color[:3]) + (1.0,)
+    images_before = {image.as_pointer() for image in bpy.data.images}
+    material = bpy.data.materials.new(f".Open Painter Drag Preview {name}")
+    material.diffuse_color = rgba
+    material.use_nodes = True
+    try:
+        nodes = material.node_tree.nodes
+        links = material.node_tree.links
+        shader = next((node for node in nodes if node.type == "BSDF_PRINCIPLED"), None)
+        if shader is not None:
+            shader.inputs["Base Color"].default_value = rgba
+            shader.inputs["Roughness"].default_value = float(roughness)
+            shader.inputs["Metallic"].default_value = float(metallic)
+
+            from ..smart_materials import generated_sources
+            recipe_layers = _native_asset_drop_preview_layers(entry)[:8]
+            use_uv = bool(
+                obj is not None and getattr(obj, "type", None) == "MESH"
+                and getattr(getattr(obj.data, "uv_layers", None), "active", None) is not None
+            )
+            texcoord = nodes.new("ShaderNodeTexCoord") if recipe_layers else None
+            image_nodes = {}
+
+            def image_for(source, label, index, projection="UV"):
+                if not isinstance(source, dict) or not source.get("id"):
+                    return None
+                scale = source.get("scale", (1.0, 1.0))
+                if not isinstance(scale, (tuple, list)):
+                    scale = (scale, scale)
+                if len(scale) < 2:
+                    scale = (1.0, 1.0)
+                scale = (
+                    min(512.0, max(0.001, float(scale[0]))),
+                    min(512.0, max(0.001, float(scale[1]))),
+                )
+                key = (source["id"], scale, projection)
+                if key in image_nodes:
+                    return image_nodes[key]
+                image = generated_sources.load(source["id"])
+                mapping = nodes.new("ShaderNodeMapping")
+                mapping.location = (-980, 300 - index * 190)
+                mapping.inputs["Scale"].default_value = (scale[0], scale[1], 1.0)
+                coord_name = "UV" if projection == "UV" and use_uv else "Generated"
+                links.new(texcoord.outputs[coord_name], mapping.inputs["Vector"])
+                texture = nodes.new("ShaderNodeTexImage")
+                texture.label = str(label or source["id"]).replace("_", " ").title()
+                texture.image = image
+                texture.interpolation = "Linear"
+                texture.extension = "REPEAT"
+                texture.location = (-760, 300 - index * 190)
+                links.new(mapping.outputs["Vector"], texture.inputs["Vector"])
+                image_nodes[key] = texture
+                return texture
+
+            def baked_node_for(map_kind, index):
+                baked_img = _find_baked_mesh_map_image(obj, map_kind)
+                if baked_img is None:
+                    return None
+                key = ("__baked__", map_kind, baked_img.as_pointer())
+                if key in image_nodes:
+                    return image_nodes[key]
+                texture = nodes.new("ShaderNodeTexImage")
+                texture.label = f"Baked {map_kind}"
+                texture.image = baked_img
+                texture.interpolation = "Linear"
+                texture.extension = "EXTEND"
+                texture.location = (-760, -520 - index * 120)
+                if texcoord is not None:
+                    links.new(texcoord.outputs["UV" if use_uv else "Generated"], texture.inputs["Vector"])
+                image_nodes[key] = texture
+                return texture
+
+            def factor_for(mask, layer_spec, index):
+                opacity = min(1.0, max(0.0, float(layer_spec.get("opacity", 1.0))))
+                if not mask:
+                    return None, opacity
+                mask_source = mask.get("generated_source")
+                projection = mask.get("projection", layer_spec.get("projection", "UV"))
+                texture = image_for(mask_source, mask.get("kind", "Mask"), index, projection)
+                if texture is None and mask.get("procedural"):
+                    procedural_id = str(mask["procedural"]).lower()
+                    if procedural_id in generated_sources.SOURCE_IDS:
+                        texture = image_for(
+                            {"id": procedural_id, "scale": mask.get("uv_scale", (1.0, 1.0))},
+                            mask["procedural"], index, projection,
+                        )
+                mask_kind = str(mask.get("kind", "")).upper()
+                baked_mask_node = None
+                if texture is None:
+                    baked_kind = {
+                        "CAVITY_DIRT": "AO",
+                        "AO": "AO",
+                        "EDGE_WEAR": "CURVATURE",
+                        "CURVATURE": "CURVATURE",
+                        "THICKNESS": "THICKNESS",
+                        "WORLD_NORMAL": "WS_NORMAL",
+                    }.get(mask_kind)
+                    baked_mask_node = baked_node_for(baked_kind, index) if baked_kind else None
+                if texture is not None:
+                    mask_input = (texture.outputs["Color"])
+
+                elif baked_mask_node is not None and mask_kind == "WORLD_NORMAL":
+                    separate = nodes.new("ShaderNodeSeparateColor")
+                    separate.location = (-480, -520 - index * 120)
+                    links.new(baked_mask_node.outputs["Color"], separate.inputs["Color"])
+                    mask_input = separate.outputs["Blue"]
+                elif baked_mask_node is not None:
+                    mask_input = baked_mask_node.outputs["Color"]
+
+                elif mask_kind == "CAVITY_DIRT":
+                    ao = nodes.new("ShaderNodeAmbientOcclusion")
+                    ao.inputs["Distance"].default_value = max(0.01, float(mask.get("scale", 1.0)) / 100.0)
+                    ao.location = (-720, -520 - index * 120)
+                    mask_input = ao.outputs["Color"]
+                elif mask_kind == "EDGE_WEAR" and bpy.context.scene.render.engine == "CYCLES":
+                    geometry = nodes.new("ShaderNodeNewGeometry")
+                    geometry.location = (-720, -520 - index * 120)
+                    mask_input = geometry.outputs["Pointiness"]
+                elif mask_kind == "WORLD_NORMAL":
+                    geometry = nodes.new("ShaderNodeNewGeometry")
+                    separate = nodes.new("ShaderNodeSeparateXYZ")
+                    geometry.location = (-980, -520 - index * 120)
+                    separate.location = (-760, -520 - index * 120)
+                    links.new(geometry.outputs["Normal"], separate.inputs["Vector"])
+                    mask_input = separate.outputs["Z"]
+                else:
+                    noise = nodes.new("ShaderNodeTexNoise")
+                    noise.inputs["Scale"].default_value = max(0.1, float(mask.get("scale", 24.0)) / 8.0)
+                    noise.inputs["Detail"].default_value = 3.0
+                    noise.location = (-720, -520 - index * 120)
+                    if texcoord is not None:
+                        links.new(texcoord.outputs["UV" if use_uv else "Generated"], noise.inputs["Vector"])
+                    mask_input = noise.outputs["Fac"]
+
+                ramp = nodes.new("ShaderNodeValToRGB")
+                black = min(0.999, max(0.0, float(mask.get("black", 0.0))))
+                white = min(1.0, max(black + 0.001, float(mask.get("white", 1.0))))
+                ramp.color_ramp.elements[0].position = black
+                ramp.color_ramp.elements[1].position = white
+                if mask.get("invert"):
+                    ramp.color_ramp.elements[0].color = (1.0, 1.0, 1.0, 1.0)
+                    ramp.color_ramp.elements[1].color = (0.0, 0.0, 0.0, 1.0)
+                ramp.location = (-480, -520 - index * 120)
+                links.new(mask_input, ramp.inputs["Fac"])
+                amount = min(1.0, max(0.0, float(mask.get("amount", 1.0))))
+                attenuate = nodes.new("ShaderNodeMath")
+                attenuate.operation = "MULTIPLY"
+                attenuate.inputs[1].default_value = amount * opacity
+                links.new(ramp.outputs["Color"], attenuate.inputs[0])
+                attenuate.location = (-240, -520 - index * 120)
+                return attenuate.outputs[0], None
+
+            def scalar_mix(previous, value, factor, index):
+                if factor is None:
+                    return value
+                inverse = nodes.new("ShaderNodeMath")
+                inverse.operation = "SUBTRACT"
+                inverse.inputs[0].default_value = 1.0
+                links.new(factor, inverse.inputs[1])
+                keep = nodes.new("ShaderNodeMath")
+                keep.operation = "MULTIPLY"
+                if hasattr(previous, "node"):
+                    links.new(previous, keep.inputs[0])
+                else:
+                    keep.inputs[0].default_value = float(previous)
+                links.new(inverse.outputs[0], keep.inputs[1])
+                apply_value = nodes.new("ShaderNodeMath")
+                apply_value.operation = "MULTIPLY"
+                if hasattr(value, "node"):
+                    links.new(value, apply_value.inputs[0])
+                else:
+                    apply_value.inputs[0].default_value = float(value)
+                links.new(factor, apply_value.inputs[1])
+                combine = nodes.new("ShaderNodeMath")
+                combine.operation = "ADD"
+                links.new(keep.outputs[0], combine.inputs[0])
+                links.new(apply_value.outputs[0], combine.inputs[1])
+                combine.location = (-20, 260 - index * 150)
+                return combine.outputs[0]
+
+            color_value = rgba
+            roughness_value = float(roughness)
+            metallic_value = float(metallic)
+            normal_output = None
+            color_changed = roughness_changed = metallic_changed = False
+
+            for index, layer_spec in enumerate(recipe_layers):
+                if not isinstance(layer_spec, dict):
+                    continue
+                channels = set(layer_spec.get(
+                    "channels", ("BASE_COLOR", "ROUGHNESS", "METALLIC", "HEIGHT")
+                ))
+                detail = layer_spec.get("generated_source")
+                detail_node = image_for(
+                    detail, layer_spec.get("name", name), index,
+                    layer_spec.get("projection", "UV"),
+                ) if detail else None
+                mask = layer_spec.get("mask") or {}
+                factor, fixed_factor = factor_for(mask, layer_spec, index)
+                if factor is None and fixed_factor is None:
+                    factor = nodes.new("ShaderNodeValue").outputs[0]
+                    factor.node.outputs[0].default_value = 1.0
+                elif factor is None and fixed_factor < 0.999:
+                    constant = nodes.new("ShaderNodeValue")
+                    constant.outputs[0].default_value = fixed_factor
+                    factor = constant.outputs[0]
+
+                layer_color = tuple(float(c) for c in layer_spec.get("color", color)[:3]) + (1.0,)
+                if detail_node is not None:
+                    color_amplitude = min(1.0, max(0.0, float((detail or {}).get("color", 0.0))))
+                    if color_amplitude > 0.001 and "BASE_COLOR" in channels:
+                        variation = nodes.new("ShaderNodeMixRGB")
+                        variation.blend_type = "MULTIPLY"
+                        variation.inputs["Fac"].default_value = min(0.55, max(0.08, color_amplitude))
+                        variation.inputs["Color1"].default_value = layer_color
+                        links.new(detail_node.outputs["Color"], variation.inputs["Color2"])
+                        layer_color_value = variation.outputs["Color"]
+                    else:
+                        layer_color_value = layer_color
+                else:
+                    layer_color_value = layer_color
+
+                layer_opacity = min(1.0, max(0.0, float(layer_spec.get("opacity", 1.0))))
+                if "BASE_COLOR" in channels:
+                    color_blend = nodes.new("ShaderNodeMixRGB")
+                    color_blend.blend_type = "MIX"
+                    if hasattr(color_value, "node"):
+                        links.new(color_value, color_blend.inputs["Color1"])
+                    else:
+                        color_blend.inputs["Color1"].default_value = color_value
+                    if hasattr(layer_color_value, "node"):
+                        links.new(layer_color_value, color_blend.inputs["Color2"])
+                    else:
+                        color_blend.inputs["Color2"].default_value = layer_color_value
+                    if factor is not None:
+                        links.new(factor, color_blend.inputs["Fac"])
+                    else:
+                        color_blend.inputs["Fac"].default_value = layer_opacity
+                    color_value = color_blend.outputs["Color"]
+                    color_changed = True
+
+                if "ROUGHNESS" in channels:
+                    layer_roughness = min(1.0, max(0.0, float(layer_spec.get("roughness", roughness))))
+                    if detail_node is not None:
+                        amplitude = min(0.45, max(0.0, float((detail or {}).get("roughness", 0.0))))
+                        if amplitude > 0.001:
+                            remap = nodes.new("ShaderNodeMapRange")
+                            remap.clamp = True
+                            remap.inputs["From Min"].default_value = 0.0
+                            remap.inputs["From Max"].default_value = 1.0
+                            remap.inputs["To Min"].default_value = max(0.02, layer_roughness - amplitude)
+                            remap.inputs["To Max"].default_value = min(0.98, layer_roughness + amplitude)
+                            links.new(detail_node.outputs["Color"], remap.inputs["Value"])
+                            layer_roughness = remap.outputs["Result"]
+                    roughness_value = scalar_mix(roughness_value, layer_roughness, factor, index)
+                    if factor is None and fixed_factor is None:
+                        roughness_value = layer_roughness
+                    roughness_changed = True
+
+                if "METALLIC" in channels:
+                    layer_metallic = min(1.0, max(0.0, float(layer_spec.get("metallic", metallic))))
+                    metallic_value = scalar_mix(metallic_value, layer_metallic, factor, index)
+                    if factor is None and fixed_factor is None:
+                        metallic_value = layer_metallic
+                    metallic_changed = True
+
+                height = min(0.2, max(0.0, abs(float(
+                    (detail or {}).get("height", layer_spec.get("height", 0.0))
+                ))))
+                if height > 0.001 and detail_node is not None and "HEIGHT" in channels:
+                    bump = nodes.new("ShaderNodeBump")
+                    bump.inputs["Strength"].default_value = 0.25
+                    bump.inputs["Distance"].default_value = min(0.12, max(0.003, height * 2.0))
+                    if factor is not None:
+                        links.new(factor, bump.inputs["Strength"])
+                    if normal_output is not None:
+                        links.new(normal_output, bump.inputs["Normal"])
+                    links.new(detail_node.outputs["Color"], bump.inputs["Height"])
+                    normal_output = bump.outputs["Normal"]
+
+            if color_changed:
+                links.new(color_value, shader.inputs["Base Color"])
+            if roughness_changed:
+                if hasattr(roughness_value, "node"):
+                    links.new(roughness_value, shader.inputs["Roughness"])
+                else:
+                    shader.inputs["Roughness"].default_value = float(roughness_value)
+            if metallic_changed:
+                if hasattr(metallic_value, "node"):
+                    links.new(metallic_value, shader.inputs["Metallic"])
+                else:
+                    shader.inputs["Metallic"].default_value = float(metallic_value)
+            if normal_output is not None:
+                links.new(normal_output, shader.inputs["Normal"])
+    except Exception as exc:
+        logger.debug("Could not build full Painter material hover preview: %s", exc)
+    preview_images = [
+        image for image in bpy.data.images
+        if image.as_pointer() not in images_before
+    ]
+    return material, preview_images
+
+def _show_native_asset_drop_preview(obj, slot_index, entry):
+    """Temporarily show a material swatch on one mesh without creating Painter data."""
+    if obj is None or obj.type != "MESH" or obj.library is not None or obj.data.library is not None:
+        return None
+    preview, preview_images = _native_asset_drop_preview_material(entry, obj)
+    original_mesh = obj.data
+    isolated_mesh = None
+    slot_index = max(0, int(slot_index))
+    if original_mesh.users > 1:
+        isolated_mesh = original_mesh.copy()
+        isolated_mesh.name = original_mesh.name + " · Drag Preview"
+        obj.data = isolated_mesh
+    try:
+        materials = obj.data.materials
+        appended = slot_index >= len(materials)
+        previous = None
+        if appended:
+            slot_index = len(materials)
+            materials.append(preview)
+        else:
+            previous = materials[slot_index]
+            materials[slot_index] = preview
+        return {
+            "object": obj,
+            "slot_index": slot_index,
+            "material": preview,
+            "preview_images": preview_images,
+            "previous_material": previous,
+            "appended": appended,
+            "original_mesh": original_mesh if isolated_mesh is not None else None,
+            "isolated_mesh": isolated_mesh,
+        }
+    except Exception:
+        if isolated_mesh is not None:
+            obj.data = original_mesh
+            if isolated_mesh.users == 0:
+                bpy.data.meshes.remove(isolated_mesh)
+        if preview.users == 0:
+            bpy.data.materials.remove(preview)
+        for image in preview_images:
+            if image.users == 0:
+                bpy.data.images.remove(image)
+        raise
+
+
+def _clear_native_asset_drop_preview(state):
+    """Restore the exact material slot and mesh datablock after leave/cancel/drop."""
+    if not state:
+        return
+    obj = state.get("object")
+    preview = state.get("material")
+    isolated_mesh = state.get("isolated_mesh")
+    original_mesh = state.get("original_mesh")
+    try:
+        if obj is not None and isolated_mesh is not None and obj.data == isolated_mesh:
+            obj.data = original_mesh
+        elif obj is not None and obj.type == "MESH" and obj.data is not None:
+            materials = obj.data.materials
+            slot_index = state["slot_index"]
+            if slot_index < len(materials) and materials[slot_index] == preview:
+                if state["appended"]:
+                    materials.pop(index=slot_index)
+                else:
+                    materials[slot_index] = state["previous_material"]
+    except (ReferenceError, RuntimeError, TypeError, ValueError):
+        pass
+    finally:
+        if isolated_mesh is not None and isolated_mesh.users == 0:
+            bpy.data.meshes.remove(isolated_mesh)
+        if preview is not None and preview.users == 0:
+            bpy.data.materials.remove(preview)
+        for image in state.get("preview_images", ()):
+            if image.users == 0:
+                bpy.data.images.remove(image)
+
+
+def _native_asset_drop_to_top(texture_set):
+    """Make a dropped asset the uppermost layer regardless of the current selection."""
+    if texture_set is not None and len(texture_set.layers):
+        texture_set.active_layer = len(texture_set.layers) - 1
+
+
+class OP_OT_native_asset_drag(bpy.types.Operator):
+    """Drop a Painter material on a Painter canvas to add it as a new layer."""
+    bl_idname = "open_painter.native_asset_drag"
+    bl_label = "Drop Painter Material as Layer"
+    bl_options = {"INTERNAL"}
+    asset_library_type: bpy.props.EnumProperty(
+        items=[
+            ("LOCAL", "Local", "", 1),
+            ("ALL", "All", "", 2),
+            ("CUSTOM", "Custom", "", 100),
+            ("ESSENTIALS", "Essentials", "", 3),
+        ],
+        default="LOCAL",
+    )
+    asset_library_identifier: bpy.props.StringProperty()
+    relative_asset_identifier: bpy.props.StringProperty()
+
+    @classmethod
+    def poll(cls, context):
+        area = getattr(context, "area", None)
+        scene = getattr(context, "scene", None)
+        return bool(
+            editor.is_area(area)
+            or (
+                area is not None
+                and area.type == "VIEW_3D"
+                and bool(getattr(scene, "substance_painter_mode", False))
+            )
+        )
+
+    def invoke(self, context, event):
+        try:
+            entry, _source, self._entry_key = resolve_entry(
+                context,
+                asset=getattr(context, "asset", None),
+                library_type=self.asset_library_type,
+                library_identifier=self.asset_library_identifier,
+                relative_identifier=self.relative_asset_identifier,
+            )
+        except ValueError as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        if entry[1] not in {"FILL", "SMART", "SMART_RECIPE", "LIBRARY_SMART", "FILE"}:
+            self.report({"INFO"}, "Drag material assets onto the Painter canvas to add a layer.")
+            return {"CANCELLED"}
+        self._preview_state = None
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def _clear_preview(self, context):
+        state = getattr(self, "_preview_state", None)
+        self._preview_state = None
+        if state is not None:
+            _clear_native_asset_drop_preview(state)
+            if context.area is not None:
+                context.area.tag_redraw()
+        try:
+            context.workspace.status_text_set(None)
+        except (AttributeError, RuntimeError):
+            pass
+
+    def _update_preview(self, context, event):
+        area, region = context.area, context.region
+        target = None
+        if area is not None and area.type == "VIEW_3D" and region is not None and region.type == "WINDOW":
+            try:
+                target = _native_asset_drop_target(context, event)
+            except (RuntimeError, TypeError, ValueError):
+                target = None
+        current = self._preview_state
+        if target is not None and current is not None:
+            obj, slot_index = target
+            if (current["object"] == obj and current["slot_index"] == slot_index):
+                return
+        self._clear_preview(context)
+        if target is None:
+            return
+        try:
+            entry = entry_for_key(self._entry_key)
+            if entry is None:
+                return
+            self._preview_state = _show_native_asset_drop_preview(target[0], target[1], entry)
+            if self._preview_state is not None:
+                context.workspace.status_text_set(
+                    f"Preview {entry[0]} · release to add on top · move away to hide"
+                )
+                area.tag_redraw()
+        except (RuntimeError, TypeError, ValueError) as exc:
+            logger.debug("Could not preview dragged Painter material: %s", exc)
+
+    def modal(self, context, event):
+        if event.type == "ESC" or (event.type == "RIGHTMOUSE" and event.value == "PRESS"):
+            self._clear_preview(context)
+            return {"CANCELLED"}
+        if event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}:
+            self._update_preview(context, event)
+            return {"RUNNING_MODAL"}
+        if event.type != "LEFTMOUSE" or event.value != "RELEASE":
+            return {"RUNNING_MODAL"}
+
+        area = context.area
+        region = context.region
+        scene = getattr(context, "scene", None)
+        if area is None or region is None or region.type in {"ASSET_SHELF", "ASSET_SHELF_FOOTER"}:
+            self._clear_preview(context)
+            return {"CANCELLED"}
+        supported_canvas = (
+            (area.type == "IMAGE_EDITOR" and editor.is_area(area))
+            or (
+                area.type == "VIEW_3D"
+                and (
+                    editor.is_area(area)
+                    or bool(getattr(scene, "substance_painter_mode", False))
+                )
+            )
+        )
+        supported_dock = (
+            area.type == "PROPERTIES"
+            and bool(getattr(scene, "substance_painter_mode", False))
+            and _painter_properties_dock_available(context.screen)
+        )
+        if not (supported_canvas or supported_dock):
+            self._clear_preview(context)
+            return {"CANCELLED"}
+
+        result = {"CANCELLED"}
+        try:
+            entry, _source, key = resolve_entry(context, entry_key=self._entry_key)
+            if entry[1] not in {"FILL", "SMART", "SMART_RECIPE", "LIBRARY_SMART", "FILE"}:
+                return {"CANCELLED"}
+            # The hover material is temporary: restore the user's slot before
+            # the real Texture Set assignment and layer operation.
+            self._clear_preview(context)
+            if area.type == "VIEW_3D":
+                obj, slot_index = _native_asset_drop_target(context, event)
+                texture_set = _ensure_asset_drop_texture_set(scene, obj, slot_index)
+                _native_asset_drop_to_top(texture_set)
+                with context.temp_override(
+                    area=area,
+                    region=region,
+                    object=obj,
+                    active_object=obj,
+                ):
+                    result = bpy.ops.open_painter.native_asset(
+                        "EXEC_DEFAULT", entry_key=key, apply_now=True
+                    )
+                if "FINISHED" in result:
+                    self.report({"INFO"}, f"Added {entry[0]} to the top of {obj.name}'s Painter stack.")
+            else:
+                from ..core.project_manager import active_set
+                _native_asset_drop_to_top(active_set(context))
+                result = bpy.ops.open_painter.native_asset(
+                    "EXEC_DEFAULT", entry_key=key, apply_now=True
+                )
+        except (RuntimeError, TypeError, ValueError) as exc:
+            self.report({"WARNING"}, f"Could not add the material layer: {exc}")
+            result = {"CANCELLED"}
+        finally:
+            self._clear_preview(context)
+        return {"FINISHED"} if "FINISHED" in result else {"CANCELLED"}
+
+    def cancel(self, context):
+        self._clear_preview(context)
+
+
+_NATIVE_ASSET_PAGE_SIZE = 24
+
+
+def _native_asset_entries(project):
+    return [
+        item for item in catalog()
+        if project.asset_category == "ALL"
+        or categories.KIND_CATEGORY.get(item[1]) == project.asset_category
+    ]
+
+
+class OP_OT_native_asset_page(bpy.types.Operator):
+    bl_idname = "open_painter.native_asset_page"
+    bl_label = "Change Asset Page"
+    bl_options = {"INTERNAL"}
+
+    direction: bpy.props.IntProperty(default=0, options={"HIDDEN"})
+
+    def execute(self, context):
+        scene = context.scene
+        entries = _native_asset_entries(scene.open_painter)
+        page_count = max(1, (len(entries) + _NATIVE_ASSET_PAGE_SIZE - 1) // _NATIVE_ASSET_PAGE_SIZE)
+        current = int(scene.get("_open_painter_asset_page", 0))
+        scene["_open_painter_asset_page"] = max(0, min(current + self.direction, page_count - 1))
+        return {"FINISHED"}
 
 
 def draw_asset_context_menu(context, asset, layout):
@@ -420,9 +1344,11 @@ class VIEW3D_AST_open_painter(bpy.types.AssetShelf):
     bl_space_type = "VIEW_3D"
     # Catalog tabs (one per Painter category) are enabled by the artist in the shelf's own
     # catalog menu — Blender exposes no API for that — and persist in the preferences.
-    bl_options = {"DEFAULT_VISIBLE", "NO_ASSET_DRAG", "STORE_ENABLED_CATALOGS_IN_PREFERENCES"}
+    # Keep drag enabled so materials can target the mesh under the Object Mode cursor.
+    bl_options = {"DEFAULT_VISIBLE", "STORE_ENABLED_CATALOGS_IN_PREFERENCES"}
     bl_default_preview_size = 80
-    bl_activate_operator = "OPEN_PAINTER_OT_native_asset"
+    bl_activate_operator = "open_painter.native_asset"
+    bl_drag_operator = "open_painter.native_asset_drag"
 
     @classmethod
     def poll(cls, context):
@@ -538,6 +1464,8 @@ class OP_OT_native_view(SafeOperator, bpy.types.Operator):
             space.image = for_view(context.scene, ts, project.display_channel)
         else:
             space.shading.type = "MATERIAL"
+        painter_mode = bool(getattr(context.scene, "substance_painter_mode", False))
+        shared_dock = painter_mode and _painter_properties_dock_available(context.screen)
         for prop in (
             "show_region_ui",
             "show_region_toolbar",
@@ -545,7 +1473,17 @@ class OP_OT_native_view(SafeOperator, bpy.types.Operator):
             "show_region_asset_shelf",
         ):
             if hasattr(space, prop):
-                setattr(space, prop, True)
+                if prop == "show_region_ui":
+                    # Atlas already presents Painter controls in the shared Properties dock.
+                    value = self.view == "VIEW_3D" and not shared_dock
+                elif prop == "show_region_asset_shelf":
+                    # Avoid a second, generic Blender shelf below the integrated Painter dock.
+                    value = should_show_native_asset_shelf(context.scene, context.screen) and (
+                        not painter_mode or self.view == "VIEW_3D"
+                    )
+                else:
+                    value = True
+                setattr(space, prop, value)
         if self.view == "VIEW_3D" and context.mode == "OBJECT":
             space.show_region_toolbar = False
         request_focus(area)
@@ -1068,6 +2006,7 @@ class OP_UL_native_layers(bpy.types.UIList):
         width, compact, blend_width = row_metrics(context)
         dense = dense_rows(context)
         controls_width = blend_width + OPACITY_WIDTH
+        layout.scale_y = 1.12
         if dense:
             split = layout.split(factor=1 - controls_width / max(2 * controls_width, width))
             row = split.row(align=True)
@@ -1095,9 +2034,28 @@ class OP_UL_native_layers(bpy.types.UIList):
                 icon="TRIA_DOWN" if layer.expanded else "TRIA_RIGHT",
                 emboss=False,
             )
-        row.label(text="", icon=LAYER_ICONS[layer.type])
         selected = index == data.active_layer
         mask_selected = selected and selection.ui_state(context).selection_kind == selection.MASK
+        content_selected = selected and not mask_selected
+        preview_icon = _layer_preview_icon(layer, texture_set=data)
+        if preview_icon:
+            op_content = row.operator(
+                "open_painter.native_select",
+                text="",
+                icon_value=preview_icon,
+                depress=content_selected,
+            )
+        else:
+            op_content = row.operator(
+                "open_painter.native_select",
+                text="",
+                icon=LAYER_ICONS[layer.type],
+                depress=content_selected,
+            )
+        op_content.layer_id, op_content.mask = layer.id, False
+        base_color = channel_for(layer, "BASE_COLOR")
+        if layer.type == "FILL" and base_color is not None and not preview_icon:
+            row.prop(base_color, "color", text="", emboss=False)
         if layer.masks:
             # Content versus mask is shown by the pressed state and the icon, never by colour alone.
             op = row.operator(
@@ -1150,17 +2108,21 @@ class OP_PT_native_layers(PainterPanel, bpy.types.Panel):
             layout.label(text="Create a texture set to start painting.")
             return
         width, compact, _ = row_metrics(context)
-        # Labelled menus instead of an icon strip; Duplicate and Delete stay one click away.
-        # A narrow sidebar wraps the strip onto two rows rather than shortening the labels.
-        if compact:
-            strip = layout.column(align=True)
-            first, second = strip.row(align=True), strip.row(align=True)
-        else:
-            first = second = layout.row(align=True)
-        first.menu("OP_MT_native_add_layer", text="Add Layer", icon="ADD")
-        first.menu("OP_MT_native_masks", text="Add Mask", icon="MOD_MASK")
-        second.menu("OP_MT_native_add_effect", text="Add Effect", icon="MODIFIER")
-        second.menu("OP_MT_native_more", text="More", icon="DOWNARROW_HLT")
+        # Painter-style layer toolbar: common layer types are one click away;
+        # masks, effects and stack actions stay in a compact second row.
+        toolbar = layout.column(align=True)
+        first, second = toolbar.row(align=True), toolbar.row(align=True)
+        label = "" if compact else None
+        for action, title, icon in (
+            ("PAINT", "Paint", "BRUSH_DATA"),
+            ("FILL", "Fill", "MATERIAL"),
+            ("FOLDER", "Group", "FILE_FOLDER"),
+        ):
+            op = first.operator("open_painter.layer", text=label if label is not None else title, icon=icon)
+            op.action = action
+        first.menu("OP_MT_native_masks", text="" if compact else "Mask", icon="MOD_MASK")
+        second.menu("OP_MT_native_add_effect", text="" if compact else "Effect", icon="MODIFIER")
+        second.menu("OP_MT_native_more", text="" if compact else "More", icon="DOWNARROW_HLT")
         second.operator("open_painter.layer", text="", icon="DUPLICATE").action = "DUPLICATE"
         second.operator("open_painter.layer", text="", icon="TRASH").action = "DELETE"
         draw_selected_row(layout, context, ts)
@@ -1173,7 +2135,7 @@ class OP_PT_native_layers(PainterPanel, bpy.types.Panel):
                 "layers",
                 ts,
                 "active_layer",
-                rows=4,
+                rows=6,
                 maxrows=12,
                 sort_lock=True,
             )
@@ -1283,8 +2245,19 @@ class OP_MT_native_masks(bpy.types.Menu):
 
     def draw(self, context):
         for source, label in [
-            ("PAINT", "Add White Mask"),
             ("BLACK", "Add Black Mask"),
+            ("PAINT", "Add White Mask"),
+        ]:
+            op = self.layout.operator("open_painter.mask", text=label)
+            op.action, op.source = "ADD", "PAINT"
+            op.black = source == "BLACK"
+        if hasattr(bpy.ops, "paint") and hasattr(bpy.ops.paint, "open_painter_mask_from_color_id"):
+            self.layout.operator("paint.open_painter_mask_from_color_id", text="Add Mask with Color Selection", icon="COLOR")
+        if hasattr(bpy.ops, "paint") and hasattr(bpy.ops.paint, "apply_smart_mask"):
+            op_uv = self.layout.operator("paint.apply_smart_mask", text="Add Mask with UV Island", icon="UV_ISLANDSEL")
+            op_uv.mask_type = "UV_ISLAND"
+        self.layout.separator()
+        for source, label in [
             ("FILL", "Add Fill Mask"),
             ("GENERATOR", "Add Generator"),
             ("BAKED", "Add Mesh Map Mask"),
@@ -1295,8 +2268,8 @@ class OP_MT_native_masks(bpy.types.Menu):
             ('REFERENCE', 'Add Published Input'),
         ]:
             op = self.layout.operator("open_painter.mask", text=label)
-            op.action, op.source = "ADD", "PAINT" if source == "BLACK" else source
-            op.black = source == "BLACK"
+            op.action, op.source = "ADD", source
+            op.black = False
         self.layout.separator()
         op = self.layout.operator("open_painter.choose_procedural", text="Add Procedural Fill", icon="TEXTURE")
         op.target, op.create = "MASK", True
@@ -1331,19 +2304,61 @@ class OP_PT_native_properties(PainterPanel, bpy.types.Panel):
 
 
 class OP_PT_native_library(PainterPanel, bpy.types.Panel):
-    """The selected shelf asset: what it is, what it needs, what Apply will change."""
+    """The selected shelf asset: what it is, what Apply will change."""
     bl_label = "Assets"
-    bl_order = 5
+    bl_order = -1
+
+    @classmethod
+    def poll(cls, context):
+        # In Atlas Painter mode, keep the thumbnail grid in the 3D Painter dock.
+        # The Asset Shelf remains useful for browsing, while these buttons apply
+        # a material in one click, as artists expect from Painter's Assets panel.
+        scene = getattr(context, "scene", None)
+        if getattr(scene, "substance_painter_mode", False):
+            return getattr(context, "area", None) is not None and context.area.type == "VIEW_3D"
+        return super().poll(context)
 
     def draw(self, context):
         layout = self.layout
+        project = context.scene.open_painter
+        layout.prop(project, "asset_category", text="Library")
+        entries = _native_asset_entries(project)
+        if entries:
+            page_count = max(1, (len(entries) + _NATIVE_ASSET_PAGE_SIZE - 1) // _NATIVE_ASSET_PAGE_SIZE)
+            page = max(0, min(int(context.scene.get("_open_painter_asset_page", 0)), page_count - 1))
+            row = layout.row(align=True)
+            row.label(text="Click: active set · Drag: target mesh", icon="ASSET_MANAGER")
+            if page_count > 1:
+                previous = row.operator("open_painter.native_asset_page", text="", icon="TRIA_LEFT")
+                previous.direction = -1
+                row.label(text=f"{page + 1} / {page_count}")
+                following = row.operator("open_painter.native_asset_page", text="", icon="TRIA_RIGHT")
+                following.direction = 1
+            grid = layout.grid_flow(row_major=True, columns=3, even_columns=True,
+                                    even_rows=True, align=True)
+            first = page * _NATIVE_ASSET_PAGE_SIZE
+            for asset_entry in entries[first:first + _NATIVE_ASSET_PAGE_SIZE]:
+                try:
+                    if asset_entry[1] not in {"FILL", "SMART", "SMART_RECIPE", "SMART_MASK", "LIBRARY_SMART"}:
+                        raise ValueError("This asset uses a type icon")
+                    icon_value = assets.preview(asset_entry[0]).preview_ensure().icon_id
+                except Exception:
+                    icon_value = 0
+                if icon_value:
+                    op = grid.operator("open_painter.native_asset", text=asset_entry[0],
+                                       icon_value=icon_value)
+                else:
+                    op = grid.operator("open_painter.native_asset", text=asset_entry[0],
+                                       icon="ASSET_MANAGER")
+                op.entry_key = categories.key(asset_entry)
+                op.apply_now = True
+        else:
+            layout.label(text="No assets in this category", icon="INFO")
         ui = selection.ui_state(context)
         entry = entry_for_key(ui.pending_asset) if ui.pending_asset else None
         box = layout.box()
         if entry is None:
-            box.label(text="Click a shelf asset to select it", icon="ASSET_MANAGER")
-            box.label(text="A second click, Apply or the right-click menu applies it", icon="INFO")
-            box.label(text="Category tabs: enable them once in the shelf's catalog menu", icon="COLLAPSEMENU")
+            box.label(text="Materials add Fill layers; brushes and alphas switch the paint tool", icon="INFO")
         else:
             row = box.row(align=True)
             row.label(text=entry[0], icon="ASSET_MANAGER")
@@ -1471,16 +2486,100 @@ class OP_PT_native_export(PainterPanel, bpy.types.Panel):
         draw_view(self.layout, context, compact=True)
 
 
+class OP_OT_native_tutorial_step(SafeOperator, bpy.types.Operator):
+    """Move through the short in-app Painter lessons."""
+    bl_idname = "open_painter.tutorial_step"
+    bl_label = "Painter Tutorial Step"
+    bl_options = {"INTERNAL"}
+    direction: bpy.props.IntProperty(default=1, min=-1, max=1)
+
+    def execute(self, context):
+        key = "open_painter_tutorial_step"
+        current = int(context.window_manager.get(key, 0))
+        context.window_manager[key] = max(0, min(len(OP_PT_native_tutorial._LESSONS) - 1, current + self.direction))
+        for area in context.screen.areas if context.screen else ():
+            area.tag_redraw()
+        return {"FINISHED"}
+
+
+class OP_PT_native_tutorial(PainterPanel, bpy.types.Panel):
+    """A one-step-at-a-time Korean onboarding guide for Painter workflows."""
+    bl_label = "초보자 가이드"
+    bl_category = "Assistant"
+    bl_order = 0
+
+    _LESSONS = (
+        ("1. Painter 모드 시작", ("칠할 Mesh를 선택하세요.", "Painter 모드를 누르면", "3D·2D 작업공간이 열립니다.")),
+        ("2. UV 펼치기", ("UV는 표면을 펼친 2D 지도입니다.", "펼친 뒤 텍스처를 칠합니다.")),
+        ("3. 재질과 레이어", ("Assets 선반에서 재질을 고른 뒤 상단 Apply를 누르세요.", "레이어 이름과 썸네일이 Layers에 표시됩니다.", "순서와 마스크도 Layers에서 관리합니다.")),
+        ("4. 3D와 2D에서 칠하기", ("3D 모델이나 2D UV에서 칠하세요.", "크기와 불투명도는 위쪽에서 조절합니다.", "F1 3D+2D · F2 3D · F3 2D 보기")),
+        ("5. UV 섬 하나만 칠하기", ("Edit Mode에서 원하는 면을 고르세요.", "선택 면 마스크로 UV 섬만 엽니다.")),
+        ("6. 스마트 마스크 준비", ("Edge Wear 전에 Mesh Maps를 굽습니다.", "스마트 마스크가 그 맵을 참고합니다.")),
+        ("7. 텍스처 맵 확인", ("3D·2D 맵 선택기로 결과를 확인하세요.", "Base Color·Roughness·Normal·Height")),
+        ("8. 내보내기와 PSD", ("Export에서 텍스처 맵을 저장합니다.", "PSD Bridge에서 PSD를 만들고 Photoshop에서 저장하세요.", "PSD는 합성 이미지로 왕복하며 Photoshop 레이어는 돌아오지 않습니다.", "Photoshop Wins가 켜져 있으면 PSD 저장이 Blender 이미지에 적용됩니다.")),
+        ("9. 스텐실 조작", ("S + 왼쪽 드래그: 회전 · Shift+S: 90도 스냅", "S + 가운데 드래그: 이동", "S + 오른쪽 드래그: 크기 조절 · N: 잠시 무시")),
+    )
+
+    def draw(self, context):
+        layout = self.layout
+        wm = context.window_manager
+        index = max(0, min(len(self._LESSONS) - 1, int(wm.get("open_painter_tutorial_step", 0))))
+        title, instructions = self._LESSONS[index]
+        row = layout.row(align=True)
+        previous_row = row.row(align=True)
+        previous_row.enabled = index > 0
+        previous = previous_row.operator("open_painter.tutorial_step", text="이전", icon="BACK")
+        previous.direction = -1
+        row.label(text=f"{index + 1} / {len(self._LESSONS)}")
+        next_row = row.row(align=True)
+        next_row.enabled = index < len(self._LESSONS) - 1
+        following = next_row.operator("open_painter.tutorial_step", text="다음", icon="FORWARD")
+        following.direction = 1
+
+        card = layout.box()
+        card.label(text=title, icon="INFO")
+        for instruction in instructions:
+            card.label(text=instruction)
+        scene = context.scene
+        if index == 0 and hasattr(bpy.ops.paint, "enter_substance_mode"):
+            card.operator("paint.enter_substance_mode", text="Painter 모드 켜기", icon="BRUSH_DATA")
+        elif index == 1 and hasattr(bpy.ops.paint, "substance_auto_uv_unwrap"):
+            row = card.row()
+            row.enabled = bool(getattr(scene, "substance_painter_mode", False))
+            row.operator("paint.substance_auto_uv_unwrap", text="선택 모델 UV 자동 펼치기", icon="MOD_UVPROJECT")
+        elif index == 3 and hasattr(bpy.ops.paint, "open_painter_view_layout"):
+            row = card.row(align=True)
+            for label, mode in (("3D+2D", "SPLIT_3D_2D"), ("3D", "ONLY_3D"), ("2D", "ONLY_2D")):
+                op = row.operator("paint.open_painter_view_layout", text=label)
+                op.mode = mode
+        elif index == 4 and hasattr(bpy.ops.paint, "smart_uv_mask_from_selection"):
+            op = card.operator("paint.smart_uv_mask_from_selection", text="선택 면만 보이게 마스크", icon="MOD_MASK")
+            op.action = "REPLACE_WHITE"
+        elif index == 5 and hasattr(bpy.ops.paint, "substance_bake_window"):
+            card.operator("paint.substance_bake_window", text="Bake Mesh Maps 열기", icon="RENDER_STILL")
+        elif index == 6:
+            if hasattr(scene, "substance_view_mode"):
+                card.prop(scene, "substance_view_mode", text="3D 표시")
+            if hasattr(scene, "substance_2d_channel"):
+                card.prop(scene, "substance_2d_channel", text="2D 맵")
+        elif index == 7 and hasattr(bpy.ops.open_painter, "show_task"):
+            op = card.operator("open_painter.show_task", text="Export 탭 열기", icon="EXPORT")
+            op.task = "EXPORT"
+
 CLASSES = (
     OP_UL_native_layers,
     OP_OT_native_view,
     OP_OT_native_snapshot,
     OP_OT_native_asset,
+    OP_OT_native_asset_drag,
+    OP_OT_native_asset_page,
     OP_OT_refresh_assets,
     OP_OT_import_texture,
     VIEW3D_AST_open_painter,
     OP_OT_native_select,
     OP_OT_native_layer_drag,
+    OP_OT_native_tutorial_step,
+    OP_PT_native_tutorial,
     OP_PT_native_sets,
     OP_PT_native_layers,
     OP_MT_native_masks,
@@ -1502,34 +2601,103 @@ def request_focus(area):
     _focus_pending.add(area.as_pointer())
 
 
+def _painter_properties_dock_available(screen):
+    if screen is None or getattr(bpy.types, "OP_PT_properties_painter_dock", None) is None:
+        return False
+    return any(
+        area.type == "PROPERTIES"
+        and any(
+            space.type == "PROPERTIES" and space.context == "PHYSICS"
+            for space in area.spaces
+        )
+        for area in screen.areas
+    )
+
+
+def should_show_native_asset_shelf(scene, screen=None):
+    """Use the native shelf as the material browser beside the integrated layer dock."""
+    if not bool(getattr(scene, "substance_painter_mode", False)):
+        return True
+    target_screen = screen if screen is not None else getattr(bpy.context, "screen", None)
+    return _painter_properties_dock_available(target_screen)
+
+
 def focus_area(window, area):
     if area.as_pointer() not in _focus_pending:
         return
     region = next((r for r in area.regions if r.type == "UI" and r.width > 10), None)
     if not region:
         return
+    mode_to_restore = None
+    active_object = None
     try:
         with bpy.context.temp_override(window=window, area=area, region=region):
             # Categories are writable only after Blender has built this region.
             region.active_panel_category = "Painter"
+        painter_mode = bool(getattr(window.scene, "substance_painter_mode", False))
+        show_shelf = should_show_native_asset_shelf(window.scene, window.screen) and (
+            not painter_mode or area.type == "VIEW_3D"
+        )
         if hasattr(area.spaces.active, "show_region_asset_shelf"):
-            area.spaces.active.show_region_asset_shelf = True
-        shelf_region = next((r for r in area.regions if r.type == "ASSET_SHELF"), region)
-        with bpy.context.temp_override(window=window, area=area, region=shelf_region):
-            shelf = bpy.context.asset_shelf
-            if shelf:
-                # Local handles (imported textures, alphas) plus the shelf library;
-                # asset_poll keeps every other library out.
-                shelf.asset_library_reference = "ALL"
-                shelf.show_names = True
-                if hasattr(shelf, "preview_size"):
-                    shelf.preview_size = 72
+            if (
+                window is not None
+                and getattr(window, "screen", None) is not None
+                and bool(area.spaces.active.show_region_asset_shelf) != bool(show_shelf)
+            ):
+                with bpy.context.temp_override(window=window, screen=window.screen, area=area):
+                    area.spaces.active.show_region_asset_shelf = show_shelf
+        if show_shelf:
+            # Blender 5.2 exposes one active shelf per editor. Temporarily leaving
+            # Texture Paint makes its brush shelf unavailable, selecting Painter's
+            # rich material shelf; restore painting immediately after configuration.
+            if painter_mode and area.type == "VIEW_3D":
+                active_object = getattr(window.view_layer.objects, "active", None)
+                if active_object is not None and active_object.mode != "OBJECT":
+                    mode_to_restore = active_object.mode
+                    window_region = next(
+                        (r for r in area.regions if r.type == "WINDOW"), region
+                    )
+                    with bpy.context.temp_override(
+                        window=window, area=area, region=window_region
+                    ):
+                        bpy.ops.object.mode_set(mode="OBJECT")
+            shelf_region = next((r for r in area.regions if r.type == "ASSET_SHELF"), region)
+            with bpy.context.temp_override(
+                window=window, screen=window.screen, area=area, region=shelf_region
+            ):
+                shelf = bpy.context.asset_shelf
+                if painter_mode and area.type == "VIEW_3D" and shelf is not None:
+                    if shelf.bl_idname != "VIEW3D_AST_open_painter":
+                        if (
+                            window is not None
+                            and getattr(window, "screen", None) is not None
+                            and bool(area.spaces.active.show_region_asset_shelf)
+                        ):
+                            with bpy.context.temp_override(window=window, screen=window.screen, area=area):
+                                area.spaces.active.show_region_asset_shelf = False
+                        raise ValueError("Open Painter material shelf did not become active")
+                if shelf:
+                    shelf.asset_library_reference = "ALL"
+                    shelf.show_names = True
+                    if hasattr(shelf, "preview_size"):
+                        shelf.preview_size = 72
         region.tag_redraw()
         area.tag_redraw()
         _focus_pending.discard(area.as_pointer())
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError, RuntimeError):
         pass
-
+    finally:
+        if mode_to_restore and active_object is not None and active_object.mode != mode_to_restore:
+            window_region = next(
+                (r for r in area.regions if r.type == "WINDOW"), region
+            )
+            try:
+                with bpy.context.temp_override(
+                    window=window, area=area, region=window_region
+                ):
+                    bpy.ops.object.mode_set(mode=mode_to_restore)
+            except (RuntimeError, TypeError, ValueError):
+                pass
 
 # The same native controls also serve the 2D painting editor.
 IMAGE_CLASSES = tuple(
@@ -1561,7 +2729,9 @@ class IMAGE_AST_open_painter(bpy.types.AssetShelf):
     bl_space_type = "IMAGE_EDITOR"
     bl_options = {"DEFAULT_VISIBLE", "NO_ASSET_DRAG", "STORE_ENABLED_CATALOGS_IN_PREFERENCES"}
     bl_default_preview_size = 80
-    bl_activate_operator = "OPEN_PAINTER_OT_native_asset"
+    bl_activate_operator = "open_painter.native_asset"
+    bl_drag_operator = "open_painter.native_asset_drag"
+    bl_activate_operator = "open_painter.native_asset"
 
     @classmethod
     def poll(cls, context):
@@ -1576,4 +2746,251 @@ class IMAGE_AST_open_painter(bpy.types.AssetShelf):
         draw_asset_context_menu(context, asset, layout)
 
 
-CLASSES += IMAGE_CLASSES + (IMAGE_AST_open_painter,)
+# In Atlas Painter mode, consolidate the native stack into one right-hand dock.
+# Blender has no user-defined Properties context, so use the otherwise sparse Physics
+# context and give the only visible panel a clear Painter label.
+def _painter_properties_poll(cls, context):
+    scene = getattr(context, "scene", None)
+    return bool(
+        scene
+        and getattr(scene, "substance_painter_mode", False)
+        and getattr(scene, "open_painter", None)
+    )
+
+
+def _draw_painter_properties(self, context):
+    layout = self.layout
+    if bool(getattr(context.scene, "substance_painter_mode", False)):
+        guide_header, guide_body = layout.panel("OPEN_PAINTER_BEGINNER_GUIDE", default_closed=True)
+        guide_header.label(text="초보자 가이드", icon="HELP")
+        if guide_body is not None:
+            guide_proxy = type("_PainterGuideLayoutProxy", (), {})()
+            guide_proxy.layout = guide_body
+            OP_PT_native_tutorial.draw(guide_proxy, context)
+        layout.separator(factor=0.65)
+
+        brush_header, brush_body = layout.panel(
+            "OPEN_PAINTER_BRUSH_SETTINGS", default_closed=False
+        )
+        brush_header.label(text="Brush", icon="BRUSH_DATA")
+        if brush_body is not None:
+            from ..painting.brush_bridge import draw as draw_brush
+
+            draw_brush(brush_body, context)
+        layout.separator(factor=0.65)
+
+    sections = [
+        (OP_PT_native_sets, "Texture Set", "MATERIAL"),
+        (OP_PT_native_library, "Assets", "ASSET_MANAGER"),
+        (OP_PT_native_layers, "Layers", "RENDERLAYERS"),
+        (OP_PT_native_properties, "Inspector", "PROPERTIES"),
+    ]
+    # In Atlas mode the 3D Asset Shelf is the single, larger material browser.
+    # Reserve the Properties dock for the live Texture Set, layer stack and Inspector.
+    if bool(getattr(context.scene, "substance_painter_mode", False)):
+        sections = [section for section in sections if section[0] is not OP_PT_native_library]
+    for index, (source, label, icon) in enumerate(sections):
+        if index:
+            layout.separator(factor=0.65)
+        layout.label(text=label, icon=icon)
+        proxy = type("_PainterLayoutProxy", (), {})()
+        proxy.layout = layout.box()
+        source.draw(proxy, context)
+
+def _draw_painter_properties_atlas(self, context):
+    layout = self.layout
+    painter_mode = bool(getattr(context.scene, "substance_painter_mode", False))
+
+    if painter_mode:
+        active_task = str(context.scene.get("atlas_painter_active_task", "PAINTER"))
+        mode_row = layout.row(align=True)
+        mode_row.scale_y = 1.15
+        op_p = mode_row.operator("open_painter.show_task", text="Paint", icon="BRUSH_DATA", depress=(active_task == "PAINTER"))
+        op_p.task = "PAINTER"
+        op_b = mode_row.operator("open_painter.show_task", text="Bake", icon="RENDER_STILL", depress=(active_task == "BAKE"))
+        op_b.task = "BAKE"
+        op_e = mode_row.operator("open_painter.show_task", text="Export", icon="EXPORT", depress=(active_task == "EXPORT"))
+        op_e.task = "EXPORT"
+        layout.separator(factor=0.45)
+
+        if active_task == "BAKE":
+            from . import bake_view
+            ts = active_set(context)
+            if ts is not None:
+                if hasattr(bpy.ops, "paint") and hasattr(bpy.ops.paint, "atlas_make_highpoly_from_low"):
+                    prep_box = layout.box()
+                    prep_box.label(text="Low / High Quick Prep", icon="MOD_BEVEL")
+                    prep_row = prep_box.row(align=True)
+                    prep_row.operator("paint.atlas_make_highpoly_from_low", text="Low -> High", icon="MOD_BEVEL")
+                    prep_row.operator("paint.atlas_make_lowpoly_from_high", text="High -> Low", icon="UV_DATA")
+                    prep_box.operator("paint.atlas_easy_bake_all", text="1-Click Easy Bake", icon="SHADERFX")
+                bake_view.draw_compact(layout, context, ts)
+            else:
+                layout.label(text="Select a Texture Set to bake.", icon="INFO")
+            return
+
+        if active_task == "EXPORT":
+            from . import export_view
+            export_view.draw_view(layout, context, compact=True)
+            if hasattr(bpy.ops, "export_scene") and hasattr(bpy.ops.export_scene, "substance_painter"):
+                sp_box = layout.box()
+                sp_box.label(text="Substance 3D Painter Round-Trip", icon="UV_SYNC_SELECT")
+                sp_row = sp_box.row(align=True)
+                sp_row.operator("export_scene.substance_painter", text="Send to SP", icon="EXPORT")
+                sp_row.operator("import_scene.substance_painter_live_pull", text="Pull from SP", icon="IMPORT")
+                sp_box.operator("import_scene.substance_painter_textures", text=".spp / PBR Import", icon="FILE_IMAGE")
+            return
+
+        ordered_sections = [
+            ("OPEN_PAINTER_DOCK_SETS", "TEXTURE SET LIST", "MATERIAL", OP_PT_native_sets, False),
+            ("OPEN_PAINTER_DOCK_LAYERS", "LAYERS", "RENDERLAYERS", OP_PT_native_layers, False),
+            ("OPEN_PAINTER_DOCK_INSPECTOR", "PROPERTIES - INSPECTOR", "PROPERTIES", OP_PT_native_properties, False),
+        ]
+        for panel_id, label, icon, source, closed in ordered_sections:
+            header, body = layout.panel(panel_id, default_closed=closed)
+            header.label(text=label, icon=icon)
+            if body is not None:
+                proxy = type("_PainterLayoutProxy", (), {})()
+                proxy.layout = body.box()
+                source.draw(proxy, context)
+            layout.separator(factor=0.45)
+
+        brush_header, brush_body = layout.panel(
+            "OPEN_PAINTER_BRUSH_SETTINGS", default_closed=False
+        )
+        brush_header.label(text="PROPERTIES - BRUSH", icon="BRUSH_DATA")
+        if brush_body is not None:
+            from ..painting.brush_bridge import draw as draw_brush
+
+            draw_brush(brush_body, context)
+        layout.separator(factor=0.45)
+
+        disp_header, disp_body = layout.panel(
+            "OPEN_PAINTER_DISPLAY_SETTINGS", default_closed=True
+        )
+        disp_header.label(text="DISPLAY & ENVIRONMENT", icon="WORLD")
+        if disp_body is not None:
+            screen = getattr(context, "screen", None)
+            v3d = max(
+                (a for a in screen.areas if a.type == "VIEW_3D"),
+                key=lambda a: a.width * a.height,
+                default=None,
+            ) if screen is not None else None
+            v3d_space = next((s for s in v3d.spaces if s.type == "VIEW_3D"), None) if v3d is not None else None
+            if v3d_space is not None:
+                env_box = disp_body.box()
+                env_box.label(text="Environment & Shader", icon="LIGHT_SUN")
+                shading = v3d_space.shading
+                if hasattr(shading, "studio_light"):
+                    env_box.prop(shading, "studio_light", text="Env Map")
+                if hasattr(shading, "studiolight_rotate_z"):
+                    env_box.prop(shading, "studiolight_rotate_z", text="Env Rotation (Shift+RMB)")
+                if hasattr(shading, "studiolight_intensity"):
+                    env_box.prop(shading, "studiolight_intensity", text="Env Exposure")
+                if hasattr(shading, "studiolight_background_alpha"):
+                    env_box.prop(shading, "studiolight_background_alpha", text="Env Opacity")
+                cam_row = env_box.row(align=True)
+                if hasattr(bpy.ops, "paint") and hasattr(bpy.ops.paint, "open_painter_shortcut"):
+                    op_p = cam_row.operator("paint.open_painter_shortcut", text="Persp (F5)")
+                    op_p.action = "VIEW_PERSP"
+                    op_o = cam_row.operator("paint.open_painter_shortcut", text="Ortho (F6)")
+                    op_o.action = "VIEW_ORTHO"
+                    op_r = cam_row.operator("paint.open_painter_shortcut", text="Render (F10)")
+                    op_r.action = "VIEW_RENDERED"
+                overlay = getattr(v3d_space, "overlay", None)
+                if overlay is not None and hasattr(overlay, "show_wireframes"):
+                    env_box.prop(overlay, "show_wireframes", text="Show Mesh Wireframe")
+        layout.separator(factor=0.45)
+
+        top10_header, top10_body = layout.panel(
+            "OPEN_PAINTER_TOP10_TOOLS", default_closed=False
+        )
+        top10_header.label(text="TOP 10 PAINTER TOOLS", icon="TOOL_SETTINGS")
+        if top10_body is not None:
+            m_row = top10_body.row(align=True)
+            op = m_row.operator("paint.atlas_quick_mask_add", text="Black Mask", icon="MOD_MASK")
+            op.mask_mode = "BLACK"
+            op = m_row.operator("paint.atlas_quick_mask_add", text="White", icon="IMAGE_ALPHA")
+            op.mask_mode = "WHITE"
+            m_row.operator("paint.open_painter_mask_from_color_id", text="Color ID", icon="COLOR")
+
+            s_row = top10_body.row(align=True)
+            op = s_row.operator("paint.apply_smart_mask", text="Edge Wear", icon="EDGESEL")
+            op.mask_type = "EDGE_WEAR"
+            op = s_row.operator("paint.apply_smart_mask", text="Dirt", icon="BRUSH_DATA")
+            op.mask_type = "AO_DIRT"
+            op = s_row.operator("paint.apply_smart_mask", text="Top Dust", icon="PARTICLES")
+            op.mask_type = "DUST"
+            op = s_row.operator("paint.apply_smart_mask", text="UV Island", icon="UV_ISLANDSEL")
+            op.mask_type = "UV_ISLAND"
+
+            p_row = top10_body.row(align=True)
+            p_row.operator("paint.atlas_toggle_triplanar", text="Tri-Planar", icon="MOD_UVPROJECT").mode = "TOGGLE"
+            p_row.operator("paint.atlas_add_anchor_point", text="Anchor", icon="ANCHOR_CENTER").target = "MASK"
+            p_row.operator("paint.atlas_add_decal_layer", text="Decal", icon="EMPTY_DATA")
+
+            f_row = top10_body.row(align=True)
+            op = f_row.operator("paint.atlas_add_filter_effect", text="Slope Blur", icon="FILTER")
+            op.filter_kind = "SLOPE_BLUR"
+            op.on_mask = True
+            op = f_row.operator("paint.atlas_add_filter_effect", text="Levels", icon="RNDCURVE")
+            op.filter_kind = "LEVELS"
+            op.on_mask = True
+            op = f_row.operator("paint.atlas_add_filter_effect", text="HSL", icon="COLORSET_03_VEC")
+            op.filter_kind = "HSL"
+            op.on_mask = False
+
+            e_row = top10_body.row(align=True)
+            e_row.operator("paint.atlas_create_smart_material", text="Save SmartMat", icon="ASSET_MANAGER")
+            e_row.operator("paint.atlas_load_smart_material", text="Load", icon="IMPORT")
+            op = e_row.operator("paint.atlas_quick_export_preset", text="UE5 Export", icon="EXPORT")
+            op.preset = "UNREAL"
+        layout.separator(factor=0.45)
+
+        bridge_header, bridge_body = layout.panel(
+            "OPEN_PAINTER_ATLAS_BRIDGE", default_closed=True
+        )
+        bridge_header.label(text="LOW/HIGH BAKE & SP BRIDGE", icon="SHADERFX")
+        if bridge_body is not None:
+            col_b = bridge_body.column(align=True)
+            if hasattr(bpy.ops, "paint") and hasattr(bpy.ops.paint, "atlas_make_highpoly_from_low"):
+                row_lh = col_b.row(align=True)
+                row_lh.operator("paint.atlas_make_highpoly_from_low", text="Low -> High", icon="MOD_BEVEL")
+                row_lh.operator("paint.atlas_make_lowpoly_from_high", text="High -> Low + UV", icon="UV_DATA")
+                col_b.operator("paint.atlas_easy_bake_all", text="1-Click Easy Bake", icon="RENDER_STILL")
+            if hasattr(bpy.ops, "export_scene") and hasattr(bpy.ops.export_scene, "substance_painter"):
+                row_sp = col_b.row(align=True)
+                row_sp.operator("export_scene.substance_painter", text="Send to SP", icon="EXPORT")
+                row_sp.operator("import_scene.substance_painter_live_pull", text="Pull from SP", icon="IMPORT")
+        layout.separator(factor=0.45)
+
+        guide_header, guide_body = layout.panel("OPEN_PAINTER_BEGINNER_GUIDE", default_closed=True)
+        guide_header.label(text="초보자 가이드", icon="HELP")
+        if guide_body is not None:
+            guide_proxy = type("_PainterGuideLayoutProxy", (), {})()
+            guide_proxy.layout = guide_body
+            OP_PT_native_tutorial.draw(guide_proxy, context)
+        return
+
+    _draw_painter_properties(self, context)
+
+
+def _painter_properties_classes():
+    attrs = {
+        "__module__": __name__,
+        "bl_space_type": "PROPERTIES",
+        "bl_region_type": "WINDOW",
+        "bl_context": "physics",
+        "bl_label": "Painter",
+        "bl_order": -1000,
+        "bl_idname": "OP_PT_properties_painter_dock",
+        "poll": classmethod(_painter_properties_poll),
+        "draw": _draw_painter_properties_atlas,
+    }
+    panel = type("OP_PT_properties_painter_dock", (bpy.types.Panel,), attrs)
+    return (panel,)
+
+
+PROPERTIES_CLASSES = _painter_properties_classes()
+
+CLASSES += IMAGE_CLASSES + (IMAGE_AST_open_painter,) + PROPERTIES_CLASSES

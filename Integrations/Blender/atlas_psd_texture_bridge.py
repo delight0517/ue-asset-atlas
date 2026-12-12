@@ -1,8 +1,8 @@
-bl_info = {"name":"Atlas PSD Texture Bridge","author":"Atlas","version":(1,0,1),"blender":(5,0,0),"location":"View3D > Sidebar > Atlas PSD","description":"Conflict-safe flattened PSD round trip","category":"Material"}
+bl_info = {"name":"Atlas PSD Texture Bridge","author":"Atlas","version":(1,1,0),"blender":(5,0,0),"location":"View3D > Sidebar > Atlas PSD","description":"Photoshop-first flattened PSD round trip","category":"Material"}
 import bpy, hashlib, os, struct, time
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
-_state={"image":None,"path":"","baseline":"","sig":None,"pending":None,"conflict":False,"timer":False,"data_mode":False}
+_state={"image":None,"path":"","baseline":"","sig":None,"pending":None,"conflict":False,"timer":False,"data_mode":False,"overwrite_blender_edits":True}
 def _digest(image):
     vals=image.pixels[:]
     return hashlib.sha256(struct.pack(">II",*image.size[:])+struct.pack("<"+"f"*len(vals),*vals)).hexdigest()
@@ -35,29 +35,62 @@ def _poll():
     if image is None or not path: _state["timer"]=False; return None
     sig=_stat(path)
     if sig and sig!=_state["sig"]:
-        _state["sig"]=sig; _state["pending"]=time.monotonic()+1.0
-        return 1.0
+        _state["sig"]=sig
+        _state["pending"]=time.monotonic()+0.75
+        return 0.5
     pending=_state["pending"]
     if pending is not None and time.monotonic()>=pending:
+        stable_sig=_stat(path)
+        if stable_sig is None:
+            _state["pending"]=time.monotonic()+0.75
+            return 0.5
+        if stable_sig!=_state["sig"]:
+            _state["sig"]=stable_sig
+            _state["pending"]=time.monotonic()+0.75
+            return 0.5
         _state["pending"]=None
-        if not _state["conflict"]:
-            try:
-                if _digest(image)!=_state["baseline"]: _state["conflict"]=True
-                else:
-                    image.filepath=path; image.reload(); _set_colorspace(image); _state["baseline"]=_digest(image)
-            except Exception as e: print("Atlas PSD reload:",e)
+        if not _state["overwrite_blender_edits"] and _digest(image)!=_state["baseline"]:
+            _state["conflict"]=True
+            return 1.0
+        try:
+            _reload_psd_into_image(image,path)
+            _state["baseline"]=_digest(image)
+            _state["conflict"]=False
+        except Exception as e:
+            _state["pending"]=time.monotonic()+1.0
+            print("Atlas PSD reload:",e)
     return 1.0
 def _set_colorspace(image):
     try: image.colorspace_settings.name="Non-Color" if _state["data_mode"] else "sRGB"
     except Exception: pass
+def _reload_psd_into_image(image,path):
+    loaded=bpy.data.images.load(path,check_existing=False)
+    try:
+        _set_colorspace(loaded)
+        if image.source=="GENERATED":
+            if tuple(image.size[:])!=tuple(loaded.size[:]): image.scale(int(loaded.size[0]),int(loaded.size[1]))
+            _set_colorspace(image)
+            image.pixels.foreach_set(loaded.pixels[:])
+            image.update()
+        else:
+            _set_colorspace(image)
+            image.filepath=path
+            image.reload()
+            _set_colorspace(image)
+    finally:
+        bpy.data.images.remove(loaded)
 def _watch():
     if not _state["timer"]:
         _state["timer"]=True
         bpy.app.timers.register(_poll,first_interval=1.0,persistent=True)
+def _update_overwrite_blender_edits(settings,context):
+    _state["overwrite_blender_edits"]=bool(settings.overwrite_blender_edits)
+    if settings.overwrite_blender_edits: _state["conflict"]=False
 class AtlasPSDSettings(PropertyGroup):
     image: PointerProperty(name="Texture",type=bpy.types.Image)
     path: StringProperty(name="PSD path",subtype="FILE_PATH")
     data_map: BoolProperty(name="Data Map (Non-Color)",default=False,description="Preserve raw channel values for Normal, Height, Roughness and masks")
+    overwrite_blender_edits: BoolProperty(name="Photoshop Wins",default=True,description="Apply Photoshop saves to Blender even if the Blender image changed",update=_update_overwrite_blender_edits)
 class ATLASPSD_OT_send(Operator):
     bl_idname="atlas_psd.send"; bl_label="Create PSD and Open Photoshop"
     def execute(self,context):
@@ -68,7 +101,7 @@ class ATLASPSD_OT_send(Operator):
         if os.path.exists(path): self.report({"ERROR"},"File exists; choose a new name to protect existing work"); return {"CANCELLED"}
         os.makedirs(os.path.dirname(path) or ".",exist_ok=True)
         try:
-            _write_psd(image,path,s.data_map); _state.update(image=image,path=path,baseline=_digest(image),sig=_stat(path),pending=None,conflict=False,data_mode=s.data_map)
+            _write_psd(image,path,s.data_map); _state.update(image=image,path=path,baseline=_digest(image),sig=_stat(path),pending=None,conflict=False,data_mode=s.data_map,overwrite_blender_edits=s.overwrite_blender_edits)
             s.path=path; _watch()
             try: os.startfile(path)
             except Exception: pass
@@ -79,10 +112,10 @@ class ATLASPSD_OT_apply(Operator):
     def execute(self,context):
         im,path=_state["image"],_state["path"]
         if im is None or not path or not os.path.isfile(path): return {"CANCELLED"}
-        if _digest(im)!=_state["baseline"]:
-            _state["conflict"]=True; self.report({"ERROR"},"Blender changed; Photoshop version was not applied"); return {"CANCELLED"}
+        if not _state["overwrite_blender_edits"] and _digest(im)!=_state["baseline"]:
+            _state["conflict"]=True; self.report({"ERROR"},"Blender changed; enable Photoshop Wins or save Blender separately"); return {"CANCELLED"}
         try:
-            im.filepath=path; im.reload(); _set_colorspace(im); _state["baseline"]=_digest(im); _state["sig"]=_stat(path); _state["pending"]=None; _state["conflict"]=False
+            _reload_psd_into_image(im,path); _state["baseline"]=_digest(im); _state["sig"]=_stat(path); _state["pending"]=None; _state["conflict"]=False
             return {"FINISHED"}
         except Exception as e: self.report({"ERROR"},"PSD reload failed: "+str(e)); return {"CANCELLED"}
 class ATLASPSD_OT_keep_blender(Operator):
@@ -90,7 +123,11 @@ class ATLASPSD_OT_keep_blender(Operator):
     def execute(self,context):
         im,path=_state["image"],_state["path"]
         if im is None or not path: return {"CANCELLED"}
-        out=os.path.splitext(path)[0]+"_BlenderConflict.psd"
+        stem=os.path.splitext(path)[0]+"_BlenderConflict"
+        out=stem+".psd"
+        suffix=1
+        while os.path.exists(out):
+            out=f"{stem}_{suffix:03d}.psd"; suffix+=1
         try:
             _write_psd(im,out,_state["data_mode"]); _state["baseline"]=_digest(im); _state["conflict"]=False
             self.report({"INFO"},"Saved separately: "+out); return {"FINISHED"}
@@ -98,25 +135,30 @@ class ATLASPSD_OT_keep_blender(Operator):
 class ATLASPSD_OT_stop(Operator):
     bl_idname="atlas_psd.stop"; bl_label="Stop PSD Watch"
     def execute(self,context):
-        _state.update(image=None,path="",baseline="",sig=None,pending=None,conflict=False,timer=False,data_mode=False); return {"FINISHED"}
+        _state.update(image=None,path="",baseline="",sig=None,pending=None,conflict=False,timer=False,data_mode=False,overwrite_blender_edits=True); return {"FINISHED"}
 class VIEW3D_PT_atlas_psd(Panel):
     bl_label="PSD Texture Bridge"; bl_idname="VIEW3D_PT_atlas_psd"
     bl_space_type="VIEW_3D"; bl_region_type="UI"; bl_category="Atlas PSD"
     def draw(self,context):
         l=self.layout; s=context.scene.atlas_psd_settings
-        l.prop(s,"image"); l.prop(s,"path"); l.prop(s,"data_map"); l.operator("atlas_psd.send")
+        l.prop(s,"image"); l.prop(s,"path"); l.prop(s,"data_map")
+        l.prop(s,"overwrite_blender_edits",text="Photoshop Wins")
+        l.operator("atlas_psd.send")
         if _state["timer"]:
             l.label(text="Watching Photoshop saves")
             if _state["conflict"]:
-                l.label(text="Conflict: Blender kept safe",icon="ERROR")
-                l.operator("atlas_psd.apply"); l.operator("atlas_psd.keep_blender")
+                l.label(text="Blender edits kept; PSD not applied",icon="ERROR")
+                l.operator("atlas_psd.apply",text="Apply Latest PSD")
+                l.operator("atlas_psd.keep_blender")
+            else:
+                l.operator("atlas_psd.apply",text="Apply Latest PSD")
             l.operator("atlas_psd.stop")
 _CLASSES=(AtlasPSDSettings,ATLASPSD_OT_send,ATLASPSD_OT_apply,ATLASPSD_OT_keep_blender,ATLASPSD_OT_stop,VIEW3D_PT_atlas_psd)
 def register():
     for c in _CLASSES: bpy.utils.register_class(c)
     bpy.types.Scene.atlas_psd_settings=PointerProperty(type=AtlasPSDSettings)
 def unregister():
-    _state.update(image=None,path="",baseline="",sig=None,pending=None,conflict=False,timer=False,data_mode=False)
+    _state.update(image=None,path="",baseline="",sig=None,pending=None,conflict=False,timer=False,data_mode=False,overwrite_blender_edits=True)
     if hasattr(bpy.types.Scene,"atlas_psd_settings"): del bpy.types.Scene.atlas_psd_settings
     for c in reversed(_CLASSES):
         try: bpy.utils.unregister_class(c)

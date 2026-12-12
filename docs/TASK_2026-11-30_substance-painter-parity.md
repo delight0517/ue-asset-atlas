@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 29694)
+Total output lines: 646
+
 # Execution card — Atlas Painter-like mode
 
 - Task: `bb-5cced84a-2e7c-49c5-a78c-b6075a65651c`; owner: Codex current thread.
@@ -144,269 +147,7 @@
 - Current installed Blender is 5.0.1 at C:\\Program Files\\Blender Foundation\\Blender 5.0. Open Painter 0.15.1 requires Blender 5.2.0+ and runs as a native Blender editor. Its public API entry is `bpy.ops.open_painter.workspace()`, which switches the current editor area to Open Painter; editor id is `OpenPainterEditor`. This supports a one-click Blender “Substance Mode” launcher.
 - Selected target: official Blender 5.2.5 LTS portable, installed side-by-side under user Local Programs to avoid elevation and preserve Blender 5.0.1. The Blender Foundation release page identifies 5.2.5 as LTS, supported until July 2028. Official Windows x64 ZIP URL: https://download.blender.org/release/Blender5.2/blender-5.2.5-windows-x64.zip; official SHA-256: `1fad54a676c3bb08fdcb5a2ae1eaaf02f8c492af02bd5ca292bcdbb28b6bb29a` (405,726,688 bytes).
 - Selected extension: Open Painter 0.15.1 Windows x64, GPL-3.0-or-later, official release URL: https://github.com/caspianmoon/open_painter/releases/download/v0.15.1/open_painter-0.15.1-windows-x64.zip; GitHub release API SHA-256: `8559bb31a2faf986e229b2cbd53946279919baee9b8cf42bb868ee6050b72863` (125,526,305 bytes). It covers PBR layers/channels, masks/generators, smart materials, high-poly mesh-map baking, brush strokes, UDIM, save/export. Open Painter 0.15.1 release notes say macOS Apple Silicon workflow was tested on Blender 5.2.1; Windows package integrity was checked but Windows Blender/GPU workflow was not rerun by the publisher, so local Windows acceptance is required.
-- BBS resource reservations added for the candidate directory, official package staging paths, and the Open Painter add-on folder under `C:\\Users\\delig\\AppData\\Local\\Programs\\Blender Foundation\\Blender 5.2.5`. No writes have yet been made to those targets. Earlier Program Files and roaming-profile paths were reserved during preflight but will remain unused.
-- Pre-install storage preview: Atlas root is 5.58 GB of work plus 2.86 GB UnrealHost; C: has 284.7 GB free. These are read-only figures. Preserve existing user data and the installed 5.0.1 version; do not change physical desktop or launch Blender GUI. Candidate acceptance is through Blender background mode until an isolated Blender GUI destination is verified.
-- Next checks: download only the two pinned official packages, verify exact sizes/SHA-256, extract/install the portable candidate and extension, confirm Blender 5.2.5 + Open Painter editor/operator register in background, run a small synthetic Blender material/layer/mask/bake/save/export acceptance, then wire Atlas’s Blender Substance Mode button to `bpy.ops.open_painter.workspace()` and install the add-on only into the tested 5.2.5 candidate. Keep exact GUI screenshot parity and physical brush feel unclaimed until a permitted isolated visual review is available.
-
-
-- Package staging checkpoint: BBS binary apply accepts only workspace-relative supported binaries; it returned `BINARY_SOURCE_UNSUPPORTED` for the official Blender ZIP. The verified archive remains at `work/texturecraft-build/blender-5.2.5-windows-x64.zip` (hash unchanged). Use Blender's official portable ZIP extraction and add-on install mechanisms inside the already BBS-reserved, user-local candidate path; do not modify the installed Blender 5.0.1 or bypass UAC/security.
-
-## Blender-native Open Painter installation and launcher — 2026-12-01
-
-- Installed the official Blender 5.2.5 LTS portable ZIP side-by-side at `C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64`; the existing Blender 5.0.1 was preserved. Blender official archive SHA-256 verified as `1fad54a676c3bb08fdcb5a2ae1eaaf02f8c492af02bd5ca292bcdbb28b6bb29a` (405,726,688 bytes). A portable profile keeps this candidate's settings and extensions isolated.
-- Installed Open Painter 0.15.1 from its official Windows x64 package into that portable profile via Blender's Extensions API. Package size 125,526,305 bytes and SHA-256 `8559bb31a2faf986e229b2cbd53946279919baee9b8cf42bb868ee6050b72863`; manifest identifies GPL-3.0-or-later, Blender 5.2.0 minimum, Windows x64. No Codex/network connection was enabled.
-- Updated `Integrations/Blender/substance_painter_mode.py` with the correct candidate executable path and an Open Painter launch action. In Blender 5.2+, the action enables the installed extension and opens `bpy.ops.open_painter.workspace()` in the active area. From Blender 5.0.1, it launches the isolated 5.2.5 candidate, forwards the current saved `.blend`, enables Open Painter, then schedules the native editor mount after the window is ready. The existing Atlas/Ucupaint controls remain available as fallback.
-- BBS source apply operation `8ad2cd4c-aab1-4099-9bc4-15226a6811c3`; source SHA-256 `321ac27ca6a1349420d25be3310349e872e351cbb9bcfc535546b78d49a680b3`.
-- Local headless acceptance: Blender identifies itself as `5.2.5 LTS`; Open Painter package install returned `FINISHED`; a fresh portable-profile process exposes `bpy.ops.open_painter.workspace()`; the Atlas adapter registers its mode operator, launcher and panel while Open Painter is enabled. This verifies package loading and operator registration only.
-- GUI review and actual painting, layer/mask operations, bake, save/export, GPU behavior, brush feel and seven-screenshot visual parity remain unverified because no isolated Blender UI target is available. Full parity is not claimed. The next acceptance step is a user-visible GUI session on the candidate Blender, followed by testing each supplied screenshot workflow and closing the remaining named gaps.
-## Current Blender 5.0.1 entry point and dual-version verification — 2026-12-01
-
-- Updated the installed Blender 5.0.1 user add-on at `C:\Users\delig\AppData\Roaming\Blender Foundat…715 tokens truncated…type `DISPLACEMENT`, and `bpy.ops.object.bake_image()` are present in both versions. Blender's official manual describes this path as baking height differences between multires levels into a grayscale displacement map.
-- Next implementation adds an explicit Height Source selector: keep the current material Bump input path, and add Blender's native Multires displacement path when the selected low-resolution mesh has a Multires modifier. The new path must use temporary mesh/material copies, write the selected image, restore bake settings and selection/mode, and leave the user modifier and source material graph untouched.
-- Targeted acceptance: use a disposable UV-mapped mesh with Multires, bake a 512px displacement map in isolated Blender 5.0.1 and 5.2.5 profiles, and verify image output plus restoration. This is one bake-map gap; it does not close screenshot GUI or whole Painter parity.
-
-## Multires displacement Height bake implemented — 2026-12-01
-
-- Added an explicit Height Source setting. Material Bump input remains available; the new Multires Displacement option uses Blender's native `bpy.ops.object.bake_image()` with BakeSettings type DISPLACEMENT and `use_multires`. It requires a Multires modifier with at least one higher detail level. Temporary mesh/material copies provide active image targets for every slot, and the source modifier, mesh, materials, selection/mode, and bake settings are restored.
-- Source and three installed copies (Blender 5.0 user add-on, 5.2 roaming add-on, and the actual 5.2.5 portable add-on) were synchronized to SHA-256 c848c63c560eca48ad6a4a4af50096b7051a0f6f32e50edf149c48d8af73c82c. The pre-change installed state is preserved at work/open-painter-acceptance-20261201/rollback-substance_painter_mode-pre-multires-height-20261201.py (SHA-256 b8a3598b3b6526259b3ef96a4b30c7379efdc78334370d9ce71462383930bb5c).
-- Acceptance ran against the explicitly reported installed module paths on Blender 5.0.1 and Blender 5.2.5 LTS. Both passed ten checks: 512² finite grayscale displacement with a 0–1 range, original mesh/materials/modifier preserved, selection/active object and bake/render settings restored, and no temporary materials/mesh remained. A second run of the material-slot ID acceptance passed on the same current installations in both versions.
-- No user Blender window or saved user project was touched. The current GUI's loaded add-on version remains separate from the installed file hash. GUI review, live painting, the seven-reference visual comparison and remaining screenshot workflows are still open.
-
-## 3D preview of baked Height output — implementation plan
-
-- The new Multires displacement bake creates a grayscale image, but the existing 3D channel selector only resolves the material's Bump Height input or a connected texture. It therefore cannot preview the generated _Bake_HEIGHT image when no Bump node uses it.
-- Extend the temporary 3D Height preview path to use the active mesh's generated _Bake_HEIGHT image as a read-only emission preview fallback. Keep the image texture and emission nodes tagged so switching back to Material or unregistering removes them and restores the original surface link.
-- Verify channel selection produces an emission preview on a disposable mesh and returning to Material restores the original material graph with no tagged nodes left. This is a 3D shader preview check, not a GUI visual parity claim.
-
-
-## Baked Height preview source/install checkpoint — 2026-12-01
-
-- Added a read-only 3D Height preview fallback that displays the generated `_Bake_HEIGHT` image through temporary tagged Image Texture and Emission nodes when no connected Bump texture exists. Switching back to Material removes preview nodes and restores the original shader link.
-- Targeted background acceptance passed 7 checks on Blender 5.0.1 and Blender 5.2.5: generated bake image resolved, preview links correct without a Bump node, Material mode restores the graph, and no preview nodes leak. This is API/shader-state acceptance, not visual GUI proof.
-- Preserved the prior installed `c848c63c560eca48ad6a4a4af50096b7051a0f6f32e50edf149c48d8af73c82c` add-on at `work/open-painter-acceptance-20261201/rollback-substance_painter_mode-pre-baked-height-preview-20261201.py` (same SHA-256).
-- BBS binary apply operations `bca06263-7afa-486a-a077-20ec9fb8327a`, `134f76d3-d508-4e30-bcac-2107c6c4c909`, and `6a1c4c05-db50-47a3-a1f1-e2ecbd0479ab` synchronized Blender 5.0 Roaming, Blender 5.2 Roaming, and the Blender 5.2.5 portable profile. Readback confirms all three installed copies and canonical source match SHA-256 `9552977ee4dcd0743979e6e7734b042b38ab2fbea17284f33ac1d5e50ba08326`; rollback hash matches the exact preimage. No Blender process was running during installation.
-- Next acceptance: run the mounted 5.2.5 Substance Painter workspace and verify baked Height appears in 3D and the 2D map picker; then continue remaining brush, mask, layer, bake, export, shortcut and screenshot-parity checks. Full parity and runtime-loaded GUI behavior remain open.
-
-
-## REA static Painter probe — 2026-12-01
-
-- Ran REA 6.4.0 through its pinned `npx` CLI because REA MCP tools are not exposed in this Codex session. `rea mcp doctor --json` reports a healthy 6.4.0 server and complete tool inventory.
-- Resolved installed Adobe Substance 3D Painter executable version 12.2.0 at `C:\Program Files\Adobe\Adobe Substance 3D Painter\Adobe Substance 3D Painter.exe`. REA `inspect_pe_resources` completed on this PE32+ x64 artifact (174,546,912 bytes), SHA-256 `59fb0ac7612ffc5292284f399cd2cdf2004f73963d5add02d4cc9867bdf8d7a5`; Evidence ID `ev_46306318eda09c45e16be8fe54074cde45f0a2ee4962f4511fed6b4b4a71ded6`.
-- REA's higher-level `analyze` could not run: Ghidra is not configured, Hopper is unsupported on Windows, and no IDA MCP connection is configured. No analysis engine was installed, no Painter process was launched, and no UI was automated. The PE resource result establishes artifact identity/resource-directory metadata only; it does not enumerate Painter workflows or prove control behavior.
-- Continue implementation from the user's seven Painter screenshots, verified Open Painter/Ravage Lite source, and official behavior documentation. Keep the REA provider limitation explicit; full Painter feature extraction and visual parity remain open.
-
-## REA Painter evidence checkpoint — 2026-12-01
-
-- Reused pinned REA 6.4.0 CLI through `npx`; this Codex session has no registered REA MCP tools. REA CLI doctor previously reported a healthy server/tool inventory; setup/config was not changed.
-- REA `inspect_artifact` on the installed Painter 12.2.0 executable completed with Evidence ID `ev_8251dbe3137db9a101c270c8ab6f689b96741ccd0908a0ab46d3e483f54fb089`. It confirms the executable SHA-256 `59fb0ac7612ffc5292284f399cd2cdf2004f73963d5add02d4cc9867bdf8d7a5` and PE format, but yielded no workflow semantics or child containers. Earlier `inspect_pe_resources` identity Evidence remains `ev_46306318eda09c45e16be8fe54074cde45f0a2ee4962f4511fed6b4b4a71ded6`.
-- The recommended follow-up `inspect_managed_artifact` failed closed with `resource_constraint/memory`: the eagerly retained PE snapshot limit is 134,217,728 bytes; Painter.exe is 174,546,912 bytes. No partial analysis was used. Native `analyze` previously could not proceed because Ghidra/IDA providers are not configured; no engine was installed.
-- REA capability report marks `capture_native_ui_scenario` unavailable on Windows (`unsupported_host`, macOS utilities required). Painter was not running during this check, and no app was launched or UI automated. Therefore no REA-derived feature behavior or visual acceptance is claimed.
-- Installed Painter package includes local Python API documentation (documentation title/API version 0.3.5) and Python runtime files under `resources/python-doc` and `resources/pythonsdk`; these are a better supported source for public integration points than treating the executable's resources as workflow proof. The docs expose module pages for project, baking, export, display, resources, UI, events, layerstack and textureset. Use documented public APIs and observed reference screenshots for reconstruction; keep behavior evidence distinct from REA artifact identity.
-- Next: map the public API's supported project/layer/texture-set/bake/export operations against Atlas and Open Painter, implement missing Blender-native equivalents, and pursue REA UI capture only if a supported Windows route becomes available. Full Painter parity remains open.
-
-## Bent Normal map added to Blender Painter mode — 2026-12-01
-
-- Added a selectable Bent Normal mesh map to the Atlas bake panel. Enabling it adds Position and World Normal prerequisites to the bake queue, stores those inputs in float-buffer images, and generates a tangent-space output using configurable hemisphere sample count, march steps, and world radius.
-- Used the open-source LKS_Baker UV-atlas hemisphere method as a reference. Upstream revision reviewed: `4d55ac76053ed94a99201f36594f1157cfe5293f`; its extension manifest declares GPL-3.0-or-later. The Atlas implementation is attributed in source and `docs/THIRD_PARTY_NOTICES.md`; the GPL-3.0 license text is preserved at `work/open-painter-acceptance-20261201/LKS_Baker/LICENSE`.
-- Source and Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 portable add-on copies were updated through BBS; all four readback SHA-256 hashes match `034588836c7f2f31679fa6fae5911b7348c81bb5559ab8a553686145dd6a227e`. BBS binary operations: `64fee194-232b-4d11-912f-65a0c53c9d5a`, `bb9dc10e-f708-429b-b912-9bcb204ce8ae`, `e2910599-040d-4fe8-b81d-f8b9feb53fe3`.
-- Blender was not running during installation. No functional bake, syntax test, visual UI check, or runtime-loaded verification was performed. Installed hashes prove file synchronization only.
-- Known limit: this is an approximate UV-neighbor hemisphere trace using baked Position and World Normal, not a full geometric high-poly ray intersection. UV adjacency, accuracy at seams, output orientation, memory/performance at 2K/4K, and scene/material/settings restoration still need acceptance.
-- Next acceptance: launch an isolated Blender 5.2.5 profile, bake Bent Normal on a UV test mesh, inspect the tangent-space output and 2D view, check prerequisite map generation and state restoration, then assess visual quality and resolution performance. Full Painter parity remains open.
-## REA-assisted feature map and shortcut correction — 2026-12-01
-
-- REA 6.4.0 was run through its pinned CLI. `rea mcp doctor --json` reports the CLI server's expected 170 tools and 6 prompts healthy; that self-check does not register REA tools in the current Codex session. The active Codex tool inventory still lacks REA MCP.
-- REA `inspect_artifact` on installed Painter 12.2.0 returned artifact-identity evidence only (PE SHA-256 `59fb0ac7612ffc5292284f399cd2cdf2004f73963d5add02d4cc9867bdf8d7a5`, Evidence `ev_8251dbe3137db9a101c270c8ab6f689b96741ccd0908a0ab46d3e483f54fb089`). It does not expose Painter controls or code. `rea doctor --client codex --json` reports configuration drift plus missing Hopper/Ghidra/IDA providers; no client configuration or engine was changed. Do not treat REA as having extracted Painter feature behavior.
-- Adobe's current official shortcut reference says X inverts grayscale only when painting on a mask and Y clears the temporary quick mask. The Atlas fallback previously inverted any brush color on X and mapped Y to enable/disable a persistent Ucupaint layer mask. Updated X to operate only when the currently painted canvas is the enabled, actively edited Ucupaint image mask; the legacy X operator delegates to the same guard. Removed the incorrect Y binding. Quick-mask clearing is still unimplemented.
-- BBS apply operation `c959bef4-1c2a-4c3b-b1ad-8aa7b4d5d1` changed the canonical add-on to SHA-256 `5ed94fa7bd8d0102e7601364115d68ae62209fabe1e4571a825514ecf0308933`. BBS binary apply operations `664fb2eb-2494-4e39-8285-c86da663403e`, `692faf42-fd95-4f1f-bfc1-6f129ce1f7fa`, and `fd36c1ba-6cb2-47b7-bc65-70bd080a8fe6` synchronized Blender 5.0 Roaming, Blender 5.2 Roaming, and Blender 5.2.5 portable copies to the same hash.
-- No tests or GUI interactions were run. The copies are installed on disk; the currently loaded Blender add-on version and live shortcut behavior are unverified. Next acceptance: open the Blender Painter mode and confirm X leaves material-color brushes unchanged, inverts only the active grayscale mask brush, and Y no longer changes a persistent layer mask. Then continue the remaining native Painter shortcut and screenshot workflow gaps.
-## Open Painter numeric tool shortcuts — 2026-12-02
-
-- Added native Open Painter shortcuts `1` Paint, `2` Eraser, `4` Fill, `5` Smear, and `6` Clone in both its 3D View and Image Editor keymaps. The existing Atlas fallback mappings remain in place outside Open Painter areas.
-- The native operator updates Blender's active texture-paint brush through Open Painter's `brush_bridge.ensure_brush` when the brush is missing or linked. Paint, Fill, Smear, and Clone set the blend back to `MIX`; Eraser uses `ERASE_ALPHA`, so switching away from Eraser does not leave erase blending active.
-- Fixed an existing registration failure left by removing the incorrect Y binding: the keymap cleanup list still referenced undefined `kmi_y`.
-- Canonical source and Blender 5.0 Roaming, Blender 5.2 Roaming, and Blender 5.2.5 portable add-on copies now match SHA-256 `4fba2ad5c1248515e6bc0041685a8e8b6d2ece0eb80738e87e005d54bc24916a`. Exact prior states are preserved in the `work/open-painter-acceptance-20261201/rollback-substance_painter_mode-pre-native-shortcuts-20261202.py`, `rollback-substance_painter_mode-pre-brush-normalization-20261202.py`, and `rollback-substance_painter_mode-pre-register-fix-20261202.py` files.
-- Isolated Blender 5.0.1 and 5.2.5 LTS background runs both registered and unregistered the add-on, exercised all five actions against a Blender Texture Paint Brush datablock, verified each tool/blend result, and found all five shortcut entries in both keymaps. No project file was saved. The tests used a stub area predicate and direct operator execution; they do not prove physical key-event dispatch, live Open Painter UI behavior, or brush feel.
-- Still open: native Open Painter equivalents for the Y/U/I mask controls (including quick-mask clear on `Y`), GUI acceptance, and screenshot-by-screenshot stencil/channel/layer/mask/export and bake comparisons. Full Painter equivalence is not established.
-
-## Open Painter Projection shortcut — 2026-12-02
-
-- Added `3` in Open Painter's 3D View keymap. It sets the native Open Painter vector brush to view-planar projection and invokes its modal material brush; Esc exits. The action is intentionally not bound in the 2D editor.
-- The implementation is based on the installed Open Painter `properties/stroke.py` vector-brush `projection` enum and `ui/vector_brush.py` modal operator. This is a Blender/Open Painter planar vector-stroke route, not a claim of full Substance Painter projector/decal parity.
-- Canonical source and Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 portable add-on files were applied through BBS with SHA-256 `83907f19b7d303ad30d093e7d53979e7f31674c4f90c286795972c31611fb1df`. A rollback copy was stored at `work/open-painter-acceptance-20261201/rollback-substance_painter_mode-pre-projection-3-20261202.py` (preimage SHA-256 `64c54a633fe5e23351576821e168cf7d08bf09096490646b5d055026c4d48518`).
-- REA MCP is not connected in this session; `rea` is not installed as a command. `npx rea-agents@6.4.0` is available in the local package cache, but REA's advertised capability report does not provide Blender Python add-on source analysis. The add-on and Antigravity handoff were therefore inspected as source/records; no REA Evidence is claimed.
-- No Blender GUI, modal keyboard dispatch, actual stroke, or visual parity acceptance was performed in this step. The installed scripts contain the new code, but a running Blender process's loaded add-on version was not verified. Full Painter parity and other screenshot-specific gaps remain open.
-
-## Open Painter independent 3D/2D channel preview — 2026-12-02
-
-- Added a `3D Map` selector to Open Painter's native 3D View header, backed by the existing `scene.substance_view_mode` enum. `Material` restores the original shader. Selecting Base Color, Metallic, Roughness, Normal, Height, AO, Mask/Opacity or Emissive requests the active Open Painter texture-set composite image and previews it through a temporary emission node on the active texture-set material.
-- The existing `2D Map` selector remains bound to Open Painter's `project.display_channel`, so the 3D model channel and 2D image channel can be chosen independently. Height preview now uses Open Painter's evaluated `HEIGHT` channel image instead of relying on a Principled Bump node or a named texture.
-- Canonical source and Blender 5.0 Roaming, 5.2 Roaming and 5.2.5 portable add-on copies were applied through BBS with SHA-256 `22251d00ad617b8fd14af4e4d6e8f53d67fffd687872913273d709a6795b6461`. Rollback copy: `work/open-painter-acceptance-20261201/rollback-substance_painter_mode-pre-open-painter-3d-channel-20261202.py` (preimage SHA-256 `83907f19b7d303ad30d093e7d53979e7f31674c4f90c286795972c31611fb1df`).
-- Screenshot 2026-11-30 174540 visibly lists Material and single-channel Height in the 3D viewport selector; the new control addresses that gap. BBS applied the source and all three installed files. No Blender runtime reload, visual UI check, paint operation or screenshot acceptance was performed in this step, so functional and visual parity remain unverified.
-
-## Apply Diffusion checkbox — 2026-12-02
-
-- Added an `Apply Diffusion` control beside `Dilation Width`. When disabled, the add-on sets Blender's bake margin to 0 in its standard mesh-map, material-slot ID, and Multires Height bake paths; when enabled, the configured dilation width and selected margin algorithm are passed through.
-- Source SHA-256: `27b0b45804a19384a1646214452bbea79600fff15f24d2ed5a97494518385252`. The Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 portable copies were installed through BBS and read back with the same SHA-256. Rollback copy: `work/open-painter-acceptance-20261201/rollback-substance_painter_mode-pre-apply-diffusion-20261202.py` (preimage SHA-256 `22251d00ad617b8fd14af4e4d6e8f53d67fffd687872913273d709a6795b6461`).
-- Blender 5.2's API documents `margin` as a post-process filter, and separately exposes `cage_extrusion` and `max_ray_distance`; it does not expose Painter-style independent front and rear ray distances. The current `Max Ray` value therefore remains a Blender mapping and is not exact parity. References: https://docs.blender.org/manual/en/5.2/render/cycles/baking.html and https://docs.blender.org/api/5.2/bpy.types.BakeSettings.html.
-- No test suite or Blender UI interaction was run for this change. A process query returned no Blender process, so the updated add-on's runtime-loaded state and visible control behavior remain unverified. Full feature parity remains open.
-
-- Scope clarification: when the Bake command is invoked from an Open Painter-owned editor area, `PAINT_OT_substance_bake_window` routes to Open Painter's native BAKE task. The new checkbox is currently in Atlas's fallback popup path outside those editor areas; it has not been integrated into Open Painter's native BAKE task and therefore is not yet visible in the default native bake UI.
-
-## Apply Diffusion in the native Open Painter Bake tab — 2026-12-02
-
-- Added an Atlas Diffusion panel to Open Painter's native `Bake` sidebar tab. Its width and checkbox synchronize with the active texture set's `bake.margin`; disabling stores the configured width and sets the native bake margin to 0, while re-enabling restores the width. The same checkbox continues to control Atlas fallback bake operators.
-- Canonical source and Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 portable copies were applied and read back at SHA-256 `214797bf3498f6a7ad20ca677c8a2b5f36e9f92f2120ce93e0d1b5a122335acc`. Rollback source: `work/open-painter-acceptance-20261201/rollback-substance_painter_mode-pre-native-apply-diffusion-20261202.py` (preimage SHA-256 `27b0b45804a19384a1646214452bbea79600fff15f24d2ed5a97494518385252`).
-- Integration reads the installed Open Painter 0.15.1 `active_set(context).bake.margin` property and its native Bake-view poll; Open Painter files were inspected but not modified. Source/install hashes confirm disk state only. No Blender runtime/UI check was run, so panel visibility and callback behavior still require acceptance in Blender. Full parity remains open.
-
-
-## Open Painter Height / Bent Normal / Opacity adapter — 2026-12-02
-
-- Confirmed installed Open Painter 0.15.1 declares GPL-3.0-or-later. Kept a task-local source overlay under `work/open-painter-fork/` and updated `docs/THIRD_PARTY_NOTICES.md` to disclose the modification and license.
-- Added Height, Bent Normal, and Opacity entries to the native baked-map enum, bake queue, Bake UI and provenance fields. Atlas registers an in-process provider callback and delegates map generation to the existing Atlas bake functions; Blender 5.0, 5.2, and 5.2.5 portable adapter copies were synchronized.
-- Height supports the active material's Bump Height input or Multires displacement. Bent Normal is an Atlas UV-neighbor visibility approximation using freshly baked target Position and World Normal images, not a true ray-sampled high-poly bent-normal bake. Opacity reads the active Principled BSDF Alpha input. UI descriptions state these limits.
-- The bridge currently requires exactly one assigned mesh and at most one high-poly source per Open Painter texture set. Existing Open Painter maps are unaffected.
-- Atlas adapter source and all three installed copies: SHA-256 `e07b6d465262a18214f3c65ef2e0e5948f590efefa5b99216f6983854d424295`.
-- Open Painter source overlay matches the installed 5.2 extension for `properties/bake.py` (`696a7ed18ec4585567004265fa7f606f97a392b4e562db9d5bc604e58477b2f2`), `baking/bake_manager.py` (`329b1f0af21cca72662e5954bd9390d6b6a61760b9589e7ff7c071c9af82fcc4`), `ui/bake_view.py` (`e55a0b15ac19ac5d8e043884ea5ad2ec85814063077c22d36ac63c20cd273013`), and `geometry/provenance.py` (`d0c4242b23e6db3d8465c2c1491473d985824213b2cfb6c46d33a47a5a03923d`).
-- This verifies source/install byte alignment only. No Blender process was running, so the new modules are not runtime-loaded; no tests or UI interaction were run. REA MCP is unavailable in this session. The VDM allowlist still has no isolated Atlas Blender target, so screenshot/GUI acceptance is pending.
-- Next acceptance: start Blender 5.2.5, open a disposable UV mesh with one material and one Open Painter texture set, verify Height/Bent Normal/Opacity checkboxes and bake outputs, confirm 2D map cycling and 3D material remain intact, then return a screenshot. Continue the screenshot-by-screenshot shortcut, brush, layer, masks, assets, export and bake-control audit; full Painter parity remains incomplete.
-
-
-## REA request and installed Painter evidence — 2026-12-02
-
-- The REA MCP server is not present in this Codex tool session. Following the REA connection guide, used the requested CLI package ephemerally with `npx rea-agents@6.4.0`; no Codex configuration or unrelated analysis engine was installed or changed.
-- `rea doctor --client codex --json` reports the Codex registration missing/config drift, and Hopper/Ghidra unavailable. Thus native code decompilation and REA-connected live UI analysis are unavailable here.
-- Read-only `inspect-pe-resources` on the installed Painter executable completed after setting its input limit to the observed 174,546,912-byte file size. Evidence ID: `ev_93ab1bd715f8fa2c9a6f14b072b23339305c139ddb50ba6496830f41d8ea7b95`; SHA-256 `59fb0ac7612ffc5292284f399cd2cdf2004f73963d5add02d4cc9867bdf8d7a5`. This identifies the installed PE/resource structure; it does not expose or establish Painter's full feature behavior.
-- The linked YouTube page did not fetch through the available browser search, and search results did not identify that video. No video behavior was inferred from unrelated results.
-- Continue implementation from the licensed Open Painter source and supplied screenshots. Reconnect/register REA and provide an isolated target only if native runtime evidence is still needed; do not treat the PE resource inventory as parity evidence.
-
-
-
-## Open Painter baked-map 3D preview — 2026-12-02
-
-- The Open Painter-aware 3D channel selector now prefers the active texture set's registered baked-map image for Height, AO, Curvature, Position, Thickness and ID, and supports Bent Normal and Opacity map preview entries. Missing Bent Normal/Opacity outputs report that the map must be baked first.
-- Canonical adapter and Blender 5.0 Roaming, Blender 5.2 Roaming, and Blender 5.2.5 portable add-on copies match SHA-256 `d4aac478afb559a2daed1507552dd4edc38d95bc54147e350f9b9219c242a386`. BBS operation IDs: `fc550c9f-d46b-4517-b587-1006313fa179`, `48c0cdff-eb84-437f-9edb-8593821d1b81`, `17a7f540-5f6e-460e-819a-f71c6cfba1aa`, `72a285db-31e6-4562-8bca-18f2a0438747`.
-- This is source/install evidence only; no tests or Blender UI interaction were run. Current VDM allowlist does not include `ue_asset_atlas_desktop`, so there is no verified isolated Blender UI target in this session. Full screenshot and runtime acceptance remain open.
-
-
-
-## Open Painter 2D baked mesh-map selector — 2026-12-02
-
-- Added a separate `Mesh Map` selector to the Open Painter Image Editor header beside the existing `2D Map` PBR channel picker. It lists baked maps registered on the active texture set and displays the selected image directly in mounted 2D Image Editors. Returning to `PBR Channel`, or changing the PBR channel, refreshes the native Open Painter composite. This lets artists inspect generated Height/Bent Normal/Opacity and standard mesh maps in 2D without replacing the PBR channel selector.
-- Canonical adapter and Blender 5.0 Roaming, Blender 5.2 Roaming, and Blender 5.2.5 portable copies match SHA-256 `4a03f2a1d51f4c506d49cc785afeb92a8bfefdc600e11805d1a6c21fe3a5dc6c`. BBS operation IDs: `672f70c6-2bbf-4e49-8768-05a71b634a12`, `d2c52dde-58ac-4806-abb3-0590a4a4e685`, `10631425-6365-4c19-82fd-a57182d384f1`, `112145e6-7d1d-4d38-951f-be1ccf53baad`.
-- Source/install hashes are verified; no Blender runtime or GUI acceptance was performed. The VDM allowlist still has no Atlas Blender target. Full screenshot and behavioral parity remain open.
-
-
-
-## Relative-to-Bounding-Box bake distances — 2026-12-02
-
-- Added the Open Painter Bake Projection toggle `Relative to Bounding Box` with separate ratio controls. In relative mode, the UI shows `Ray Distance Ratio` and, when separate cage distance is enabled, `Cage Extrusion Ratio`; absolute meter fields remain in absolute mode. Ratios multiply the largest world-space dimension of the assigned low-poly set.
-- Cycles bake calculations and Atlas Height/Bent Normal/Opacity projection use the same ratio semantics. Separate cage distance uses its own ratio; when disabled, cage extrusion follows the ray-distance ratio. The bounds are recomputed from the active target set.
-- Source and both installed Open Painter copies (Blender 5.2 Roaming and Blender 5.2.5 portable) match: `properties/bake.py` SHA-256 `7ee6f95d327fe6f229e10dd9b6304c99c6f7a0b2982e854a9e93c63d57891411`; `ui/bake_view.py` `0d8d8e408f9706af4034c9f0f1eedac57a33216a087e0829fd64e414174bd6d8`; `baking/cycles_baker.py` `a0dfc4838abb2f309fce9517680ef74cf40fb70cc5d750db7d031398a25f552d`.
-- Atlas adapter source and Blender 5.0 / 5.2 / 5.2.5 copies match SHA-256 `75c4856d0f7b3ec2db1d6bf3b1e6644e37b5e683d98a613ce39e8493b3043461`.
-- Source/install hashes were checked. No tests or Blender UI interaction were run, so the controls are not yet GUI/runtime accepted. Painter's separate front/rear limits, screenshot parity and full feature parity remain open.
-
-
-
-## REA investigation access — 2026-12-02
-
-- The local Adobe Substance 3D Painter install is version 12.2.0. No REA MCP tools are connected in this Codex session, so the pinned REA 6.4.0 CLI was used for read-only availability checks.
-- `rea doctor --client codex` reports missing Codex registration and no configured Ghidra, IDA, or Hopper provider. `rea setup --client codex --dry-run` proposes adding one MCP registration to `C:\\Users\\delig\\.codex\\config.toml` with a backup at `config.toml.rea.backup`; it was not applied. No config change or application restart occurred.
-- The default 64 MiB resource limit was exceeded by Painter's 174,546,912-byte executable. Retrying with the supported 200,000,000-byte limit succeeded: REA Evidence `ev_93ab1bd715f8fa2c9a6f14b072b23339305c139ddb50ba6496830f41d8ea7b95`, SHA-256 `59fb0ac7612ffc5292284f399cd2cdf2004f73963d5add02d4cc9867bdf8d7a5`, PE32+ x64, 30 resource directories. This is resource inventory only, not feature or runtime evidence; Ghidra/IDA/Hopper analysis remains unavailable.
-
-## Painter-style bake dilation and diffusion — 2026-12-02
-
-- Added the screenshot-matched `Dilation Width` and `Apply Diffusion` controls to Open Painter's bake settings. Cycles-backed maps retain the configured margin width; the toggle switches Blender's margin algorithm between `EXTEND` and `ADJACENT_FACES`. Atlas Height/Bent Normal/Opacity bakes receive the same width and mode temporarily, with the Atlas settings restored afterward.
-- Added provenance tracking so enabling diffusion or changing its width marks affected maps stale.
-- Open Painter source and Blender 5.2 Roaming / 5.2.5 portable copies match: `properties/bake.py` `234831c9d82a8cd9080033d92e630fee9005234a315251175050c2b32b45b5c3`; `ui/bake_view.py` `85fa1801eac4de615e856794c1115f39e8a9d164ac69b9807a1c274cc42ba042`; `baking/cycles_baker.py` `74266a24f5d46bc138e490c13a1418c6ebed4724753d84519369e1ff4cee9082`; `baking/bake_manager.py` `4165a24c4e8ca573a74155345b7c4e7e5e9545fb59680643d8b142a2a2884e6b`; `geometry/provenance.py` `b53d62a57d3bda46dd2cd4a130dbae8dbe5c6a4ff5ce4b892f27ca988205259d`.
-- Exact pre-install versions are preserved in `work/open-painter-acceptance-20261201/rollback-pre-diffusion-*`. Source/install hashes were compared. At the time of this initial change, utility raster maps (such as Position, IDs, and Thickness) still lacked margin handling; the follow-up implementation is recorded in the `Open Painter utility-map diffusion` section below.
-- No tests or Blender UI/runtime acceptance were run. Adobe documents diffusion as applying to generated-map edges; Blender documents `ADJACENT_FACES` as propagating pixels across UV seams and `EXTEND` as outward border extension. The mapping is a Blender-native approximation, not proof of identical Painter output. See https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/baking/mesh-map-settings and https://docs.blender.org/api/5.2/bpy.types.BakeSettings.html.
-
-
-## Open Painter utility-map diffusion — 2026-12-02
-
-- Adapted the GPL Open Painter `baking/maps/utility.py` path to apply the configured margin when Apply Diffusion is enabled. It propagates valid map RGB into pixels outside assigned UV coverage only; alpha stays unchanged. Thickness uses successful opposing-surface hits as seeds but keeps in-UV no-hit pixels invalid and unchanged.
-- Canonical overlay and installed Blender 5.2 Roaming / Blender 5.2.5 portable files match SHA-256 `2542b67aa3420ee42e3dda666841633483598e433259041db92a4eeb90b28dd5`. Original source preserved at `work/open-painter-acceptance-20261201/rollback-pre-diffusion-utility.py` with SHA-256 `6b356dc7d15a7d61349dfa38879982962b6af150ae87bb0122473e493d217471`.
-- This edge-fill path is a Blender approximation; no Blender bake, UI, or runtime-loaded check was performed. The add-on still needs user-visible acceptance. REA tool wiring and full Painter screenshot parity remain open.
-
-
-## Painter Ctrl+Shift+B bake shortcut — 2026-12-02
-
-- Added Adobe Substance Painter's `Ctrl+Shift+B` binding in Open Painter's native 3D View and Image Editor keymaps. It routes to the same Open Painter Bake task as `F8`; brush size remains mapped to `[` and `]`, and native Projection remains on `3` in 3D View.
-- Canonical source and Blender 5.0 Roaming, Blender 5.2 Roaming, and Blender 5.2.5 portable add-on copies match SHA-256 `1f8671aa8b474957ce3129a06f306f331579145c77b841fed53dbd983ce0a1ce`. Exact prior source preserved at `work/open-painter-acceptance-20261201/rollback-substance_painter_mode-pre-ctrl-shift-bake-20261202.py` (SHA-256 `75c4856d0f7b3ec2db1d6bf3b1e6644e37b5e683d98a613ce39e8493b3043461`).
-- Adobe's shortcut list names `Ctrl+Shift+B` as the Baking settings shortcut: https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts. The installed keymap files are aligned; live key-event dispatch and visible Bake task switching remain unverified because no isolated Atlas Blender UI session is available.
-
-
-## Open Painter mask-only X shortcut — 2026-12-02
-
-- Added `X` to Open Painter's 3D View and Image Editor keymaps. It inverts the grayscale brush value only when the active paint session, texture set, layer, painted mask ID and mask image all match. Pressing X outside an actively painted mask leaves material/channel brush color unchanged.
-- Canonical source and Blender 5.0 Roaming, Blender 5.2 Roaming and Blender 5.2.5 portable copies match SHA-256 `6585d0c80db5f63231833f4a863207786d8abd0db75e8fbf3cecbc1c9a4caa55`. Exact prior source preserved at `work/open-painter-acceptance-20261201/rollback-substance_painter_mode-pre-open-painter-mask-x-20261202.py` (SHA-256 `1f8671aa8b474957ce3129a06f306f331579145c77b841fed53dbd983ce0a1ce`).
-- Adobe documents X as inverting grayscale when the painting tool is on a mask: https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts. Source/install alignment is confirmed; live key dispatch and brush-color behavior remain unverified in Blender. Native Open Painter Y/U/I quick-mask parity remains open.
-
-
-
-## Substance Mode map selector visibility — 2026-12-02
-
-- The 3D Map dropdown was already available in the Substance Mode sidebar and in Open Painter views. It is now also shown in the 3D View header whenever Substance Painter Mode is enabled, so Base Color, Normal, Height, AO and other channel previews are reachable directly from the viewport.
-- The existing Image Editor header exposes Open Painter's 2D channel selector and baked Mesh Map selector; Atlas's UV channel selector covers material-image maps including Height. This change improves discoverability and does not change preview behavior or material restoration.
-- Source and Blender 5.0 Roaming, 5.2 Roaming and 5.2.5 portable copies match SHA-256 `E84C7A2C72DD8787A621450C690BFD314F8408D48930F142D0BC3C6FE589282D`; Python compilation passes. Runtime-loaded UI interaction has not been verified because there is no isolated Atlas Blender UI target, and full Painter parity is not claimed.
-
-
-
-
-## Blender 5.2.5 registration fix — 2026-12-02
-
-- Headless Blender 5.2.5 registration exposed a dynamic EnumProperty error: its callback-backed 2D Mesh Map list cannot specify the string default "CHANNEL". Removed that explicit default; the callback returns CHANNEL first, preserving the intended PBR Channel default.
-- Blender 5.2.5 `--background --factory-startup` registered and unregistered the add-on successfully. A header callback check showed `3D Map` only when `scene.substance_painter_mode` is true and kept it hidden when false. Source plus Blender 5.0 Roaming, 5.2 Roaming and 5.2.5 portable copies match SHA-256 `D9FB0EC5962C4261B422C66F6D9F6574AD29C02B9F44471B9A0E7F233B905516`. This verifies registration and gating, not visible UI rendering or paint behavior.
-
-
-
-
-## Painter focus shortcut — 2026-12-02
-
-- Added Open Painter `F` focus behavior in both mounted editors: the 3D view frames the current Blender selection, and the 2D Image Editor frames its active image. It warns and cancels when the target view has no mesh selection or image. Adobe documents F as centering the current mesh; selected-object framing is the Blender-native approximation.
-- Adobe shortcut reference: https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts.
-- Quick Mask remains a separate gap: official docs define Y to clear the temporary mask, U to toggle its edition, and I to invert it while editing. Open Painter 0.15.1 has no native quick-mask state, so reusing a permanent layer mask would be unsafe and inaccurate.
-
-
-- Blender 5.2.5 `--background --factory-startup` registered the installed add-on and confirmed both `3D View` and `Image` keymaps bind F to `FOCUS_VIEW`. Source and three installed copies match SHA-256 `C3B46C8B5EA5A3DC4EA3F25115350D3C824C483B7E75CD023D9CB69ED6A96CBE`. The operator’s visible framing result remains unverified without an isolated Atlas UI session.
-
-
-
-## REA follow-up — 2026-12-02
-
-- Ran REA CLI 6.4.0 against the installed Painter executable. Evidence `ev_8251dbe3137db9a101c270c8ab6f689b96741ccd0908a0ab46d3e483f54fb089` identifies one materialized PE file (174,546,912 bytes, SHA-256 `59fb0ac7612ffc5292284f399cd2cdf2004f73963d5add02d4cc9867bdf8d7a5`), with no child container entries. This inventories the executable only; no Painter feature behavior was observed.
-- REA's `analyze` could not start because no native provider is available: Ghidra is unconfigured, Hopper is unsupported on Windows, and IDA is not registered. The managed-artifact probe also stopped at REA's 134,217,728-byte PE snapshot limit. These are bounded tool limitations, not evidence that Painter lacks features.
-- No REA MCP registration, config edit, provider installation, or Painter runtime interaction was performed. Continue from Open Painter/Ucupaint and official shortcut/API references; use REA native tracing only when the required provider and supported isolated runtime path exist.
-- Current source still has the Substance Mode 3D map selector plus Open Painter 2D channel/Mesh Map selectors, and mask-only X / F keymap behavior. Source/install alignment is recorded in the preceding sections. Runtime-visible map switching, mask strokes, and screenshot parity remain open.
-
-
-## Substance composite viewport channel — 2026-12-02
-
-- Added the screenshot's `Normal+Height+Mesh` entry to the 3D preview selector and channel-cycle shortcut. The temporary preview preserves the original Principled material inputs, applies Open Painter's Normal and Height snapshots when available, routes Normal through a tangent Normal Map and Height through a Bump node, and multiplies a baked AO map into Base Color. Without Open Painter snapshots it uses the material's existing Normal, Height/Bump and AO inputs. Switching back to Material restores the original output and removes all preview nodes.
-- Canonical source and Blender 5.0 Roaming, Blender 5.2 Roaming and Blender 5.2.5 portable copies match SHA-256 `c375be6819f4b1bb784ff66b831b130239bff2744e36a4b8babac7b2f2e11a14`.
-- Python AST parsing passed. Blender 5.2.5 `--background --factory-startup` registered the installed add-on, created a synthetic Normal/Height/AO material, applied the combined preview, and restored the original material graph successfully. The first check correctly exposed stale installed copies; all three were synchronized with BBS and the acceptance check then passed.
-- Live UI appearance, Open Painter viewport evaluation and brush interaction remain unverified. Height is a material Bump approximation and AO is applied as a Base Color multiply when a baked map exists; this is not full Painter parity or geometric displacement.
-
-## Quick Mask input and lifecycle parity — 2026-12-02
-
-- Implemented the temporary Quick Mask flow described by Adobe: Y creates/clears the temporary mask, U enters/exits mask editing, and I toggles inversion while editing. It tracks the previous active Ucupaint mask/edit state and restores it when clearing the temporary mask.
-- Fixed the shortcut registrations so Y/U/I occur once in each relevant editor keymap: 3D View and Image Editor. Removed them from the generic Image Paint keymap to avoid conflicting duplicate dispatch. Blender 5.2.5 background registration confirmed those exact mappings and confirmed unregister removes them; Python AST parsing passed.
-- The earlier synthetic Ucupaint acceptance flow confirmed create, enter/exit, invert, clear, and preservation/restoration of an existing permanent mask. Ucupaint emitted a `path_resolve` warning during direct mask setup, although the assertions completed; record this as a remaining integration caveat.
-- Source and Blender 5.0 Roaming, Blender 5.2 Roaming, and Blender 5.2.5 portable installs have matching SHA-256 `217cdc517067d8a0b86315bc8294d538be82ddca7c02b3e03ab7f99f8550e3f2`.
-- Live visible UI/brush-feel verification remains open. The existing Normal+Height+Mesh preview still treats Height as a Bump approximation. This work is a parity improvement, not proof of 100% Substance Painter equivalence.
-
-
-## Blender material 2D map picker — 2026-12-02
-
-- Added a 2D Map selector to the ordinary Blender Image Editor while Substance Painter Mode is active. It includes Active Paint Image, Base Color, Metallic, Roughness, Normal, Height, AO, Curvature, Position, Thickness, ID, Opacity and Emissive. Existing Open Painter channel and mesh-map controls remain unchanged.
-- The picker resolves images from linked material channels, including nested node-group outputs, and switches the current workspace's Image Editor to the selected image. This supports inspecting maps connected to Blender materials; disconnected values correctly report that no image is available.
-- Source and Blender 5.0 Roaming, Blender 5.2 Roaming, and Blender 5.2.5 portable copies match SHA-256 `37ed752e03f0b69673eaf38763b52bb3eba559fd3f948aeba40716b3663e3b16`.
-- This change has not been loaded into a Blender UI or interaction-verified. The picker is an image-view selector; it does not recreate Substance Painter's per-layer texture-set channel stack for arbitrary Blender node graphs. Current GUI appearance and painting behavior remain open.
-
-
-## Open Painter auto-mount on Substance Mode entry — 2026-12-02
-
-- On Blender 5.2+, entering Atlas Substance Painter Mode now checks whether Open Painter's workspace operator is available and, when present, schedules the native 3D/2D dual-view mount in the dedicated workspace. This removes the extra launcher click after turning the mode on. When the extension is unavailable, the Blender-native tools remain active and the status text explains the fallback.
+- BBS resource reservations added for the candidate directory, official package staging paths, and the Open Painter add-on folder under `C:\\Users\\delig\\AppData\\Local\\Programs\\Blender Foundation\\Blender 5.2.5`. No writes have yet been made to those targets. Earlier Program Files and roaming-profile paths were reserved during preflight bu…11694 tokens truncated… removes the extra launcher click after turning the mode on. When the extension is unavailable, the Blender-native tools remain active and the status text explains the fallback.
 - Blender 5.0 keeps its explicit separate Blender 5.2.5 launcher path; no unsaved project is launched automatically.
 - Source and all three installed add-on copies match SHA-256 `82afcb8bc56e59b7491937f4a0ad73dc162946b293a633f853af02951026f61f`.
 - The timer-driven transition has not been exercised in a visible Blender UI. Workspace switching, dual-view mounting and the resulting loaded runtime still require interactive acceptance.
@@ -618,3 +359,261 @@
 - Blender 5.2.5 headless acceptance passed `ALL_PARITY_CHECKS_PASSED`; the new `CHECK_5C_CONTEXT_ASSET_SHELF_LAYOUT_OK` verifies Atlas and standalone shelf choices. All existing bake, map preview, export preset, and keymap checks passed.
 - A first post-install run found the source copy had been truncated during a large text read. Restored from the preimage backup whose SHA-256 was verified against `d86d393af2cb1cfbe805c526b26d6b924f9009dcd7e067fedcbe0950d4d4c99b`, reapplied the bounded patch, resynced both installs, and reran the complete suite successfully.
 - No isolated GUI session is currently available (VDM reports the private display driver missing). Installed source is verified; loaded-runtime appearance, real pointer interaction, and screenshot parity remain open.
+
+
+## Painter mode automatic UV integration — 2026-12-02
+
+- Added an `Auto Unwrap UVs` action to Atlas's Substance Painter mode `Seam & Painter` sidebar. It dispatches to the enabled Zeeks Auto UV Unwrap extension; when unavailable, it falls back to Blender Smart UV Project and labels the active provider.
+- The wrapper moves safely through Object Mode and restores the user's previous active object, selection, and mode. The add-on UI button is only shown while Substance Painter mode is active.
+- Installed canonical source to Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 Portable with audited BBS binary applies; all targets match source SHA-256 `f297f2c4342df7f16951bf769b458d4126c6a10552c41e1d51c43952f9f164e4`.
+- Targeted Blender 5.0.1 and 5.2.5 checks passed both Zeeks and built-in fallback routes; each restored Edit Mode, active object, and selection. Fresh installed-module checks passed the Zeeks route on both versions and created `UVMap` plus `UVMap_Lightmap`.
+- Blender 5.2.5 full Painter acceptance passed `ALL_PARITY_CHECKS_PASSED` across bakes, maps, asset previews, export presets and shortcut checks. This does not establish 100% Painter parity or visual quality for every arbitrary mesh.
+
+## Painter Asset Browser preview visibility — 2026-12-02
+
+- Isolated Blender 5.2.5 showed the Asset Browser category/tool region occupied the full 260 px column, leaving its asset grid only 2 px wide. The Asset Browser property show_region_toolbar=False and show_region_tool_props=False restores the 260 px main grid and visible asset previews.
+- Added _show_substance_asset_previews(screen) to the canonical Painter workspace builder. It runs for completed and rebuilt layouts, after the Asset Browser is created, and on entry to an existing Painter workspace. Canonical source plus Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 Portable copies now match SHA-256 6205d66034a8196c59f71c91cc13bd36260a6b949c7681af6dd2e62936595755.
+- Fresh isolated Blender 5.2.5 LTS acceptance: after entering Painter mode the Asset Browser reports area width 260, WINDOW region width 260, TOOLS region width 1, and both visibility properties false. The captured grid shows Comb, Grow/Shrink, Pinch, and Puff. The runtime also executed paint.substance_auto_uv_unwrap through Zeeks successfully, retaining the active object, selection, and Texture Paint mode.
+- Capture: work/painter-ui-visual-review-20261202/actual-atlas-mode-capture/asset-grid-auto-open-after-mode-entry-20261202.png. The private desktop/profile was removed after the check; no user project was saved.
+- Remaining gap: the N-panel overlays part of the 3D viewport in the default workspace; the disposable empty texture set does not show a material preview. Full reference UI parity and actual Photoshop GUI save are not established.
+
+
+## Integrated Painter Assets and Layers dock — 2026-12-03
+
+- In Atlas Substance Painter mode, the existing Properties dock now contains Texture Set, one-click Assets, Layers, and Inspector. The duplicate 3D sidebar and Blender brush shelf are suppressed while the registered Painter dock is available. If that dock is unavailable, the existing sidebar/shelf fallback remains.
+- Canonical Open Painter `ui/native.py` and Blender 5.2 Roaming / 5.2.5 Portable installs match SHA-256 `5fdd191552356359b73a25080f69acb8d316a53ce70900d3f1a0c1ea6e890147`. Atlas add-on source and Blender 5.0.1 / 5.2 / 5.2.5 Portable installs match `fd188a0738eae66b359f2fe1c08a5fa22e5eec1ad62c22e90b3277d2ce4e7f17`.
+- Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including the one-click Fine Wood layer operation, map channels, bakes, 222 previews, and 8 export presets/33 files. Blender 5.0.1 fallback check passed `BLENDER_5_0_PAINTER_FALLBACK_DOCK_OK`.
+- Rendered layout and literal on-screen thumbnail click remain unverified. VDM's isolated session lost its Blender bridge during scheduled workspace rebuild and was stopped cleanly; the seven-reference comparison is still open. Do not claim full visual or interaction parity yet.
+
+
+
+## Integrated Painter dock verification follow-up — 2026-12-03
+
+- Updated `Tools/painter_parity/verify_gui_ui.py` (SHA-256 `d1563b836effafd6136e382bd25836545f11b7cf2a9c52f4f8f8abf8c86cf350`) so GUI acceptance targets the integrated right Properties dock, confirms duplicate 3D/2D asset shelves are hidden, applies a material in one activation, and checks the resulting layer thumbnail icon. Python syntax passes; the GUI acceptance was not completed.
+- Attempted isolated Blender 5.2.5 VDM session `b5e0c78e-2b93-4733-ba8e-ac10175ca6cc`. Substance mode returned FINISHED, but the isolated profile logged that `open_painter` and `ucupaint` modules were unavailable; the Blender bridge then returned `LAB_BRIDGE_IO_FAILED` and screenshot capture failed. VDM stop receipt confirmed target stopped, private desktop/profile removed, and `input_desktop_unchanged=true`.
+- Next: repair/verify the isolated extension profile, then capture the integrated dock and literally click a visible material tile to prove one click produces one layer and its preview. Compare same-state named regions against the supplied Painter reference before claiming visual parity.
+
+
+
+## Isolated UI transition follow-up — 2026-12-03
+
+- Correction to the earlier VDM note: the first probe attempted Open Painter operators before explicitly enabling the extension. A later isolated Blender session successfully enabled `bl_ext.user_default.open_painter` and `substance_painter_mode`; `bpy.ops.open_painter.texture_set` was available. The GUI verifier also explicitly enables both modules.
+- The verifier entered Substance mode with `FINISHED`, but its timer log stopped immediately after `GUI_ATLAS_ENTER_RESULT`; it never reached its next workspace/layout assertion. The Blender window still answered `ping_window` before the task became interrupted. Both VDM `app_native` and `printwindow` captures returned `capture_content_invalid`. The private session was stopped and cleaned.
+- Current diagnosis: investigate the post-entry workspace rebuild/timer and VDM capture interaction. Do not treat the earlier missing-module messages as proof that the extension itself is unavailable. Next useful check is a smaller isolated transition trace that records each workspace/split step to a file before attempting any screenshot.
+
+
+
+## GUI transition trace follow-up — 2026-12-03
+
+- Re-ran the GUI verifier after moving the mode-entry operator outside the temporary VIEW_3D context override. The private Blender 5.2.5 log now confirms `GUI_TEMP_OVERRIDE_RELEASED_BEFORE_MODE` and `GUI_ATLAS_ENTER_RESULT: {'FINISHED'}`, but again stops before the next timer step. VDM `ping_window` was responsive; `inspect_controls` returned no controls and visual capture remained invalid. The isolated target was stopped cleanly with private desktop/profile removed and host input unchanged.
+- This rules out the verifier holding the temporary area override as the sole cause. The remaining failure is in the post-entry timer/workspace transition or the VDM capture bridge. No visible dock or literal asset click is claimed.
+- Next: use a small isolated trace around `_setup_substance_workspace` / `_build_substance_6pane_layout` that logs each step to a file without relying on screenshot capture; continue independent texture workflow work while visual capture is unavailable.
+
+
+## Unified Painter dock visibility correction — 2026-12-03
+
+- User clarification: a feature merely being present is not parity; the operation and visible workflow need to match Substance Painter.
+- Fixed Open Painter native view switching so Atlas mode hides the duplicate 3D sidebar and generic Asset Shelf when the unified Painter Properties dock is present. Standalone Open Painter retains its own sidebar and material shelf. The Bake task switch now follows the same dock rule.
+- Canonical Open Painter source hashes: `ui/native.py` `3866f53001d62c1eaffa8c92fd4d26e522ac06f0ec0221797517b69ca4d4798a`; `ui/bake_view.py` `bf522e7cc3c7098b346e0f67ab536719530b10276e0ea083bdc852b2602b3482`. Blender 5.2 Roaming and 5.2.5 Portable installed files match these hashes; BBS retained before-images for all four installed files.
+- Focused Blender 5.2.5 check `OPEN_PAINTER_NATIVE_VIEW_PARITY_OK` passed for Atlas dock and standalone visibility behavior. Full installed Blender 5.2.5 acceptance passed `ALL_PARITY_CHECKS_PASSED`. The focused check is `Tools/painter_parity/verify_native_view_parity.py` and evaluates the candidate methods against both Atlas and standalone states.
+- Visual GUI verification remains open. The isolated GUI verifier and a direct synchronous layout/capture attempt ended with `LAB_BRIDGE_IO_FAILED` or `capture_content_invalid` during/after workspace transition; those sessions were stopped with private desktops removed and host input unchanged. No final screenshot was produced, so visual equivalence is unverified.
+- Next: obtain a working isolated GUI capture after workspace transitions, inspect the live unified dock and material layer thumbnails, then assess remaining UI and interaction differences against the supplied Painter references. Full Painter parity remains open.
+
+## Painter workspace transition race fix and live verification — 2026-12-03
+
+- Root cause: mode entry originally scheduled native workspace reconstruction, Open Painter 3D/2D mounting, and duplicate Asset Shelf hiding concurrently. Each stage worked in isolation; overlap could disconnect the VDM bridge during the screen rebuild.
+- Changed `Integrations/Blender/substance_painter_mode.py` so Open Painter's timer completes the 3D/2D/dock layout before mounting the editors and hiding the shelf. Native fallback runs the shelf callback only after layout completion. Workspace setup no longer starts a competing rebuild timer.
+- Canonical source and Blender 5.0 Roaming, 5.2 Roaming, and 5.2.5 Portable add-on copies match SHA-256 `a27abfa6f94448c620c394d309c17b2bb4b47d2187f9d9a28501f5491befdf3f`. Source syntax passed; Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`.
+- Fresh isolated Blender 5.2.5 loaded the new hash. Mode entry stayed in the same Blender window, switched to `Substance Painter`, and showed one 3D view, one 2D view, and one Painter Properties dock. The bridge stayed responsive. Exit returned to `Layout` with mode false. The isolated session was stopped cleanly.
+- In a disposable scene, one Texture Set was assigned to Cube. Fine Wood's native asset operator returned `FINISHED`, created exactly one Fill layer, and produced preview icon 1188; the cube rendered with the material. Literal asset-tile click remains unverified because dispatched VDM clicks did not prove a layer-count change.
+- Trace/card: `work/painter-ui-visual-review-20261202/workspace-transition-trace-20261203.md`. Full visual parity, populated 2D map appearance, and literal asset-click behavior remain open.
+
+## Integrated Painter beginner guide — 2026-12-03
+- Added a collapsed `초보자 가이드` section at the top of the same Painter Properties dock, so the learning steps are reachable without switching to a separate sidebar tab or page. Existing Texture Set, Layers, and Inspector remain in the same dock.
+- Updated the material lesson to match the integrated Asset Shelf + Apply workflow; it explains layer names and thumbnails. Added a stencil lesson for S+LMB rotate, Shift snap, S+MMB move, S+RMB resize, and N bypass. Expanded the navigation bound to all nine lessons.
+- Corrected PSD guidance: the bridge round-trips an 8-bit flattened composite, not editable Photoshop layers; Photoshop Wins updates Blender when enabled.
+- Source `work/open-painter-fork/ui/native.py` and Blender 5.2 Roaming / 5.2.5 Portable installs match SHA-256 `dc3541a1f5b2bb144ba1538cc9d8376f4df4ef4c511c7f3f6e8b003e0fd3dfaa`. Focused native-view verifier passed `OPEN_PAINTER_NATIVE_VIEW_PARITY_OK`; full Blender 5.2.5 suite passed `ALL_PARITY_CHECKS_PASSED`.
+- Fresh VDM private-desktop Blender 5.2.5 entered the same-window Substance Painter workspace. Screenshot showed the collapsed guide in the integrated Painter Properties dock above Texture Set and Layers, with 3D and 2D editors and the asset shelf. The guide header click itself was not verified because the VDM click route again produced no UI state change; panel expansion remains unverified. Session cleanup removed the private desktop/profile and kept host input unchanged.
+- Full 100% visual and interaction parity remains open.
+
+
+## Painter material drag-to-layer — 2026-12-03
+
+- Enabled custom Blender Asset Shelf dragging for Open Painter materials. Dropping a Fill/smart material on the 3D/2D Painter canvas or integrated Painter Properties dock calls the existing apply path once, creating the editable layer and its thumbnail. Escape, right-click cancel, unsupported asset types, and dropping back on the shelf do not create a layer. Click-to-apply remains unchanged.
+- Atlas mode now keeps the Open Painter material Asset Shelf visible in the same Blender workspace so it can act as the drag source. The 3D and 2D shelves both define click and custom drag operators.
+- Candidate drag operator was registered in Blender 5.2.5. Modal behavior check passed: no apply on drag start, one apply on valid release, no apply on cancel or shelf release. This was a mocked event-target check; literal pointer drag in the visible UI is not yet verified.
+- Installed source and canonical source match on Blender 5.2 Roaming and 5.2.5 Portable: Open Painter `ui/native.py` SHA-256 `aaa9bbb971af931a93cadc97c300fa5d458ed013f563cffe4a0ab9e6d3fd9792`; Atlas add-on `substance_painter_mode.py` SHA-256 `22dfb4ed688f14ca9ac0333bd9299009725afea8dfdce6303aecaf6312220d62`. Blender was not running during the installs; the installed modules were loaded in the subsequent 5.2.5 headless acceptance run.
+- The first full acceptance attempt exposed an existing add-on unregister bug (`import bpy.utils.previews` created a local `bpy` binding); corrected it to use the already imported `bpy` module. Rerun passed `ALL_PARITY_CHECKS_PASSED`.
+- VDM status still reports the private display driver missing and its control pipe unavailable, so a literal GUI drag and visible layer-thumbnail result remain to be confirmed in an isolated session. Blender 5.0 fallback does not yet have this custom Asset Shelf drag behavior. Full Painter parity remains open.
+
+
+## Painter brush dock and foreground/background swap — 2026-12-03
+
+- The integrated right-side Painter Properties dock now opens an expanded Brush section above Texture Set/Layers/Inspector in Substance Painter mode. It shows the foreground and background color chips with Blender's native swap button, then brush size, flow, opacity, spacing and the remaining brush/alpha/stencil controls.
+- Open Painter's brush bridge respects unified paint colors. The center swap button calls Blender's native `paint.brush_colors_flip`; the mode-scoped X shortcut now calls the same operation, so default black/white colors swap and arbitrary foreground/background colors exchange without destructive RGB inversion.
+- Blender 5.2.5 loaded the installed modules in a private isolated session. The actual Painter workspace screenshot showed the expanded Brush dock with black FG, swap button, white BG, Size, Flow and Stroke opacity visible. The mode entry returned FINISHED and the Properties dock class poll passed.
+- The installed mode shortcut returned FINISHED in Texture Paint; direct before/after values confirmed the foreground and background colors exchanged exactly (`X_SWAP_PASS True`). Blender 5.2.5 source AST parsing passed for all three edited Python files; API introspection confirmed `brush_colors_flip` and unified `secondary_color`.
+- Canonical and installed Open Painter `ui/native.py` match SHA-256 `a529ca7d58fbb09cb313214966afebed357aa522c9bff164a1af785cb6b6eef5`; `painting/brush_bridge.py` match `917fa254d03357e885913804a18cc7a804a96bad9e1d2991a20cf9e524f9b223` in Blender 5.2 Roaming and 5.2.5 Portable. Atlas `substance_painter_mode.py` source and Blender 5.0/5.2/5.2.5 installs match `aa77e8fdad13586fcfdcc62988984b6f6a7b554fae1a8c637c133992ded5ea04`.
+- The isolated profile has no Ucupaint module, so Ucupaint mask painting and its layer workflow were not part of this visual check. Full arbitrary-scene Painter parity remains open. Existing Blender windows need a reload/restart to import the updated installed Python modules.
+
+
+## Selected-face Open Painter layer masks — 2026-12-03
+
+- Added an Atlas Painter panel action that snapshots the current Edit Mode face selection into a native Open Painter `MESH / REGION` mask on the active layer. The mask stores the selected face indices and mesh topology fingerprint, so it remains an editable layer mask in the Open Painter stack rather than a separate material-node UV image.
+- Blender 5.2.5 headless acceptance selected one cube face and confirmed a `Selected Faces` REGION mask referencing the correct mesh and exact face index: `ATLAS_SELECTED_FACE_REGION_MASK_OK 1 REGION`. The canonical add-on and Blender 5.0 / 5.2 / 5.2.5 installed copies were synchronized and hash-matched at `b9fa36cc846698ea6cfc83f10f24a6f4a9bd14125fd01cb541fb8b47361beaa1`.
+- This is a frozen face-selection mask. Topology edits that change face indices require selecting the faces again. Open Painter is required for this layer-stack route; the pre-existing Rust UV mask and Blender 5.0 fallback remain available. The new panel control has not yet had a dedicated visual GUI screenshot review.
+
+## Painter-style texture layer stack and repeated material application — 2026-12-03
+
+- In Painter mode, every material application adds a new editable Fill layer and keeps the prior layer. The full Blender 5.2.5 acceptance now applies Fine Wood twice and confirms two distinct Fill layer IDs, both kept in the stack until the test removes its disposable fixtures.
+- Refined the Layers dock with a compact Painter-style toolbar for Paint, Fill, Group, Mask and Effect actions; enlarged per-layer material previews and list rows; increased the visible stack from four to six rows. Existing thumbnail caching remains tied to each stable layer ID.
+- Canonical Open Painter source and Blender 5.2 Roaming / 5.2.5 Portable native.py copies match SHA-256 `a51c23bbb3656255af5465249b386ac4098cbc739be940d92b2185309a37a828`.
+- Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_5C_REPEATED_MATERIAL_ADDS_NEW_FILL_LAYERS_OK 2`, unselected-mesh drag/drop, and all existing bake/export checks.
+- This verifies layer behavior and the UI implementation loads. A new side-by-side GUI screenshot comparison against Painter has not been completed, so visual parity is still open.
+
+
+## Painter material drag hover preview — 2026-12-03
+
+- Dragging a material over a mesh in Object Mode now shows a temporary PBR preview using the asset's representative base color, roughness and metallic values. Moving off the mesh, pressing Esc/right-click, or cancelling restores the original material slot and shared mesh; the preview creates no Painter layer or lasting datablock.
+- Releasing over a mesh restores the temporary material first, then applies the actual material as the topmost layer regardless of current layer selection. Dragging over the Painter properties dock or 2D canvas retains the existing apply path.
+- Blender 5.2.5 full headless acceptance passed `ALL_PARITY_CHECKS_PASSED`, including `CHECK_5C_HOVER_PREVIEW_ENTER_LEAVE_CANCEL_RESTORE_OK` and repeated-material layer creation.
+- This is a quick PBR swatch preview. Smart-material internal texture and mask detail is not reproduced in the hover swatch. The modal enter/leave lifecycle was simulated headlessly; literal mouse drag and visual appearance remain unverified in an isolated GUI session.
+## Painter drag preview uses bundled PBR detail maps — 2026-12-03
+
+- Material dragging over a mesh now builds a temporary Principled preview from the selected asset's representative values plus Open Painter's bundled generated detail images. Smart recipes and portable smart materials use their recipe layer sources; curated Fill/Smart patterns resolve to matching bundled sources.
+- Available generated details drive base-color variation, a roughness range, and stacked Bump/Height detail. The preview uses the object's active UV layer when present and Generated coordinates otherwise.
+- Preview-only images are tracked and removed after leaving the mesh, cancelling, or completing the drop; the original material slot and shared mesh restoration path is retained.
+- Canonical `work/open-painter-fork/ui/native.py`, Blender 5.2 Roaming, and Blender 5.2.5 Portable copies match SHA-256 `da93fb9ccfe582d36ebe8545b6395822bb0eeb7b0b2b114757a8be82885b712e`.
+- Blender 5.2.5 full acceptance passed `ALL_PARITY_CHECKS_PASSED`. Targeted checks passed `DRAG_PREVIEW_PBR_MAPS_AND_TEMP_CLEANUP_OK` for Fine Wood and `SMART_RECIPE_MULTI_MAP_PREVIEW_OK 2 2` for Old Brass.
+- These checks verify the generated node graph and cleanup in headless Blender. Literal cursor movement/rendered GUI appearance remains unverified; the preview also does not yet reproduce every layered mask and per-channel operation in a complex smart material.
+## Painter smart-material hover preview uses recipe layers and masks — 2026-12-03
+
+- The temporary mesh preview now layers the smart-material recipe's actual authored colors, roughness, metallic values, channel selection, opacity, detail maps, and mask coverage instead of using one representative swatch.
+- Generated mask images are used directly. Recipes without a mask image use a fast viewport approximation: Noise for procedural masks, Ambient Occlusion for cavity dirt, Geometry Pointiness in Cycles for edge wear, and Generated coordinates where no UV layer exists.
+- Temporary image/material cleanup and restoration remain intact. Canonical and Blender 5.2 / 5.2.5 installed `ui/native.py` files match SHA-256 `d602d28b6eacaa58c09655a4a06816c6a5c5aa723f5f760b5c700cf1bf251fa9`.
+- `verify_all_parity.py` added `CHECK_5C_SMART_RECIPE_LAYERS_MASKS_AND_CLEANUP_OK`. Blender 5.2.5 passed the full suite `ALL_PARITY_CHECKS_PASSED`; Clean Brushed Steel loaded its brushed-detail and abrasion-mask maps, Worn Brushed Steel built Noise/AO masks, and Old Brass built multiple recipe layers.
+- This verifies the Blender node graph and temporary-data cleanup headlessly. Mask generators that depend on baked maps and the exact layered shader output still need parity work; the live drag appearance has not been visually verified in an isolated GUI.
+
+
+## Baked-map hover preview, UV-island mask, GUI crash/layout fixes & remote WebView2 scrub — 2026-12-03
+
+- **Remote `ue_asset_atlas.exe.WebView2` scrub (approved by user)**: Purged `ue_asset_atlas.exe.WebView2` history (`History`, `Login Data`, `Cookies`) from all public refs (`main` `5722903a88861a78709489be16ac1a8c3bb80d56`, `v1.0.0` `32a2087ead8a85a370cf8321d1958c2107366d8d`, `codex/painter-open-source-progress-20261203` `801124ee18870025fa4c9bc25c80bc0f5c7a86fb`, `gh-pages` `87e630f9b66f3f28dbdf64382371eb87c4a69203`) in an isolated temp clone while leaving local `ue_asset_atlas.exe.WebView2/` untouched and deleting temp repos afterward.
+- **Baked-map-aware smart-material hover preview (`work/open-painter-fork/ui/native.py`)**: Added `_find_baked_mesh_map_image` and `baked_node_for` inside `_native_asset_drop_preview_material` so hover previews sample existing baked `AO`, `CURVATURE`/`EDGE_WEAR`, `THICKNESS`, and `WS_NORMAL` textures when available, preserving baked datablocks on preview cleanup (`CHECK_5D_BAKED_MAP_HOVER_PREVIEW_OK`).
+- **1-click Selected UV Island native mask (`Integrations/Blender/substance_painter_mode.py`)**: Added `PAINT_OT_open_painter_mask_from_uv_islands` (`paint.open_painter_mask_from_uv_islands`) and placed its `"UV Island"` action button alongside `"Selected Faces"` in the Painter UI (`CHECK_5E_SELECTED_UV_ISLAND_MASK_OK`).
+- **Blender 5.2.5 GUI stability & layout fixes (`substance_painter_mode.py`, `work/open-painter-fork/ui/bake_view.py`, `work/open-painter-fork/ui/native.py`, `Tools/painter_parity/verify_gui_ui.py`)**:
+  - Wrapped timer-context `show_region_ui`, `show_region_toolbar`, and `show_region_asset_shelf` updates inside `bpy.context.temp_override(window=..., screen=..., area=...)` across `substance_painter_mode.py` and `native.py` (`focus_area`) to eliminate `WM_window_get_active_workspace` null-window `EXCEPTION_ACCESS_VIOLATION` crashes.
+  - Preserved the registered 3D viewport's material asset shelf during F1 `SPLIT_3D_2D` transitions (`_hide_substance_asset_shelves`) and guarded `OP_OT_show_task.execute` (`bake_view.py`) against redundant `show_region_ui = False` writes that reopened the duplicate 3D sidebar when the shared Properties dock is active.
+  - Updated `_main_3d_area(screen)` and `material_applied` guard in `verify_gui_ui.py` for multi-3D asset-pane splits.
+- **Synced SHA-256 & Verification**:
+  - `work/open-painter-fork/ui/native.py`: `82c865aa95c255e42ddbded7e395391309eb2002834d0ae6590baf7c137bbcf9`
+  - `work/open-painter-fork/ui/bake_view.py`: `7a0ac0e88bdc800841a8083ddc3077ff4358c1b638dac020cc3e512f43f86010`
+  - `Integrations/Blender/substance_painter_mode.py`: `99517e47568b8bb22ef9573d91d12b1bd717fcda66c8275b85481ad005848b28`
+  - Headless Blender 5.2.5 parity suite (`Tools/painter_parity/verify_all_parity.py`): exited 0 with `ALL_PARITY_CHECKS_PASSED` (including `CHECK_5D_BAKED_MAP_HOVER_PREVIEW_OK` and `CHECK_5E_SELECTED_UV_ISLAND_MASK_OK`).
+  - Native Blender 5.2.5 GUI suite (`Tools/painter_parity/verify_gui_ui.py`): exited 0 cleanly with `GUI_VERIFICATION_OK` and `GUI_SAFE_QUIT`; visually inspected `work/painter-ui-visual-review-20261202/actual-atlas-mode-capture/painter-default-flow-20261203/ui_painting_3d2d.png`.
+
+## Lossless Blender <-> Substance 3D Painter Round-Trip & 1-Click Low/High Baking Studio — 2026-12-03
+
+- **Substance Painter Live Link plugin (`Integrations/SubstancePainter/blender_live_link.py`, synced to `Documents/Adobe/Adobe Substance 3D Painter/python/plugins/blender_live_link.py`)**:
+  - Added lossless `open_or_reload` project settings (`OpenGL`/`DirectX`, `UVTile` when UDIM detected, texture resolution, and Open Painter baked mesh map import via `resource.import_project_resource`).
+  - Added `sp_roundtrip_manifest.json` emission on `export_to_blender` and File > Export to Blender (Lossless Round-Trip), exporting all Texture Sets with full PBR channels (`BaseColor`, `Metallic`, `Roughness`, `Normal`, `Height`, `AO`, `Opacity`, `Emissive`), baked mesh maps under `mesh_maps/`, `layerstack` summaries, and `.spp` project link (`sp_project.file_path()`).
+- **Blender Bridge (`Integrations/Blender/substance_painter_export.py`)**:
+  - `EXPORT_OT_substance_painter` exports active mesh(es), auto-discovers and exports companion `_high` FBX, writes Open Painter `baked_maps`, detects UDIM layouts, and writes `atlas_roundtrip_manifest.json` (with `launch_painter` & `export_dir_override` flags).
+  - `IMPORT_OT_substance_painter_textures`, `IMPORT_OT_substance_painter_live_pull`, and `_apply_roundtrip_manifest_to_object` reconstruct multi-material Texture Sets without slot collisions, wire full Principled BSDF (including AO Multiply, DirectX -> OpenGL Green-channel flip, Normal + Bump Height chain, Opacity -> Alpha, Emissive), UDIM `TILED` images, and sync baked maps + Fill layers + `sp_project_path` into Open Painter.
+- **1-Click Low-Poly / High-Poly & Easy Baking Studio (`Integrations/Blender/substance_painter_mode.py`)**:
+  - Added `PAINT_OT_atlas_make_highpoly_from_low` (`Low -> High`, Bevel + Subsurf in `Atlas_HighPoly`), `PAINT_OT_atlas_make_lowpoly_from_high` (`High -> Low + Auto UV` via Decimate/Triangulate/Smart UV in `Atlas_LowPoly`), `PAINT_OT_atlas_auto_pair_and_cage` (bounds-scaled cage & ray distance + `MATCHED` pairing), `PAINT_OT_atlas_easy_bake_all` (`GAME_READY` 6 maps / `FULL` 12 maps via `bake_manager.bake_selected`), and panel `VIEW3D_PT_substance_low_high_bake`.
+- **Synced SHA-256 & Verification**:
+  - `substance_painter_mode.py`: `74e9b0ac189ec33069ae5f1dfe75a66a2f55a438ad24217cfe97cf38e8070496`
+  - `substance_painter_export.py`: `0d326bb8b5940c5c5bba2060917a4ee7ff5c761dae7cdaa02620a67b1a64814b`
+  - `blender_live_link.py`: `1c6be2c3a74b01f219b69359e36f4033fc9c16160eaa857597028675346f7360`
+  - `Tools/painter_parity/verify_roundtrip_and_lowhigh.py`: exited 0 (`CHECK_LH_MAKE_HIGH_FROM_LOW_OK`, `CHECK_LH_MAKE_LOW_FROM_HIGH_OK`, `CHECK_LH_AUTO_PAIR_AND_BAKE_OK`, `CHECK_SP_EXPORT_LOSSLESS_PACKAGE_OK`, `CHECK_SP_IMPORT_LOSSLESS_ROUNDTRIP_OK`, `ALL_ROUNDTRIP_AND_LOWHIGH_CHECKS_PASSED`).
+  - `Tools/painter_parity/verify_all_parity.py`: exited 0 (`ALL_PARITY_CHECKS_PASSED`).
+  - `Tools/painter_parity/verify_gui_ui.py`: exited 0 (`GUI_VERIFICATION_OK`, `GUI_SAFE_QUIT`).
+  - Note: Direct headless import of `.spp` files uses the live Substance Painter plugin socket or companion `sp_roundtrip_manifest.json`/exported maps because Adobe `.spp` is a proprietary binary container; live Painter-GUI socket execution remains unexercised in headless CI and requires running inside an open Adobe Substance 3D Painter session.
+
+## Visual Parity Pass: Substance Painter Right Dock, 3-Column Assets & Studio Viewport — 2026-12-03
+
+- **Right Dock Hierarchy (`work/open-painter-fork/ui/native.py`, `Integrations/Blender/substance_painter_mode.py`)**:
+  - Added `_gate_physics_panels_for_painter()` / `_restore_physics_panels_for_painter()` to hide Blender's `PHYSICS_PT_add` buttons while `scene.substance_painter_mode` is active.
+  - Reordered `_draw_painter_properties_atlas` to match Substance Painter top-to-bottom: `TEXTURE SET LIST` → `LAYERS` → `PROPERTIES - INSPECTOR` → `PROPERTIES - BRUSH` → collapsible `LOW/HIGH BAKE & SP BRIDGE` → collapsible `초보자 가이드`.
+- **3-Column `ASSETS` Shelf & Studio 3D Viewport (`Integrations/Blender/substance_painter_mode.py`, `Tools/painter_parity/verify_gui_ui.py`)**:
+  - Updated `VIEW3D_PT_substance_asset_browser` to a compact 3-column grid (`ASSETS`, `scale=3.2`, direct single-button tile activation).
+  - Stripped left-pane gizmos/toolbars and styled the main 3D painting viewport as a clean floor-free studio viewport (`show_floor=False`, `show_axis_x=False`, `show_axis_y=False`, `show_cursor=False`, `use_scene_lights=False`, `use_scene_world=False`, `studiolight_intensity=1.15`).
+  - Adjusted hero framing in `verify_gui_ui.py` (`view_distance` factor `1.15`, floor `3.8`).
+  - Fixed `_painter_properties_dock_available` -> `_substance_properties_dock_available` calls inside `substance_painter_mode.py` so timer updates emit zero `NameError`s.
+- **Synced SHA-256 & Verification**:
+  - `work/open-painter-fork/ui/native.py`: `04541dbb1df332d2da89e14cea52248a628842d16db2931a4a58b05cf5e5d66d`
+  - `Integrations/Blender/substance_painter_mode.py`: `3e98e81cbe251bf2908f876e643036f4563aec2c14f2b21bc12be0005716fe6c`
+  - `verify_gui_ui.py`: exited 0 (`GUI_VERIFICATION_OK`, `GUI_SAFE_QUIT`); `ui_painting_3d2d.png` inspected visually (no Physics buttons, `TEXTURE SET LIST` → `LAYERS` → `PROPERTIES - INSPECTOR`, 3-col `ASSETS` grid, clean floor-free studio 3D viewport).
+  - `verify_all_parity.py`: exited 0 (`ALL_PARITY_CHECKS_PASSED`).
+  - `verify_roundtrip_and_lowhigh.py`: exited 0 (`ALL_ROUNDTRIP_AND_LOWHIGH_CHECKS_PASSED`).
+
+## Unified Right-Dock Paint / Bake / Export Modes & Settled 3D/2D Previews — 2026-12-03
+
+- **Mode State & Dock Switcher (`work/open-painter-fork/ui/bake_view.py`, `work/open-painter-fork/ui/native.py`)**:
+  - Updated `OP_OT_show_task.execute` to persist `scene["atlas_painter_active_task"]` (`PAINTER` / `BAKE` / `EXPORT`) and redraw `PROPERTIES` dock editors cleanly.
+  - Added a top `Paint | Bake | Export` mode switcher bar to `_draw_painter_properties_atlas`.
+  - When `BAKE` is active, the right dock renders `Low / High Quick Prep` alongside `bake_view.draw_compact(layout, context, ts)` (`Bake Selected Maps`, `Setup`, `Output Settings`, `High-Poly Parameters`, `Baking Visualization`, `Maps`, `Baking Log & Results`).
+  - When `EXPORT` is active, the right dock renders `export_view.draw_view(..., compact=True)` plus `Substance 3D Painter Round-Trip` actions.
+- **Settled Live 3D/2D & Bake Mode GUI Verification (`Tools/painter_parity/verify_gui_ui.py`)**:
+  - Enabled smooth shading on `TestProp_low`, waited for `Fine Wood` GPU shader evaluation before capturing `ui_painting_3d2d.png`, switched `open_painter.show_task(task="BAKE")` before capturing `ui_bake_viz.png`, and restored `PAINTER` after clearing bake visualization.
+- **Synced SHA-256 & Verification**:
+  - `work/open-painter-fork/ui/bake_view.py`: `9491e627558c5c2594c76a586d94b8c9dcae99cb4dfee5a1eab3d99ff44babbc`
+  - `work/open-painter-fork/ui/native.py`: `6176ff839963fad707d816e03f28244fcdf70df5b01b92826a70c7f0230b9c81`
+  - `verify_gui_ui.py`: exited 0 (`GUI_VERIFICATION_OK`, `GUI_SAFE_QUIT`); visually inspected both `ui_painting_3d2d.png` (smooth `Fine Wood` Suzanne in 3D + live BaseColor wood texture in 2D + `Paint` dock) and `ui_bake_viz.png` (`Bake` dock active with `Output Settings`, `High-Poly Parameters`, cage visualization in 3D).
+  - `verify_all_parity.py`: exited 0 (`ALL_PARITY_CHECKS_PASSED`).
+  - `verify_roundtrip_and_lowhigh.py`: exited 0 (`ALL_ROUNDTRIP_AND_LOWHIGH_CHECKS_PASSED`).
+
+## Top 10 Most-Used Substance 3D Painter Features (Open-Source Powered) — 2026-12-03
+
+- **Operators & Helpers Added (`Integrations/Blender/substance_painter_mode.py`)**:
+  - **#2 Black/White Mask & Color Selection**: Added `PAINT_OT_atlas_quick_mask_add` (`paint.atlas_quick_mask_add`, `BLACK`/`WHITE` Open Painter `PAINT` masks) and `PAINT_OT_open_painter_mask_from_color_id` (`paint.open_painter_mask_from_color_id`, `MATERIAL_ID` generator mask bound to `id_color` & tolerance-mapped `contrast`), complementing `paint.open_painter_mask_from_faces` (Polygon Fill) and `paint.open_painter_mask_from_uv_islands` (UV Island Fill).
+  - **#3 Smart Masks & Generators**: Upgraded `PAINT_OT_apply_smart_mask` (`paint.apply_smart_mask`) to add native Open Painter `GENERATOR` masks (`EDGE_WEAR`, `DIRT`, `DUST`, `RUST`) when Open Painter Texture Set + layer are active, with legacy shader-node fallback.
+  - **#4 Smart Materials (Save & Load `.openpaintmaterial`)**: Added `PAINT_OT_atlas_create_smart_material` (`paint.atlas_create_smart_material`) and `PAINT_OT_atlas_load_smart_material` (`paint.atlas_load_smart_material`) wrapping Open Painter's `smart_materials.serializer.save` and `smart_materials.loader.apply`.
+  - **#6 Tri-Planar Projection**: Added `PAINT_OT_atlas_toggle_triplanar` (`paint.atlas_toggle_triplanar`, `TOGGLE`/`TRIPLANAR`/`UV`) propagating `fill_projection` & `triplanar_hardness` across active Fill layer channels (or active mask).
+  - **#7 Anchor Points**: Added `PAINT_OT_atlas_add_anchor_point` (`paint.atlas_add_anchor_point`, `MASK`/`CHANNEL`) wrapping `open_painter.anchor` cleanly in UI and headless contexts.
+  - **#8 Non-Destructive Filters & Adjustments**: Added `PAINT_OT_atlas_add_filter_effect` (`paint.atlas_add_filter_effect`, `LEVELS`/`BLUR`/`HSL`/`SHARPEN`/`SLOPE_BLUR`, `on_mask` bool) wrapping `open_painter.choose_filter`.
+  - **#9 Projected 3D Decal Tool**: Added `PAINT_OT_atlas_add_decal_layer` (`paint.atlas_add_decal_layer`) wrapping `open_painter.decal` (`action="ADD"`).
+  - **#10 Engine-Packed PBR Export Presets**: Added `PAINT_OT_atlas_quick_export_preset` (`paint.atlas_quick_export_preset`, `UNREAL`, `UNITY_URP`, `GLTF`, `BLENDER`) disabling `follow_target` override and running `open_painter.export.exporter.export` cleanly alongside the 12-map Baker and Lossless SP Round-Trip Bridge.
+  - Shared Open Painter context/sync helpers: `_atlas_open_painter_active`, `_atlas_sync_open_painter`.
+- **Right Dock Integration (`work/open-painter-fork/ui/native.py`)**:
+  - Added collapsible `OPEN_PAINTER_TOP10_TOOLS` (`TOP 10 PAINTER TOOLS`) panel in `_draw_painter_properties_atlas` right below `PROPERTIES - BRUSH`, providing 1-click access to Masks (Black, White, Color ID), Smart Masks (Edge Wear, Dirt, Top Dust), Tri-Planar, Anchor Point, Decal, Filters (Slope Blur, Levels, HSL), Smart Material Save/Load, and UE5 ORM Export.
+- **E2E Verification (`Tools/painter_parity/verify_top10_sp_features.py`)**:
+  - Synced SHA-256 (`sync_and_verify_hashes.py`):
+    - `Integrations/Blender/substance_painter_mode.py`: `bc95a4da3648468dda1e35e3abcb646a3962f3986ec974639abd4748e87072d0`
+    - `work/open-painter-fork/ui/native.py`: `5415da127329e3c0fd9513b210f54949c7116b261aef832107374d49bab0b238`
+    - `Tools/painter_parity/verify_top10_sp_features.py`: `f26c6fc296526fe2e9f6814c9a4ad715684e03c1c2c7a9a7d77021f3575a8467`
+  - `Tools/painter_parity/verify_top10_sp_features.py`: exited 0 (`CHECK_TOP10_01_PBR_LAYER_STACK_OK` .. `CHECK_TOP10_10_EXPORT_PRESETS_AND_SP_ROUNDTRIP_OK`, `ALL_TOP10_SP_FEATURES_VERIFIED`).
+  - `Tools/painter_parity/verify_all_parity.py`: exited 0 (`ALL_PARITY_CHECKS_PASSED`).
+  - `Tools/painter_parity/verify_roundtrip_and_lowhigh.py`: exited 0 (`ALL_ROUNDTRIP_AND_LOWHIGH_CHECKS_PASSED`).
+  - `Tools/painter_parity/verify_gui_ui.py`: exited 0 (`GUI_VERIFICATION_OK`, `GUI_SAFE_QUIT`).
+
+## Live Interactive GUI Walkthrough & Real-Bug Fixes — 2026-12-03
+
+- **Interactive Walkthrough Script (`Tools/painter_parity/verify_top10_gui_interactive.py`)**:
+  - Launched real Blender 5.2.5 LTS GUI (`--factory-startup --python-exit-code 1`), switched to `Substance Painter` workspace + F1 `3D | 2D` split, operated all Top 10 features live on `HeroProp_low` (Suzanne), verified composite `BASE_COLOR` pixel deltas and exported PNG pixel variance, and visually inspected all 5 captured screenshots under `work/painter-ui-visual-review-20261202/actual-atlas-mode-capture/top10-live-check-20261203/`.
+- **2 Live GUI Bugs Caught & Fixed During Interactive Verification**:
+  1. **GUI Bake Margin Clobber (`Integrations/Blender/substance_painter_mode.py`)**: During Open Painter's `bake_selected` inside an active GUI 3D area, `_atlas_extra_bake`'s `finally:` restore of `substance_bake_settings.dilation` triggered `_update_substance_bake_dilation` and overwrote `ts.bake.margin` from `16` to `4`, causing `Bake inputs changed; discarded stale map` on `HEIGHT`. Fixed by guarding `_open_painter_bake_settings` against active bake stack frames (`_atlas_extra_bake`, `bake_steps`, `bake_selected`) and wrapping `PAINT_OT_atlas_easy_bake_all.execute` with `_atlas_bake_in_progress`.
+  2. **Right-Dock `poll()` Disabled After Decal Selection (`Integrations/Blender/substance_painter_mode.py`)**: Creating/selecting a Decal Empty (`obj.type == "EMPTY"`) greyed out all Top 10 dock operators (`obj.type == "MESH"` check). Added `_atlas_has_active_painter_target(context)` across all 9 new Top 10 operators and `PAINT_OT_apply_smart_mask`, plus switched `OPEN_PAINTER_TOP10_TOOLS` (`work/open-painter-fork/ui/native.py`) to `default_closed=False` for immediate visibility.
+- **Synced SHA-256 & Verification**:
+  - `Integrations/Blender/substance_painter_mode.py`: `8a484cc62ee1df5767a42aab3cd8c77343c3db1390d84af61c202439bca76d4d`
+  - `work/open-painter-fork/ui/native.py`: `b26af1348f3b28a4d2fcac4cbe16b956715601d73b5cd413426f3f14054ed5ac`
+  - `Tools/painter_parity/verify_top10_gui_interactive.py`: `8ffa4d3311ed1a40131b884940d28f968dca3a834bd533c79c2c67fe460b3620`
+  - `verify_top10_gui_interactive.py`: exited 0 (`GUI_TOP10_INTERACTIVE_OK`; `STEP_1` mean `[0.16, 0.239, 0.341]`, `STEP_2` `diff_12=0.0056` `std_2=0.0826`, `STEP_3` `diff_23=0.318` `mean3=[0.844, 0.009, 0.383]`, `STEP_4` `diff_34=0.0168`, `STEP_5` UE5 3 PNGs non-blank & `std5=0.3465`).
+  - `verify_top10_sp_features.py`: exited 0 (`ALL_TOP10_SP_FEATURES_VERIFIED`).
+  - `verify_gui_ui.py`: exited 0 (`GUI_VERIFICATION_OK`, `GUI_SAFE_QUIT`).
+
+## Substance Painter Navigation & Keymap Parity (Clean ON/OFF Mode Toggle) — 2026-12-03
+
+- **Dynamic ON/OFF Keymap Synchronization (`Integrations/Blender/substance_painter_mode.py`)**:
+  - Added `_substance_mode_keymaps = []`, `_sync_substance_keymaps(enabled: bool)`, and `_update_substance_painter_mode(self, context)` attached to `bpy.types.Scene.substance_painter_mode`.
+  - When `substance_painter_mode` is `False` (or toggled OFF), every SP navigation/shortcut `kmi` has `kmi.active = False` and SP operator `poll()` methods (`camera_control`, `open_painter_2d_nav`, `camera_snap`, `environment_rotate`, `symmetry_axis`, `brush_adjust`, `stencil_bypass`, `open_painter_shortcut`) return `False`, cleanly restoring 100% Blender native behavior. Only `Ctrl+Alt+Shift+P` (`paint.launch_open_painter_52`) stays active so the user can enter/exit SP mode anytime.
+  - When `substance_painter_mode` is `True`, all SP keymaps activate immediately.
+- **Added Missing SP Controls & Shortcuts**:
+  - `PAINT_OT_open_painter_2d_nav` (`paint.open_painter_2d_nav`): `Alt+MMB` (`view_pan`) and `Alt+RMB` (`view_zoom`) inside 2D UV view (`Image` keymap).
+  - `F5` (`VIEW_PERSP`), `F6` (`VIEW_ORTHO`), `F10` (`VIEW_RENDERED` toggle between `RENDERED` and `MATERIAL`), `P` (Eyedropper alongside `7`), and `Tab` (`TOGGLE_FULLSCREEN_UI` via `screen.screen_full_area(use_hide_panels=True)`).
+- **Synced SHA-256 & Verification**:
+  - `Integrations/Blender/substance_painter_mode.py`: `da04b64923dcb2b446fdf990de737a3ead98d6376e3f7d027227393dc8875394`
+  - `Tools/painter_parity/verify_sp_keymaps_and_toggle.py`: `3735e7841c8a3cd39c51ff2c01619281a04f11c7c99c68db2615b31910943ed0` — exited 0 (`CHECK_KM_01_OFF_RESTORES_BLENDER_NATIVE_OK`, `CHECK_KM_02_ON_FULL_SP_CONTROLS_ACTIVE_OK`, `CHECK_KM_03_TOGGLE_OFF_DEACTIVATES_ALL_SP_KEYMAPS_OK`, `ALL_SP_KEYMAP_TOGGLE_CHECKS_PASSED`).
+  - `Tools/painter_parity/verify_all_parity.py`: exited 0 (`ALL_PARITY_CHECKS_PASSED`).
+  - `Tools/painter_parity/verify_top10_sp_features.py`: exited 0 (`ALL_TOP10_SP_FEATURES_VERIFIED`).
+  - `Tools/painter_parity/verify_gui_ui.py`: exited 0 (`GUI_VERIFICATION_OK`, `GUI_SAFE_QUIT`).

@@ -603,12 +603,26 @@ class OP_OT_show_task(bpy.types.Operator):
         if area is None:
             self.report({"ERROR"}, "Open Painter in an area first.")
             return {"CANCELLED"}
+        target_window = getattr(context, "window", None)
+        target_screen = getattr(context, "screen", None) or (
+            target_window.screen if target_window is not None else None
+        )
+        target_scene = getattr(context, "scene", None) or (
+            target_window.scene if target_window is not None else None
+        )
+        if target_scene is not None:
+            target_scene["atlas_painter_active_task"] = str(self.task)
+        shared_dock = False
+        if bool(getattr(target_scene, "substance_painter_mode", False)):
+            from .native import _painter_properties_dock_available
+            shared_dock = _painter_properties_dock_available(target_screen)
         space = area.spaces.active
-        if hasattr(space, "show_region_ui"):
-            space.show_region_ui = True
+        desired_ui = not shared_dock
+        if hasattr(space, "show_region_ui") and bool(space.show_region_ui) != desired_ui:
+            space.show_region_ui = desired_ui
         region = next((r for r in area.regions if r.type == "UI"), None)
         category = {"PAINTER": "Painter", "BAKE": CATEGORY, "EXPORT": "Export", "ASSISTANT": "Assistant"}[self.task]
-        if region is not None:
+        if region is not None and desired_ui:
             try:
                 with context.temp_override(area=area, region=region):
                     region.active_panel_category = category
@@ -616,6 +630,10 @@ class OP_OT_show_task(bpy.types.Operator):
                 self.report({"WARNING"}, f"Choose the {category} tab in the sidebar")
             region.tag_redraw()
         area.tag_redraw()
+        if target_screen is not None:
+            for prop_area in target_screen.areas:
+                if prop_area.type == "PROPERTIES":
+                    prop_area.tag_redraw()
         return {"FINISHED"}
 
 

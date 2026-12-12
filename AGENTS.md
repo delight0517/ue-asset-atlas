@@ -21,3 +21,9 @@ Before changing or syncing assets, read `docs/AI_TEAM_WORKFLOW.md` and the selec
 - **Git & BBS hygiene**:
   - Commit each verified slice immediately rather than accumulating large uncommitted changes; keep `ue_asset_atlas.exe.WebView2/` and `work/` build/rollback caches untracked/excluded.
   - Always leave 0 staged files when pausing or handing off, and record completed slices in `docs/TASK_2026-11-30_substance-painter-parity.md`.
+
+## Fast Execution & Anti-Stall Rules (BBS / Blender / UE)
+1. **Exact-File BBS Reservations Only (Never Directories):** Never pass directories (`work/`, `Integrations/`, `RustApp/target/`, `ue_asset_atlas.exe.WebView2/`, `Intermediate/`, `Binaries/`) to `bbs_task(op="begin"|"extend")`. Directory fingerprinting triggers 120–180s `BBS_DIRECTORY_FINGERPRINT_TIMEOUT` failures; reserve only the exact source files you are editing (max 5–15 files per slice).
+2. **One Track per Turn (No Cross-Domain Drift):** Keep each task strictly inside one requested track (e.g. *Substance Painter parity* OR *UE export* OR *Roblox bridge*). Do not wander into unrelated apps or start broad exploratory scans when one slice finishes or blocks.
+3. **Fail-Fast Verification & Timeouts:** Always run Blender/UE headless checks and `git status` with bounded scope/timeouts (e.g. `git status -s -uno` when checking tracked edits, max 2 retries on a failing check). If a host app (UE/Roblox Studio/Blender GUI) or another session's BBS lock blocks progress, record the exact blocker and checkpoint immediately instead of looping.
+4. **Canonical Sync Before Testing:** After editing `Integrations/Blender/substance_painter_mode.py` or `work/open-painter-fork/`, always run `python Tools/painter_parity/sync_and_verify_hashes.py` once before running Blender acceptance so you never test stale installed copies.

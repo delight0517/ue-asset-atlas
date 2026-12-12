@@ -140,12 +140,25 @@ def compare_region(reference: Image.Image, candidate: Image.Image, region: dict,
     reference_area_fraction = (region["reference"][2] - region["reference"][0]) * (region["reference"][3] - region["reference"][1])
     candidate_area_fraction = (region["candidate"][2] - region["candidate"][0]) * (region["candidate"][3] - region["candidate"][1])
     area_similarity = min(reference_area_fraction, candidate_area_fraction) / max(reference_area_fraction, candidate_area_fraction)
-    metrics_interpretable = aspect_similarity >= 0.7 and valid_ratio >= 0.7
-    metrics_warning = "" if metrics_interpretable else "Crop shapes differ substantially; use the crop geometry and overlay, not pixel scores."
+    same_state = bool(region.get("same_state", False))
+    geometry_interpretable = aspect_similarity >= 0.7 and valid_ratio >= 0.7
+    metrics_interpretable = same_state and geometry_interpretable
+    if not same_state:
+        metrics_warning = "State/content was not confirmed as matched; pixel and SSIM values are diagnostic only."
+        comparison_status = "unconfirmed_state"
+    elif not geometry_interpretable:
+        metrics_warning = "Crop shapes differ substantially; use crop geometry and overlay, not pixel scores."
+        comparison_status = "geometry_mismatch"
+    else:
+        metrics_warning = ""
+        comparison_status = "reviewable_match"
 
     overlay = Image.blend(ref_crop, fitted, 0.5)
     draw = ImageDraw.Draw(overlay)
-    label = f'{region.get("label", region["id"])} | pixel {agreement:.1%} | SSIM {ssim:.3f}'
+    if metrics_interpretable:
+        label = f'{region.get("label", region["id"])} | pixel {agreement:.1%} | SSIM {ssim:.3f}'
+    else:
+        label = f'{region.get("label", region["id"])} | {comparison_status.upper()} | diagnostic only'
     draw.rectangle((0, 0, min(overlay.width, 900), 28), fill=(20, 20, 20))
     draw.text((8, 6), label, fill=(255, 255, 255))
     safe_id = region["id"]
@@ -158,7 +171,8 @@ def compare_region(reference: Image.Image, candidate: Image.Image, region: dict,
         "id": safe_id,
         "label": region.get("label", safe_id),
         "priority": region.get("priority", 3),
-        "same_state": bool(region.get("same_state", False)),
+        "same_state": same_state,
+        "comparison_status": comparison_status,
         "reference_box_normalized": region["reference"],
         "candidate_box_normalized": region["candidate"],
         "reference_crop_size": list(ref_crop.size),
@@ -205,13 +219,16 @@ def main() -> None:
         "candidate_size": list(candidate.size),
         "pixel_threshold": args.threshold,
         "same_state_regions": sum(item["same_state"] for item in results),
+        "reviewable_match_regions": sum(item["comparison_status"] == "reviewable_match" for item in results),
+        "unconfirmed_state_regions": sum(item["comparison_status"] == "unconfirmed_state" for item in results),
+        "geometry_mismatch_regions": sum(item["comparison_status"] == "geometry_mismatch" for item in results),
         "region_count": len(results),
         "results_worst_first": results,
         "interpretation": "Region scores are diagnostic. SSIM is a local Gaussian approximation; neither metric establishes semantic or functional equivalence.",
     }
     (args.out / "regions_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     with (args.out / "regions_report.csv").open("w", newline="", encoding="utf-8-sig") as stream:
-        fields = ["id", "label", "priority", "same_state", "pixel_metrics_interpretable",
+        fields = ["id", "label", "priority", "same_state", "comparison_status", "pixel_metrics_interpretable",
                   "aspect_similarity", "normalized_area_similarity", "pixel_agreement_at_threshold",
                   "ssim_local_approx", "mean_max_channel_error_0_255", "valid_pixel_ratio", "outputs"]
         writer = csv.DictWriter(stream, fieldnames=fields)
@@ -225,15 +242,17 @@ def main() -> None:
         f"- Reference: {args.reference} ({reference.width}x{reference.height})",
         f"- Blender/Atlas: {args.candidate} ({candidate.width}x{candidate.height})",
         f"- Regions: {len(results)}; same-state regions explicitly marked: {report['same_state_regions']}",
-        "- Read each score alongside its overlay and the review checklist. Scores are not a parity percentage.",
+        "- Read each score alongside its overlay and review checklist. Scores are not a parity percentage.",
+        "- Only regions explicitly confirmed as the same UI state are eligible for pixel/SSIM review; unconfirmed regions are diagnostic only.",
+        f"- Reviewable same-state regions: {report['reviewable_match_regions']}/{len(results)}.",
         "",
     ]
     for item in results:
         lines.extend([
             f"## {item['label']} (priority {item['priority']})",
             f"- State matched: {'yes' if item['same_state'] else 'not confirmed'}",
-            f"- Pixel metrics interpretable: {'yes' if item['pixel_metrics_interpretable'] else 'no; crop geometry differs'}; aspect similarity: {item['aspect_similarity']:.2f}; normalized area similarity: {item['normalized_area_similarity']:.2f}",
-            f"- Pixel agreement: {item['pixel_agreement_at_threshold']:.2%}; local SSIM approximation: {item['ssim_local_approx']:.4f}; mean error: {item['mean_max_channel_error_0_255']:.2f}/255",
+            f"- Pixel metrics interpretable: {'yes' if item['pixel_metrics_interpretable'] else ('no; same state unconfirmed' if item['comparison_status'] == 'unconfirmed_state' else 'no; crop geometry differs')}; aspect similarity: {item['aspect_similarity']:.2f}; normalized area similarity: {item['normalized_area_similarity']:.2f}",
+            f"- {'Pixel agreement' if item['pixel_metrics_interpretable'] else 'Diagnostic pixel agreement'}: {item['pixel_agreement_at_threshold']:.2%}; {'local SSIM' if item['pixel_metrics_interpretable'] else 'diagnostic SSIM'}: {item['ssim_local_approx']:.4f}; mean error: {item['mean_max_channel_error_0_255']:.2f}/255",
             f"- Metric note: {item['metrics_warning'] or 'State/content still requires human review.'}",
             f"- Reference crop: {item['reference_box_normalized']}; candidate crop: {item['candidate_box_normalized']}",
             f"- Visual checks: {'; '.join(item['checks_for_visual_review']) if item['checks_for_visual_review'] else 'Add explicit visual checks to the regions JSON.'}",
