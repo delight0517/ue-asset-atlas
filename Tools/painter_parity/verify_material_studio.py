@@ -165,6 +165,180 @@ def check_round_two(ams, common, moss):
     check(len(ams.yp_node_of(plain_base).node_tree.yp.layers) == 1, "its original is untouched")
 
 
+def check_painter_layers(ams, common):
+    """The Painter style layer stack: widgets, clicks, toolbar, order, folders, channels."""
+    apl = sys.modules["atlas_painter_layers"]
+    context = bpy.context
+    obj = cube("Painter", 32)
+    select(obj)
+    context.scene.ams_color = (0.4, 0.2, 0.1)
+
+    def yp():
+        return ams.yp_node_of(obj.active_material).node_tree.yp
+
+    def names():
+        return [layer.name for layer in yp().layers]
+
+    def widgets():
+        return apl.build(context, 420, 900, 1.0)
+
+    def click(action, **modifiers):
+        """Click the middle of the widget that carries this action."""
+        items = widgets()
+        widget = next(w for w in items if w.action == action)
+        found = apl.hit(items, widget.x + widget.w / 2, widget.y + widget.h / 2)
+        check(found is not None and found.action == action, f"widget {action} is clickable")
+        apl.perform(context, action, **modifiers)
+
+    check(any(w.action == ("tool", "FILL") for w in widgets()), "empty object offers a fill layer")
+    click(("tool", "FILL"))
+    check(names() == ["Fill layer 1"], f"fill layer button ({names()})")
+    fill = yp().layers[0]
+    enabled = [yp().channels[i].name for i, ch in enumerate(fill.channels) if ch.enable]
+    check(enabled == ["Color", "Metallic", "Roughness"], f"fill layer drives color/metal/rough ({enabled})")
+    check(not fill.masks, "fill layer starts without a mask")
+
+    click(("tool", "PAINT"))
+    check(names() == ["Layer 1", "Fill layer 1"], f"paint layer goes above ({names()})")
+    check(obj.mode == "TEXTURE_PAINT", "paint layer is ready to paint")
+    check({t[1] for t in apl.TOOLS} == {w.data["glyph"] for w in widgets()
+                                          if w.action and w.action[0] == "tool"}, "seven toolbar icons")
+
+    # Mask on the fill layer: two thumbnails, the orange bar marks the target.
+    click(("thumb", 1, -1))
+    check(yp().active_layer_index == 1, "content thumbnail selects the layer")
+    bpy.ops.ams.add_mask(kind="BLACK")
+
+    def bars():
+        found = {}
+        items = widgets()
+        for thumb in (w for w in items if w.kind == "thumb"):
+            bar = next(w for w in items if w.kind == "rect" and w.h == 4
+                       and (w.x, w.y) == (thumb.x, thumb.y - 6))
+            found[(thumb.data["layer"], thumb.data["mask"])] = bar.data["color"] == apl.ORANGE
+        return found
+
+    check(bars() == {(0, -1): False, (1, -1): False, (1, 0): True}, f"orange bar under the mask {bars()}")
+    click(("thumb", 1, -1))
+    check(bars()[(1, -1)] and not bars()[(1, 0)], "clicking the content thumbnail moves the target")
+    check(context.tool_settings.image_paint.canvas is None, "a fill layer leaves nothing to paint on")
+    click(("thumb", 1, 0))
+    mask = yp().layers[1].masks[0]
+    check(mask.active_edit and obj.mode == "TEXTURE_PAINT", "clicking the mask thumbnail paints the mask")
+    check(context.tool_settings.image_paint.canvas == mask_image_of(common, mask), "brush is on the mask")
+    click(("thumb", 1, 0), shift=True)
+    check(not yp().layers[1].masks[0].enable, "shift-click disables the mask")
+    click(("thumb", 1, 0), shift=True)
+    check(yp().layers[1].masks[0].enable, "shift-click again enables it")
+
+    # Several masks show as a stack under the selected layer.
+    bpy.ops.ams.add_mask(kind="NOISE")
+    click(("thumb", 1, 0))
+    stack = [w for w in widgets() if w.action and w.action[0] == "mask_eye"]
+    check(len(stack) == 2, "mask stack lists every mask")
+    check(apl.opens_popup(("blend", 1)) and apl.opens_popup(("tool", "MASK"))
+          and not apl.opens_popup(("tool", "PAINT")), "menus open on release")
+    bpy.ops.object.mode_set(mode="TEXTURE_PAINT")
+    apl.new_layer(context, "FOLDER")
+    check(obj.mode == "TEXTURE_PAINT", "adding a folder keeps paint mode")
+    apl.delete_layers(context, [yp().active_layer_index])
+    click(("thumb", names().index("Fill layer 1"), 0))
+    click(("mask_eye", 1, 1))
+    check(not yp().layers[1].masks[1].enable, "mask stack eye")
+    click(("mask_remove", 1, 1))
+    check(len(yp().layers[1].masks) == 1, "mask stack delete")
+
+    # Eye, blend and opacity follow the channel dropdown.
+    click(("eye", 0))
+    check(not yp().layers[0].enable, "eye hides the layer")
+    click(("eye", 0))
+    check(yp().layers[0].enable, "eye shows the layer again")
+
+    def column(kind, index):
+        return next(w.data["text"] for w in widgets() if w.action == (kind, index))
+
+    yp().active_channel_index = 0
+    apl.select_layer(context, 1)
+    bpy.ops.ams.set_blend(blend="MULTIPLY")
+    yp().layers[1].channels[0].intensity_value = 0.4
+    check((column("blend", 1), column("opacity", 1)) == ("Mul", "40"), "blend and opacity column")
+    yp().active_channel_index = [c.name for c in yp().channels].index("Roughness")
+    check((column("blend", 1), column("opacity", 1)) == ("Norm", "100"), "other channel has its own")
+    check(column("blend", 0) == "—", "disabled channel shows a dash")
+    yp().active_channel_index = 0
+
+    # Folder, drag into it, move, rename-safe parents.
+    apl.select_layer(context, 0)
+    click(("tool", "FOLDER"))
+    check(names() == ["Folder 1", "Layer 1", "Fill layer 1"], f"folder above selection ({names()})")
+    check(apl.move_layer(context, 1, 1, 0), "drag a layer into the folder")
+    check(yp().layers[1].parent_idx == 0 and names()[1] == "Layer 1", "layer is inside the folder")
+    depth = next(w.x for w in widgets() if w.action == ("thumb", 1, -1))
+    check(depth > next(w.x for w in widgets() if w.action == ("thumb", 2, -1)), "child row is indented")
+    check(not apl.move_layer(context, 0, 1, 0), "a folder cannot go into itself")
+    click(("expand", 0))
+    check(apl.shown_rows(yp()) == [0, 2], "collapsed folder hides its content")
+    click(("expand", 0))
+    check(apl.move_step(context, 0, "DOWN") and names() == ["Fill layer 1", "Folder 1", "Layer 1"],
+          f"folder moves with its content ({names()})")
+    check(yp().layers[2].parent_idx == 1, "child still belongs to the folder")
+    check(len(yp().layers[0].masks) == 1, "mask travelled with its layer")
+    check(apl.move_layer(context, 2, 0, -1) and names() == ["Layer 1", "Fill layer 1", "Folder 1"],
+          f"drag out of the folder ({names()})")
+    check(all(layer.parent_idx == -1 for layer in yp().layers), "nothing left in the folder")
+
+    # Multi select, group, duplicate, delete.
+    apl.select_layer(context, 0)
+    click(("name", 1), ctrl=True)
+    check(ams.picked_indices(yp()) == [0, 1], "ctrl-click selects several layers")
+    click(("name", 2), shift=True)
+    check(len(ams.picked_indices(yp())) >= 2, "shift-click selects a range")
+    click(("name", 0))
+    check(ams.picked_indices(yp()) == [] and yp().active_layer_index == 0, "plain click selects one")
+    apl.group_layers(context, [0, 1])
+    folder = names()[0]
+    check(yp().layers[0].type == "GROUP" and [l.parent_idx for l in yp().layers][1:3] == [0, 0],
+          f"group selected layers ({names()})")
+    apl.select_layer(context, 2)
+    apl.duplicate_layer(context, 2)
+    check(len(yp().layers) == 5, f"duplicate ({names()})")
+    apl.select_layer(context, names().index(folder))
+    click(("tool", "DELETE"))
+    check(folder not in names() and len(yp().layers) == 1, f"trash removes a folder with content ({names()})")
+
+    # Channel view in the 3D view stays while painting.
+    apl.view_channel(context, 0)
+    check(yp().preview_mode and apl.viewed_channel(yp()) == 0, "single channel view")
+    bpy.ops.ams.add_mask(kind="WHITE")
+    check(yp().preview_mode, "channel view stays while painting")
+    apl.view_channel(context, -1)
+    check(not yp().preview_mode, "back to the material")
+
+    # Tabs.
+    click(("tab", "SETTINGS"))
+    check(any(w.action == ("channel", 1) for w in widgets()), "texture set settings lists channels")
+    click(("tab", "SETS"))
+    check(any(w.action == ("set", 0) for w in widgets()), "texture set list shows material slots")
+    click(("tab", "LAYERS"))
+
+    # Display thumbnails: transparent paint layers sit on a checker.
+    blank = bpy.data.images.new("blank", 8, 8, alpha=True)
+    blank.pixels.foreach_set([0.0] * len(blank.pixels))
+    values = apl.thumb_rgba(blank)
+    check(0.7 < values[0] < 0.95 and values[3] == 1.0, "transparent pixels show a checker")
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # A plain material is copied, never edited.
+    plain_obj = cube("PlainFill", 36)
+    plain = bpy.data.materials.new("plain_blue")
+    plain.use_nodes = True
+    plain_obj.data.materials.append(plain)
+    select(plain_obj)
+    apl.new_layer(context, "FILL")
+    check(plain_obj.active_material != plain and ams.yp_node_of(plain) is None,
+          "plain material stays untouched")
+
+
 def main():
     sys.path.insert(0, sys.argv[sys.argv.index("--") + 1])
     sys.path.insert(0, ROOT)
@@ -290,7 +464,10 @@ def main():
     check(bpy.ops.ams.save_asset() == {"FINISHED"}, "saved as asset")
     bpy.ops.object.mode_set(mode="OBJECT")
     check_round_two(ams, common, moss)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    check_painter_layers(ams, common)
     ams.unregister()
+    check(not hasattr(bpy.types, "AMS_MT_layer"), "layer stack unregisters with the studio")
     print("MATERIAL_STUDIO_OK")
 
 
