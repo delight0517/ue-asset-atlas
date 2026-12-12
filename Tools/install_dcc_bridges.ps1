@@ -30,6 +30,7 @@ $AllIds = @(
     'solid_ghost_zone',
     'collection_instance_offset',
     'blender_game_mcp_bridge',
+    'atlas_unreal_export',
     'principled_baker',
     'ucupaint'
 )
@@ -77,7 +78,8 @@ $SingleFilePlugins = @(
     'z0_floor_scale',
     'solid_ghost_zone',
     'collection_instance_offset',
-    'blender_game_mcp_bridge'
+    'blender_game_mcp_bridge',
+    'atlas_unreal_export'
 )
 
 $InstalledNames = @()
@@ -195,7 +197,7 @@ def _sp_mode_path():
     return None
 
 def _ue_atlas_bootstrap():
-    for mod in ("substance_painter_mode", "z0_floor_scale", "solid_ghost_zone", "collection_instance_offset", "blender_game_mcp_bridge", "bl_ext.user_default.open_painter"):
+    for mod in ("substance_painter_mode", "z0_floor_scale", "solid_ghost_zone", "collection_instance_offset", "blender_game_mcp_bridge", "atlas_unreal_export", "bl_ext.user_default.open_painter"):
         try:
             _, loaded = addon_utils.check(mod)
             if not loaded:
