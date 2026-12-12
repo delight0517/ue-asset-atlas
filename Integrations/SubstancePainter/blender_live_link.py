@@ -14,6 +14,7 @@ Features:
 import json
 import os
 import queue
+import re
 import socket
 import socketserver
 import subprocess
@@ -47,6 +48,7 @@ def _bridge_dir() -> str:
     except (OSError, ValueError, AttributeError):
         return DEFAULT_BRIDGE_DIR
 PREFERRED_BLENDERS = (
+    r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe",
     r"C:\Users\delig\AppData\Local\Programs\Blender Foundation\Blender 5.2.5\blender-5.2.5-windows-x64\blender.exe",
     r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe",
     r"C:\Program Files\Blender Foundation\Blender 5.0\blender.exe",
@@ -100,22 +102,96 @@ def _pick_blender_exe(hint: str = "") -> str:
     return hint or PREFERRED_BLENDERS[0]
 
 
-def _classify_channel_from_filename(filename: str) -> str:
-    stem = os.path.splitext(filename)[0].lower()
-    checks = (
-        ("base_color", ("basecolor", "base_color", "albedo", "diffuse", "color")),
-        ("metallic", ("metallic", "metalness", "metal")),
-        ("roughness", ("roughness", "rough")),
-        ("normal", ("normal_opengl", "normal_directx", "normal", "norm", "nrm")),
-        ("height", ("height", "displacement", "disp")),
-        ("ao", ("mixed_ao", "ambientocclusion", "ambient_occlusion", "ao")),
-        ("opacity", ("opacity", "alpha", "transparency")),
-        ("emissive", ("emissive", "emission", "emit")),
-    )
-    for key, tokens in checks:
-        if any(tok in stem for tok in tokens):
-            return key
-    return ""
+_RGB = ("R", "G", "B")
+_GRAY = ("L",)
+
+# manifest key -> (file suffix, source type, source name, channels, ChannelType that must exist)
+TEXTURE_MAPS = {
+    "base_color": ("BaseColor", "documentMap", "basecolor", _RGB, "BaseColor"),
+    "roughness": ("Roughness", "documentMap", "roughness", _GRAY, "Roughness"),
+    "metallic": ("Metallic", "documentMap", "metallic", _GRAY, "Metallic"),
+    "normal": ("Normal", "virtualMap", "Normal_OpenGL", _RGB, ""),
+    "ao": ("AO", "virtualMap", "AO_Mixed", _GRAY, ""),
+    "height": ("Height", "documentMap", "height", _GRAY, "Height"),
+    "opacity": ("Opacity", "documentMap", "opacity", _GRAY, "Opacity"),
+    "emissive": ("Emissive", "documentMap", "emissive", _RGB, "Emissive"),
+}
+# mesh map kind -> (source name, MeshMapUsage)
+BAKED_MAPS = {
+    "AO": ("ambient_occlusion", "AO"),
+    "CURVATURE": ("curvature", "Curvature"),
+    "NORMAL": ("normal_base", "Normal"),
+    "WORLD_NORMAL": ("world_space_normals", "WorldSpaceNormal"),
+    "POSITION": ("position", "Position"),
+    "THICKNESS": ("thickness", "Thickness"),
+    "MATERIAL_ID": ("id", "ID"),
+}
+# kinds Painter can hold but cannot export through the texture exporter
+IMPORT_ONLY_USAGES = {"HEIGHT": "Height", "BENT_NORMAL": "BentNormals", "OPACITY": "Opacity"}
+
+
+def _set_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
+
+
+def _output_map(suffix: str, src_type: str, src_name: str, channels, bit_depth: str = "8") -> dict:
+    return {
+        "fileName": f"$textureSet_{suffix}(.$udim)",
+        "channels": [
+            {"destChannel": c, "srcChannel": c, "srcMapType": src_type, "srcMapName": src_name}
+            for c in channels
+        ],
+        "parameters": {"fileFormat": "png", "bitDepth": bit_depth, "dithering": False},
+    }
+
+
+def _build_export_config(export_dir: str) -> tuple[dict, list[str]]:
+    """One preset per Texture Set, holding only the channels and baked maps that set really has."""
+    import substance_painter.textureset as sp_ts
+
+    presets, export_list, names = [], [], []
+    for index, ts in enumerate(sp_ts.all_texture_sets()):
+        name = str(ts.name)
+        channels = ts.get_stack().all_channels()
+        maps = []
+        for suffix, src_type, src_name, rgb, channel in TEXTURE_MAPS.values():
+            if channel and getattr(sp_ts.ChannelType, channel) not in channels:
+                continue
+            maps.append(_output_map(suffix, src_type, src_name, rgb, "16" if suffix == "Height" else "8"))
+        for kind, (src_name, usage) in BAKED_MAPS.items():
+            if ts.get_mesh_map_resource(getattr(sp_ts.MeshMapUsage, usage)) is None:
+                continue
+            rgb = _GRAY if kind in ("AO", "CURVATURE", "THICKNESS") else _RGB
+            maps.append(_output_map(f"mesh_{kind}", "meshMap", src_name, rgb))
+        preset = f"atlas_{index}"
+        presets.append({"name": preset, "maps": maps})
+        export_list.append({"rootPath": name, "exportPreset": preset})
+        names.append(name)
+
+    config = {
+        "exportShaderParams": False,
+        "exportPath": export_dir,
+        "exportPresets": presets,
+        "exportList": export_list,
+        "exportParameters": [{"parameters": {"paddingAlgorithm": "infinite"}}],
+    }
+    return config, names
+
+
+def _sort_exported_files(files) -> tuple[dict[str, str], dict[str, str]]:
+    """Split one Texture Set's exported files into (channels, mesh_maps) by our exact suffixes."""
+    channels: dict[str, str] = {}
+    mesh_maps: dict[str, str] = {}
+    for path in sorted(files):
+        stem = re.sub(r"\.1\d{3}$", "", os.path.splitext(os.path.basename(path))[0])
+        baked = next((k for k in BAKED_MAPS if stem.endswith(f"_mesh_{k}")), None)
+        if baked:
+            mesh_maps.setdefault(baked, path)
+            continue
+        key = next((k for k, spec in TEXTURE_MAPS.items() if stem.endswith(f"_{spec[0]}")), None)
+        if key:
+            channels.setdefault(key, path)
+    return channels, mesh_maps
 
 
 def _collect_layerstack_summary(ts) -> list[dict]:
@@ -146,68 +222,10 @@ def _collect_layerstack_summary(ts) -> list[dict]:
     return summary
 
 
-def _export_mesh_maps(export_dir: str) -> dict[str, dict[str, str]]:
-    mesh_maps_by_ts: dict[str, dict[str, str]] = {}
-    mesh_dir = os.path.join(export_dir, "mesh_maps")
-    os.makedirs(mesh_dir, exist_ok=True)
-    try:
-        import substance_painter.textureset as sp_ts
-
-        map_type_cls = getattr(sp_ts, "MeshMapType", None)
-        for ts in sp_ts.all_texture_sets():
-            ts_name = ts.name()
-            ts_dir = os.path.join(mesh_dir, ts_name)
-            os.makedirs(ts_dir, exist_ok=True)
-            if hasattr(ts, "export_mesh_maps"):
-                try:
-                    ts.export_mesh_maps(ts_dir)
-                except Exception:
-                    pass
-            elif map_type_cls is not None and hasattr(ts, "get_mesh_map_resource"):
-                for attr in (
-                    "AO", "Curvature", "Normal", "WorldSpaceNormal",
-                    "Position", "Thickness", "ID", "Height",
-                ):
-                    member = getattr(map_type_cls, attr, None)
-                    if member is None:
-                        continue
-                    try:
-                        res = ts.get_mesh_map_resource(member)
-                        if res is not None and hasattr(res, "location"):
-                            pass
-                    except Exception:
-                        pass
-            collected: dict[str, str] = {}
-            if os.path.isdir(ts_dir):
-                for entry in os.scandir(ts_dir):
-                    if entry.is_file():
-                        stem = os.path.splitext(entry.name)[0].lower()
-                        for kind, key in (
-                            ("ambient_occlusion", "AO"),
-                            ("ao", "AO"),
-                            ("curvature", "CURVATURE"),
-                            ("world_space_normal", "WORLD_NORMAL"),
-                            ("normal", "NORMAL"),
-                            ("thickness", "THICKNESS"),
-                            ("position", "POSITION"),
-                            ("id", "MATERIAL_ID"),
-                            ("height", "HEIGHT"),
-                        ):
-                            if kind in stem and key not in collected:
-                                collected[key] = entry.path
-                                break
-            if collected:
-                mesh_maps_by_ts[ts_name] = collected
-    except Exception:
-        pass
-    return mesh_maps_by_ts
-
-
 def _detect_project_metadata() -> dict:
     meta = {
         "spp_path": "",
         "mesh_path": "",
-        "normal_format": "OpenGL",
         "use_udim": False,
     }
     try:
@@ -220,15 +238,6 @@ def _detect_project_metadata() -> dict:
             meta["mesh_path"] = sp_project.last_imported_mesh_path() or ""
     except Exception:
         pass
-    try:
-        info = sp_project.get_info() if hasattr(sp_project, "get_info") else None
-        if info is not None:
-            nf = str(getattr(info, "normal_map_format", "OpenGL"))
-            meta["normal_format"] = "DirectX" if "directx" in nf.lower() else "OpenGL"
-            wf = str(getattr(info, "project_workflow", ""))
-            meta["use_udim"] = "uvtile" in wf.lower() or "udim" in wf.lower()
-    except Exception:
-        pass
     return meta
 
 
@@ -236,76 +245,42 @@ def _export_active_project_textures(export_dir: str) -> dict:
     if not sp_project.is_open():
         return {"ok": False, "error": "No Substance Painter project is currently open"}
 
+    import substance_painter.textureset as sp_ts
+
     os.makedirs(export_dir, exist_ok=True)
-    export_list = []
-    ts_names: list[str] = []
-    layers_by_ts: dict[str, list[dict]] = {}
-    try:
-        import substance_painter.textureset as sp_ts
-
-        for ts in sp_ts.all_texture_sets():
-            name = ts.name()
-            ts_names.append(name)
-            export_list.append({"rootPath": name})
-            layers_by_ts[name] = _collect_layerstack_summary(ts)
-    except Exception:
-        pass
-
-    export_config = {
-        "exportShaderParams": True,
-        "exportPath": export_dir,
-        "defaultExportPreset": "PBR Metallic Roughness",
-        "exportList": export_list,
-    }
-
+    export_config, ts_names = _build_export_config(export_dir)
     result = sp_export.export_project_textures(export_config)
     if result.status != sp_export.ExportStatus.Success:
         return {"ok": False, "error": f"Export status: {result.status} ({result.message})"}
 
-    mesh_maps_by_ts = _export_mesh_maps(export_dir)
     meta = _detect_project_metadata()
+    layers_by_ts = {str(ts.name): _collect_layerstack_summary(ts) for ts in sp_ts.all_texture_sets()}
 
-    # Map exported image files back to their Texture Set + PBR channel
-    exported_files = []
-    if hasattr(result, "textures") and isinstance(result.textures, dict):
-        for stack_key, files in result.textures.items():
-            exported_files.append((str(stack_key), list(files or [])))
+    # Painter groups the written files by (Texture Set name, stack name).
+    files_by_ts: dict[str, list[str]] = {}
+    for stack_key, files in result.textures.items():
+        files_by_ts.setdefault(stack_key[0], []).extend(files or [])
 
     texture_sets_manifest = []
-    if exported_files:
-        for stack_key, files in exported_files:
-            channels: dict[str, str] = {}
-            for fp in files:
-                ch = _classify_channel_from_filename(os.path.basename(fp))
-                if ch and ch not in channels:
-                    channels[ch] = fp
-            ts_clean = stack_key[0] if isinstance(stack_key, tuple) else str(stack_key)
-            texture_sets_manifest.append({
-                "name": ts_clean,
-                "channels": channels,
-                "mesh_maps": mesh_maps_by_ts.get(ts_clean, {}),
-                "layers": layers_by_ts.get(ts_clean, []),
-            })
-    else:
-        for ts_name in (ts_names or ["DefaultMaterial"]):
-            channels: dict[str, str] = {}
-            for entry in os.scandir(export_dir):
-                if entry.is_file() and (not ts_names or ts_name.lower() in entry.name.lower()):
-                    ch = _classify_channel_from_filename(entry.name)
-                    if ch and ch not in channels:
-                        channels[ch] = entry.path
-            texture_sets_manifest.append({
-                "name": ts_name,
-                "channels": channels,
-                "mesh_maps": mesh_maps_by_ts.get(ts_name, {}),
-                "layers": layers_by_ts.get(ts_name, []),
-            })
+    for name in ts_names:
+        channels, mesh_maps = _sort_exported_files(files_by_ts.get(name, []))
+        meta["use_udim"] = meta["use_udim"] or any(
+            re.search(r"\.1\d{3}\.png$", p) for p in files_by_ts.get(name, [])
+        )
+        texture_sets_manifest.append({
+            "name": name,
+            "channels": channels,
+            "mesh_maps": mesh_maps,
+            "layers": layers_by_ts.get(name, []),
+        })
 
     manifest = {
         "schema_version": 1,
         "spp_path": meta["spp_path"],
         "mesh_path": meta["mesh_path"],
-        "normal_format": meta["normal_format"],
+        # The preset above always writes OpenGL normals that already contain the height detail.
+        "normal_format": "OpenGL",
+        "normal_includes_height": True,
         "use_udim": meta["use_udim"],
         "export_dir": export_dir,
         "texture_sets": texture_sets_manifest,
@@ -394,20 +369,29 @@ def _on_export_to_blender_clicked():
         )
 
 
-def _import_blender_baked_maps(baked_maps: dict):
-    if not baked_maps:
+def _import_blender_baked_maps(baked_maps: dict, baked_maps_by_set: dict | None = None):
+    """Put maps baked in Blender into each Texture Set's Mesh map slots."""
+    if not baked_maps and not baked_maps_by_set:
         return
-    try:
-        import substance_painter.resource as sp_res
+    import substance_painter.resource as sp_res
+    import substance_painter.textureset as sp_ts
 
-        for _kind, img_path in baked_maps.items():
-            if img_path and os.path.isfile(img_path):
-                try:
-                    sp_res.import_project_resource(img_path, sp_res.Usage.TEXTURE)
-                except Exception:
-                    pass
-    except Exception:
-        pass
+    by_set = {_set_key(k): v for k, v in (baked_maps_by_set or {}).items()}
+    usages = {kind: usage for kind, (_src, usage) in BAKED_MAPS.items()}
+    usages.update(IMPORT_ONLY_USAGES)
+    assigned = 0
+    for ts in sp_ts.all_texture_sets():
+        maps = by_set.get(_set_key(ts.name)) if by_set else baked_maps
+        for kind, img_path in (maps or {}).items():
+            if kind not in usages or not img_path or not os.path.isfile(img_path):
+                continue
+            try:
+                resource = sp_res.import_project_resource(img_path, sp_res.Usage.TEXTURE)
+                ts.set_mesh_map_resource(getattr(sp_ts.MeshMapUsage, usages[kind]), resource.identifier())
+                assigned += 1
+            except Exception as exc:
+                sp_log.warning(f"Blender Live Link: could not assign {kind} to {ts.name}: {exc}")
+    sp_log.info(f"Blender Live Link: assigned {assigned} baked mesh map(s)")
 
 
 def _create_painter_project(mesh_path: str, use_udim: bool, normal_format: str, resolution: int):
@@ -471,20 +455,28 @@ def _process_queue():
                 normal_format = data.get("normal_format", "OpenGL")
                 resolution = int(data.get("resolution", 2048) or 2048)
                 baked_maps = data.get("baked_maps", {}) or {}
+                by_set = data.get("baked_maps_by_set", {}) or {}
+
+                def assign_maps(flat=baked_maps, per_set=by_set):
+                    _import_blender_baked_maps(flat, per_set)
+
                 if sp_project.is_open() and mode == "RELOAD":
                     reload_settings = sp_project.MeshReloadingSettings(
                         import_cameras=False,
                         preserve_strokes=True,
                     )
-                    sp_project.reload_mesh(mesh_path, reload_settings)
-                    _import_blender_baked_maps(baked_maps)
+                    sp_project.reload_mesh(
+                        mesh_path,
+                        reload_settings,
+                        lambda _status, run=assign_maps: sp_project.execute_when_not_busy(run),
+                    )
                     sp_log.info(f"Blender Live Link: Reloaded mesh -> {mesh_path}")
                     result_box.update({"ok": True, "message": "Reloaded mesh in open project (strokes preserved)"})
                 else:
                     if sp_project.is_open():
                         sp_project.close()
                     _create_painter_project(mesh_path, use_udim, normal_format, resolution)
-                    _import_blender_baked_maps(baked_maps)
+                    sp_project.execute_when_not_busy(assign_maps)
                     sp_log.info(f"Blender Live Link: Created project -> {mesh_path}")
                     result_box.update({"ok": True, "message": "Created new Painter project with Atlas settings"})
         except Exception as exc:
