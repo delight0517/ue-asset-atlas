@@ -32,6 +32,7 @@
 #include "IImageWrapperModule.h"
 #include "Modules/ModuleManager.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "RHI.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -514,14 +515,35 @@ void UArchivePanelWidget::SelectAsset(const FString& Id)
 	if (FileList)
 	{
 		FileList->ClearChildren();
+		const TArray<FString> PainterInstalls = UArchiveCatalogSubsystem::FindSubstancePainterExecutables();
 		for (const FBLArchiveFileLink& Link : Entry->Files)
 		{
 			MakeButton(WidgetTree, FileList, Link.Label, FSimpleDelegate::CreateLambda([this, Id, Path=Link.Path]() { OpenFile(Id, Path); }));
 			const FString LowerPath = Link.Path.ToLower();
 			if (LowerPath.EndsWith(TEXT(".fbx")) || LowerPath.EndsWith(TEXT(".obj")) || LowerPath.EndsWith(TEXT(".glb")) || LowerPath.EndsWith(TEXT(".spp")))
 			{
-				const FString PainterLabel = FString::Printf(TEXT("[Substance Painter] %s"), *Link.Label);
-				MakeButton(WidgetTree, FileList, PainterLabel, FSimpleDelegate::CreateLambda([this, Id, Path=Link.Path]() { OpenInPainter(Id, Path); }));
+				if (PainterInstalls.Num() < 2)
+				{
+					const FString PainterLabel = FString::Printf(TEXT("[Substance Painter] %s"), *Link.Label);
+					MakeButton(WidgetTree, FileList, PainterLabel, FSimpleDelegate::CreateLambda([this, Id, Path=Link.Path]() { OpenInPainter(Id, Path); }));
+				}
+				else
+				{
+					// Two or more installs: one button per version so the user picks.
+					for (const FString& PainterExe : PainterInstalls)
+					{
+						const FString PainterLabel = FString::Printf(TEXT("[%s] %s"), *FPaths::GetCleanFilename(FPaths::GetPath(PainterExe)), *Link.Label);
+						MakeButton(WidgetTree, FileList, PainterLabel, FSimpleDelegate::CreateLambda([this, Id, Path=Link.Path, PainterExe]()
+						{
+							UGameInstance* GI = GetGameInstance();
+							if (UArchiveCatalogSubsystem* Catalog = GI ? GI->GetSubsystem<UArchiveCatalogSubsystem>() : nullptr)
+							{
+								FString Error;
+								if (!Catalog->OpenInSubstancePainter(Id, Path, Error, PainterExe) && SelectedStatus) SelectedStatus->SetText(FText::FromString(Error));
+							}
+						}));
+					}
+				}
 			}
 		}
 	}

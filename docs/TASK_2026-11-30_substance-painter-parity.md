@@ -604,6 +604,7 @@ Total output lines: 646
 
 ## Substance Painter Navigation & Keymap Parity (Clean ON/OFF Mode Toggle) — 2026-12-03
 
+- Later slice: see "Painter auto-detect, version picker and fixed export folder — 2026-12-12" at the end of this file.
 - **Dynamic ON/OFF Keymap Synchronization (`Integrations/Blender/substance_painter_mode.py`)**:
   - Added `_substance_mode_keymaps = []`, `_sync_substance_keymaps(enabled: bool)`, and `_update_substance_painter_mode(self, context)` attached to `bpy.types.Scene.substance_painter_mode`.
   - When `substance_painter_mode` is `False` (or toggled OFF), every SP navigation/shortcut `kmi` has `kmi.active = False` and SP operator `poll()` methods (`camera_control`, `open_painter_2d_nav`, `camera_snap`, `environment_rotate`, `symmetry_axis`, `brush_adjust`, `stencil_bypass`, `open_painter_shortcut`) return `False`, cleanly restoring 100% Blender native behavior. Only `Ctrl+Alt+Shift+P` (`paint.launch_open_painter_52`) stays active so the user can enter/exit SP mode anytime.
@@ -617,3 +618,11 @@ Total output lines: 646
   - `Tools/painter_parity/verify_all_parity.py`: exited 0 (`ALL_PARITY_CHECKS_PASSED`).
   - `Tools/painter_parity/verify_top10_sp_features.py`: exited 0 (`ALL_TOP10_SP_FEATURES_VERIFIED`).
   - `Tools/painter_parity/verify_gui_ui.py`: exited 0 (`GUI_VERIFICATION_OK`, `GUI_SAFE_QUIT`).
+
+## Painter auto-detect, version picker and fixed export folder — 2026-12-12
+
+- Painter is found through Steam libraries, the Windows installed-apps registry and `Program Files\Adobe`; a stale saved path is ignored. Two or more installs open a version picker (Blender dialog; one button per version in the Unreal panel).
+- Export folder defaults to `%USERPROFILE%\Documents\AtlasPainterBridge`, is editable in both Blender panels, and is shared with the Painter plugin through `%USERPROFILE%\.atlas_painter_bridge.json`. Re-export overwrites the same files.
+- `Tools/painter_parity/verify_painter_detect.py` (Blender 5.2.5 headless) passed; with `--launch`, Steam Painter 12.2.1 started and its log shows the exported `Cube.fbx` loaded.
+- Not verified: Unreal C++ compile (C: is 71% used, above the build threshold), the Blender dialog/panels in a GUI, and the Painter -> Blender round trip (live link port was not listening).
+- Installed Blender/Painter copies are not updated by this session: the BBS hook rejected shell copies outside the workspace, so the user runs the copy command.

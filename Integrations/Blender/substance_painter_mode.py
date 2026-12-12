@@ -8953,6 +8953,9 @@ class VIEW3D_PT_substance_low_high_bake(bpy.types.Panel):
             r1 = box_sp.row(align=True)
             r1.scale_y = 1.2
             r1.operator("export_scene.substance_painter", text="블렌더 → 섭페 내보내기", icon="EXPORT")
+            bridge = context.preferences.addons.get("substance_painter_export")
+            if bridge and hasattr(bridge.preferences, "export_dir"):
+                box_sp.prop(bridge.preferences, "export_dir", text="저장 위치")
             r2 = box_sp.row(align=True)
             r2.scale_y = 1.2
             r2.operator("import_scene.substance_painter_live_pull", text="섭페 → 블렌더 가져오기", icon="IMPORT")
