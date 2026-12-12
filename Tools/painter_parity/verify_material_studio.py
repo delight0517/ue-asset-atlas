@@ -43,6 +43,128 @@ def select(active, *others):
     bpy.context.view_layer.objects.active = active
 
 
+def mask_image_of(common, mask):
+    return common.get_mask_source(mask).image
+
+
+def check_round_two(ams, common, moss):
+    """Named mixes, the "+" menu, masks on several layers, invert, effects, thumbnails."""
+    obj = cube("Round2", 16)
+    select(obj)
+    bpy.context.scene.ams_color = (0.8, 0.1, 0.1)
+    bpy.ops.ams.color_layer(target="NEW")
+    base = obj.active_material
+    bpy.context.scene.ams_stack_source = moss
+    check(bpy.ops.ams.stack_material(mix_name="내 믹스") == {"FINISHED"}, "stack with a typed name")
+    mix = obj.active_material
+    check(mix.name == "내 믹스" and mix != base, "new mixed material has the typed name")
+
+    # The "+" menu lists mixes; clicking one assigns it.
+    check(mix in ams.mixed_materials() and base not in ams.mixed_materials(), "menu lists mixes only")
+    other = cube("PlusTarget", 20, uv=False)
+    select(other)
+    check(bpy.ops.ams.assign_material(name=mix.name) == {"FINISHED"}, "assign from the + menu")
+    check(other.active_material == mix and bool(other.data.uv_layers), "mix assigned, UVs made")
+
+    # Selected faces only in edit mode.
+    faced = cube("Faces", 24)
+    faced.data.materials.append(base)
+    select(faced)
+    for polygon in faced.data.polygons:
+        polygon.select = polygon.index == 0
+    for element in (*faced.data.edges, *faced.data.vertices):
+        element.select = False
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.context.tool_settings.mesh_select_mode = (False, False, True)
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    faced.data.polygons[0].select = True
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.ams.assign_material(name=mix.name)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    used = [p.material_index for p in faced.data.polygons]
+    check(used.count(1) == 1 and faced.data.materials[1] == mix, f"only the selected face changes ({used})")
+
+    # Check two layers, add a white mask to both.
+    select(obj)
+
+    def layers():
+        return ams.yp_node_of(obj.active_material).node_tree.yp.layers
+
+    yp = ams.yp_node_of(mix).node_tree.yp
+    bpy.ops.ams.pick_layer(layer_index=0)
+    bpy.ops.ams.pick_layer(layer_index=1)
+    check(ams.picked_indices(yp) == [0, 1], "several layers can be checked")
+    counts = [len(layer.masks) for layer in layers()]
+    views = [area.spaces.active.shading for window in bpy.context.window_manager.windows
+             for area in window.screen.areas if area.type == "VIEW_3D"]
+    for shading in views:
+        shading.type = "SOLID"
+    check(bpy.ops.ams.add_mask(kind="WHITE") == {"FINISHED"}, "white mask button")
+    check([len(layer.masks) for layer in layers()] == [n + 1 for n in counts], "mask added to every checked layer")
+    white = layers()[yp.active_layer_index].masks[-1]
+    check(image_mean(mask_image_of(common, white)) > 0.99, "white mask starts white")
+    check(white.blend_type == "MULTIPLY", "mask multiplies")
+    check(obj.mode == "TEXTURE_PAINT" and white.active_edit, "new mask is ready to paint")
+    check(bpy.context.tool_settings.image_paint.canvas == mask_image_of(common, white), "brush paints it")
+    check(bool(views) and all(s.type == "MATERIAL" for s in views), "viewport shows real colors while painting")
+    check(not yp.preview_mode, "no grayscale preview while painting")
+
+    check(bpy.ops.ams.mask_view(mask_only=True) == {"FINISHED"} and yp.preview_mode, "mask-only view on")
+    check(bpy.ops.ams.mask_view(mask_only=False) == {"FINISHED"} and not yp.preview_mode, "back to real colors")
+
+    bpy.ops.ams.pick_layer(layer_index=0)
+    bpy.ops.ams.pick_layer(layer_index=1)
+    check(ams.picked_indices(yp) == [], "layers can be unchecked")
+    count = len(layers()[0].masks)
+    check(bpy.ops.ams.add_mask(kind="BLACK") == {"FINISHED"}, "black mask button")
+    active = yp.active_layer_index
+    black_index = len(layers()[active].masks) - 1
+    black = mask_image_of(common, layers()[active].masks[black_index])
+    check(image_mean(black) < 0.01, "black mask starts black")
+
+    # Thumbnails follow the pixels.
+    preview = ams._thumb(black)
+    check(preview is not None and max(list(preview.image_pixels_float)[0::4]) < 0.01, "thumbnail of a black mask")
+
+    # Invert an image mask while painting.
+    check(bpy.ops.ams.invert_mask(layer_index=active, mask_index=black_index) == {"FINISHED"}, "invert mask")
+    check(image_mean(black) > 0.99 and obj.mode == "TEXTURE_PAINT", "inverted pixels, still painting")
+    check(min(list(preview.image_pixels_float)[0::4]) > 0.99, "thumbnail updated")
+    bpy.ops.ams.invert_mask(layer_index=active, mask_index=black_index)
+    check(image_mean(black) < 0.01, "invert again restores")
+
+    check(bpy.ops.ams.remove_mask(layer_index=active, mask_index=black_index) == {"FINISHED"}, "delete mask")
+    check(len(layers()[active].masks) == black_index and obj.mode == "TEXTURE_PAINT", "mask deleted")
+
+    # Procedural effect limited by a paint mask.
+    bpy.ops.object.mode_set(mode="OBJECT")
+    before = len(layers())
+    check(bpy.ops.ams.effect_layer(kind="NOISE") == {"FINISHED"}, "effect layer")
+    check(len(layers()) == before + 1, "effect is its own layer")
+    effect = layers()[yp.active_layer_index]
+    kinds = [mask.type for mask in effect.masks]
+    check(kinds == ["NOISE", "IMAGE"], f"effect mask plus paint mask ({kinds})")
+    check(effect.masks[0].texcoord_type == "Object", "effect does not depend on UVs")
+    check(effect.masks[1].active_edit and obj.mode == "TEXTURE_PAINT", "paint mask ready")
+    effect_index = yp.active_layer_index
+    bpy.ops.ams.invert_mask(layer_index=effect_index, mask_index=0)
+    modifiers = layers()[effect_index].masks[0].modifiers
+    check([(m.type, m.enable) for m in modifiers] == [("INVERT", True)], "procedural mask inverted")
+    bpy.ops.ams.invert_mask(layer_index=effect_index, mask_index=0)
+    check(not layers()[effect_index].masks[0].modifiers[0].enable, "procedural invert toggles off")
+
+    # A material without any mix gets a new one from "+ 색"; the original stays.
+    bpy.ops.object.mode_set(mode="OBJECT")
+    lone = cube("Lone", 28)
+    select(lone)
+    bpy.ops.ams.color_layer(target="NEW")
+    plain_base = lone.active_material
+    bpy.ops.ams.color_layer(target="ON_TOP")
+    check(lone.active_material != plain_base and ams.is_mix(lone.active_material), "+색 makes a new mix")
+    check(len(ams.yp_node_of(plain_base).node_tree.yp.layers) == 1, "its original is untouched")
+
+
 def main():
     sys.path.insert(0, sys.argv[sys.argv.index("--") + 1])
     sys.path.insert(0, ROOT)
@@ -84,7 +206,14 @@ def main():
     moss.name = "moss"
     select(source)
     bpy.context.scene.ams_stack_source = moss
+    brick = source.active_material
     check(bpy.ops.ams.stack_material() == {"FINISHED"}, "stack material operator finishes")
+    mix = source.active_material
+    check(mix != brick and ams.is_mix(mix), "mixing creates a new material")
+    check(mix.name == "brick + moss", f"new material is named from both ({mix.name})")
+    check(mix.use_fake_user and brick.use_fake_user, "mix and original both stay in the file")
+    check(len(ams.yp_node_of(brick).node_tree.yp.layers) == 1, "original material is untouched")
+    check(len(ams.yp_node_of(moss).node_tree.yp.layers) == 1, "stacked source is untouched")
     yp = ams.yp_node_of(source.active_material).node_tree.yp
     check(len(yp.layers) == 2, f"two layers in one material ({[l.name for l in yp.layers]})")
     top = yp.layers[0]
@@ -100,6 +229,8 @@ def main():
     bpy.ops.ams.stack_material()
     yp = ams.yp_node_of(source.active_material).node_tree.yp
     check(len(yp.layers) == 3, "plain material can be stacked too")
+    check(source.active_material == mix, "stacking onto a mix keeps editing that mix")
+    check(ams.yp_node_of(plain) is None, "plain source is untouched")
 
     # Paint and face fill.
     top_index = next(i for i, l in enumerate(yp.layers) if l.name == top.name)
@@ -157,6 +288,8 @@ def main():
     select(source)
     check(bpy.ops.ams.add_paint_layer() == {"FINISHED"}, "paint layer added")
     check(bpy.ops.ams.save_asset() == {"FINISHED"}, "saved as asset")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    check_round_two(ams, common, moss)
     ams.unregister()
     print("MATERIAL_STUDIO_OK")
 
