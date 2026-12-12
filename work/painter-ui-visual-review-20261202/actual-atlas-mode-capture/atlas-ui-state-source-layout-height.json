@@ -1,0 +1,617 @@
+{
+  "schema": "atlas-blender-ui-state/v1",
+  "blender_version": "5.2.5 LTS",
+  "scene": {
+    "active_object": "Cube",
+    "selected_object_count": 1,
+    "substance_painter_mode": true,
+    "substance_view_mode": "MATERIAL",
+    "substance_2d_channel": "ACTIVE",
+    "substance_2d_baked_map": "MAP_HEIGHT",
+    "open_painter_active_texture_set": 0,
+    "open_painter_display_channel": "BASE_COLOR",
+    "open_painter_active_texture_set_name": "Atlas_UI_Height_Probe"
+  },
+  "windows": [
+    {
+      "index": 0,
+      "workspace": "Substance Painter",
+      "screen": "Layout.001",
+      "window_size_px": {
+        "width": 2564,
+        "height": 1415
+      },
+      "areas": [
+        {
+          "type": "NODE_EDITOR",
+          "ui_type": "ShaderNodeTree",
+          "tree_type": "ShaderNodeTree",
+          "shader_type": "OBJECT",
+          "geometry_px": {
+            "x": 2109,
+            "y": 29,
+            "width": 453,
+            "height": 1102
+          },
+          "geometry_normalized": {
+            "x": 0.82254,
+            "y": 0.02049,
+            "width": 0.17668,
+            "height": 0.7788
+          },
+          "regions": [
+            {
+              "type": "HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 2109,
+                "y": 1099,
+                "width": 453,
+                "height": 32
+              },
+              "geometry_normalized": {
+                "x": 0.82254,
+                "y": 0.77668,
+                "width": 0.17668,
+                "height": 0.02261
+              }
+            },
+            {
+              "type": "ASSET_SHELF",
+              "visible": true,
+              "geometry_px": {
+                "x": 2109,
+                "y": 29,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.82254,
+                "y": 0.02049,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "ASSET_SHELF_HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 2109,
+                "y": 29,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.82254,
+                "y": 0.02049,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "UI",
+              "visible": true,
+              "geometry_px": {
+                "x": 2212,
+                "y": 29,
+                "width": 350,
+                "height": 1070
+              },
+              "geometry_normalized": {
+                "x": 0.86271,
+                "y": 0.02049,
+                "width": 0.13651,
+                "height": 0.75618
+              }
+            },
+            {
+              "type": "TOOLS",
+              "visible": true,
+              "geometry_px": {
+                "x": 2109,
+                "y": 29,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.82254,
+                "y": 0.02049,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "WINDOW",
+              "visible": true,
+              "geometry_px": {
+                "x": 2109,
+                "y": 29,
+                "width": 453,
+                "height": 1070
+              },
+              "geometry_normalized": {
+                "x": 0.82254,
+                "y": 0.02049,
+                "width": 0.17668,
+                "height": 0.75618
+              }
+            }
+          ]
+        },
+        {
+          "type": "PROPERTIES",
+          "ui_type": "PROPERTIES",
+          "context": "MATERIAL",
+          "geometry_px": {
+            "x": 2109,
+            "y": 1134,
+            "width": 453,
+            "height": 248
+          },
+          "geometry_normalized": {
+            "x": 0.82254,
+            "y": 0.80141,
+            "width": 0.17668,
+            "height": 0.17527
+          },
+          "regions": [
+            {
+              "type": "HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 2109,
+                "y": 1350,
+                "width": 453,
+                "height": 32
+              },
+              "geometry_normalized": {
+                "x": 0.82254,
+                "y": 0.95406,
+                "width": 0.17668,
+                "height": 0.02261
+              }
+            },
+            {
+              "type": "NAVIGATION_BAR",
+              "visible": true,
+              "geometry_px": {
+                "x": 2109,
+                "y": 1134,
+                "width": 36,
+                "height": 216
+              },
+              "geometry_normalized": {
+                "x": 0.82254,
+                "y": 0.80141,
+                "width": 0.01404,
+                "height": 0.15265
+              }
+            },
+            {
+              "type": "WINDOW",
+              "visible": true,
+              "geometry_px": {
+                "x": 2145,
+                "y": 1134,
+                "width": 417,
+                "height": 216
+              },
+              "geometry_normalized": {
+                "x": 0.83658,
+                "y": 0.80141,
+                "width": 0.16264,
+                "height": 0.15265
+              }
+            }
+          ]
+        },
+        {
+          "type": "VIEW_3D",
+          "ui_type": "VIEW_3D",
+          "shading": "MATERIAL",
+          "view_perspective": "PERSP",
+          "show_region_toolbar": false,
+          "show_region_ui": true,
+          "show_asset_shelf": false,
+          "geometry_px": {
+            "x": 424,
+            "y": 29,
+            "width": 874,
+            "height": 1353
+          },
+          "geometry_normalized": {
+            "x": 0.16537,
+            "y": 0.02049,
+            "width": 0.34087,
+            "height": 0.95618
+          },
+          "regions": [
+            {
+              "type": "HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 424,
+                "y": 1350,
+                "width": 874,
+                "height": 32
+              },
+              "geometry_normalized": {
+                "x": 0.16537,
+                "y": 0.95406,
+                "width": 0.34087,
+                "height": 0.02261
+              }
+            },
+            {
+              "type": "TOOL_HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 424,
+                "y": 1318,
+                "width": 874,
+                "height": 32
+              },
+              "geometry_normalized": {
+                "x": 0.16537,
+                "y": 0.93145,
+                "width": 0.34087,
+                "height": 0.02261
+              }
+            },
+            {
+              "type": "ASSET_SHELF",
+              "visible": true,
+              "geometry_px": {
+                "x": 424,
+                "y": 29,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.16537,
+                "y": 0.02049,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "ASSET_SHELF_HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 424,
+                "y": 29,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.16537,
+                "y": 0.02049,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "TOOLS",
+              "visible": true,
+              "geometry_px": {
+                "x": 424,
+                "y": 29,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.16537,
+                "y": 0.02049,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "UI",
+              "visible": true,
+              "geometry_px": {
+                "x": 948,
+                "y": 29,
+                "width": 350,
+                "height": 1289
+              },
+              "geometry_normalized": {
+                "x": 0.36973,
+                "y": 0.02049,
+                "width": 0.13651,
+                "height": 0.91095
+              }
+            },
+            {
+              "type": "HUD",
+              "visible": true,
+              "geometry_px": {
+                "x": 424,
+                "y": 29,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.16537,
+                "y": 0.02049,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "WINDOW",
+              "visible": true,
+              "geometry_px": {
+                "x": 424,
+                "y": 29,
+                "width": 874,
+                "height": 1353
+              },
+              "geometry_normalized": {
+                "x": 0.16537,
+                "y": 0.02049,
+                "width": 0.34087,
+                "height": 0.95618
+              }
+            }
+          ]
+        },
+        {
+          "type": "FILE_BROWSER",
+          "ui_type": "ASSETS",
+          "browse_mode": null,
+          "display_type": "THUMBNAIL",
+          "asset_library_ref": null,
+          "asset_library_reference": "ALL",
+          "geometry_px": {
+            "x": 2,
+            "y": 29,
+            "width": 419,
+            "height": 1353
+          },
+          "geometry_normalized": {
+            "x": 0.00078,
+            "y": 0.02049,
+            "width": 0.16342,
+            "height": 0.95618
+          },
+          "regions": [
+            {
+              "type": "HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 2,
+                "y": 1350,
+                "width": 419,
+                "height": 32
+              },
+              "geometry_normalized": {
+                "x": 0.00078,
+                "y": 0.95406,
+                "width": 0.16342,
+                "height": 0.02261
+              }
+            },
+            {
+              "type": "TOOLS",
+              "visible": true,
+              "geometry_px": {
+                "x": 2,
+                "y": 29,
+                "width": 300,
+                "height": 1321
+              },
+              "geometry_normalized": {
+                "x": 0.00078,
+                "y": 0.02049,
+                "width": 0.117,
+                "height": 0.93357
+              }
+            },
+            {
+              "type": "UI",
+              "visible": true,
+              "geometry_px": {
+                "x": 302,
+                "y": 1349,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.11778,
+                "y": 0.95336,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "EXECUTE",
+              "visible": true,
+              "geometry_px": {
+                "x": 302,
+                "y": 29,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.11778,
+                "y": 0.02049,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "TOOL_PROPS",
+              "visible": true,
+              "geometry_px": {
+                "x": 420,
+                "y": 29,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.16381,
+                "y": 0.02049,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "WINDOW",
+              "visible": true,
+              "geometry_px": {
+                "x": 302,
+                "y": 29,
+                "width": 119,
+                "height": 1321
+              },
+              "geometry_normalized": {
+                "x": 0.11778,
+                "y": 0.02049,
+                "width": 0.04641,
+                "height": 0.93357
+              }
+            }
+          ]
+        },
+        {
+          "type": "IMAGE_EDITOR",
+          "ui_type": "IMAGE_EDITOR",
+          "ui_mode": "VIEW",
+          "display_channels": "COLOR_ALPHA",
+          "image": "Atlas_UI_Height_Probe",
+          "image_size": [
+            64,
+            64
+          ],
+          "geometry_px": {
+            "x": 1301,
+            "y": 29,
+            "width": 805,
+            "height": 1353
+          },
+          "geometry_normalized": {
+            "x": 0.50741,
+            "y": 0.02049,
+            "width": 0.31396,
+            "height": 0.95618
+          },
+          "regions": [
+            {
+              "type": "HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 1301,
+                "y": 1350,
+                "width": 805,
+                "height": 32
+              },
+              "geometry_normalized": {
+                "x": 0.50741,
+                "y": 0.95406,
+                "width": 0.31396,
+                "height": 0.02261
+              }
+            },
+            {
+              "type": "ASSET_SHELF",
+              "visible": true,
+              "geometry_px": {
+                "x": 1301,
+                "y": 29,
+                "width": 805,
+                "height": 113
+              },
+              "geometry_normalized": {
+                "x": 0.50741,
+                "y": 0.02049,
+                "width": 0.31396,
+                "height": 0.07986
+              }
+            },
+            {
+              "type": "ASSET_SHELF_HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 1301,
+                "y": 142,
+                "width": 805,
+                "height": 29
+              },
+              "geometry_normalized": {
+                "x": 0.50741,
+                "y": 0.10035,
+                "width": 0.31396,
+                "height": 0.02049
+              }
+            },
+            {
+              "type": "TOOL_HEADER",
+              "visible": true,
+              "geometry_px": {
+                "x": 1301,
+                "y": 1318,
+                "width": 805,
+                "height": 32
+              },
+              "geometry_normalized": {
+                "x": 0.50741,
+                "y": 0.93145,
+                "width": 0.31396,
+                "height": 0.02261
+              }
+            },
+            {
+              "type": "UI",
+              "visible": true,
+              "geometry_px": {
+                "x": 2105,
+                "y": 171,
+                "width": 1,
+                "height": 1
+              },
+              "geometry_normalized": {
+                "x": 0.82098,
+                "y": 0.12085,
+                "width": 0.00039,
+                "height": 0.00071
+              }
+            },
+            {
+              "type": "TOOLS",
+              "visible": true,
+              "geometry_px": {
+                "x": 1301,
+                "y": 171,
+                "width": 70,
+                "height": 1147
+              },
+              "geometry_normalized": {
+                "x": 0.50741,
+                "y": 0.12085,
+                "width": 0.0273,
+                "height": 0.8106
+              }
+            },
+            {
+              "type": "WINDOW",
+              "visible": true,
+              "geometry_px": {
+                "x": 1301,
+                "y": 29,
+                "width": 805,
+                "height": 1321
+              },
+              "geometry_normalized": {
+                "x": 0.50741,
+                "y": 0.02049,
+                "width": 0.31396,
+                "height": 0.93357
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,196 @@
+{
+  "reference": "G:\\My Drive\\\uc12d\ud398 \uc2a4\uc0f7\\\uc2a4\ud06c\ub9b0\uc0f7 2026-11-30 174525.png",
+  "candidate": "C:\\Users\\delig\\Desktop\\app dev\\ue-asset-atlas\\work\\open-painter-acceptance-latest\\ui_painting_3d2d.png",
+  "regions_spec": "C:\\Users\\delig\\Desktop\\app dev\\ue-asset-atlas\\work\\painter-ui-visual-review-20261202\\dual-view-regions-174525.json",
+  "reference_size": [
+    3823,
+    2038
+  ],
+  "candidate_size": [
+    2500,
+    1411
+  ],
+  "pixel_threshold": 24,
+  "same_state_regions": 0,
+  "region_count": 4,
+  "results_worst_first": [
+    {
+      "id": "viewport_3d",
+      "label": "3D viewport",
+      "priority": 5,
+      "same_state": false,
+      "reference_box_normalized": [
+        0.14,
+        0.04,
+        0.5,
+        0.97
+      ],
+      "candidate_box_normalized": [
+        0.41,
+        0.06,
+        0.68,
+        0.94
+      ],
+      "reference_crop_size": [
+        1377,
+        1896
+      ],
+      "candidate_crop_size": [
+        676,
+        1243
+      ],
+      "reference_crop_aspect": 0.726266,
+      "candidate_crop_aspect": 0.543846,
+      "aspect_similarity": 0.748824,
+      "normalized_area_similarity": 0.709677,
+      "pixel_metrics_interpretable": true,
+      "metrics_warning": "",
+      "valid_pixel_ratio": 0.748729,
+      "pixel_agreement_at_threshold": 0.145797,
+      "mean_max_channel_error_0_255": 47.8489,
+      "ssim_local_approx": 0.630491,
+      "checks_for_visual_review": [
+        "3D canvas occupies the center-left workspace",
+        "Only one 3D view is visible in this layout",
+        "Subject framing and background resemble the reference"
+      ],
+      "outputs": [
+        "viewport_3d_overlay.png",
+        "viewport_3d_difference.png"
+      ]
+    },
+    {
+      "id": "viewport_2d",
+      "label": "2D texture view",
+      "priority": 5,
+      "same_state": false,
+      "reference_box_normalized": [
+        0.5,
+        0.04,
+        0.86,
+        0.97
+      ],
+      "candidate_box_normalized": [
+        0.0,
+        0.06,
+        0.27,
+        0.94
+      ],
+      "reference_crop_size": [
+        1377,
+        1896
+      ],
+      "candidate_crop_size": [
+        675,
+        1243
+      ],
+      "reference_crop_aspect": 0.726266,
+      "candidate_crop_aspect": 0.543041,
+      "aspect_similarity": 0.747717,
+      "normalized_area_similarity": 0.709677,
+      "pixel_metrics_interpretable": true,
+      "metrics_warning": "",
+      "valid_pixel_ratio": 0.748003,
+      "pixel_agreement_at_threshold": 0.410926,
+      "mean_max_channel_error_0_255": 45.32,
+      "ssim_local_approx": 0.503342,
+      "checks_for_visual_review": [
+        "2D texture canvas is adjacent to the 3D view",
+        "Canvas uses the selected material texture and useful zoom"
+      ],
+      "outputs": [
+        "viewport_2d_overlay.png",
+        "viewport_2d_difference.png"
+      ]
+    },
+    {
+      "id": "asset_shelf",
+      "label": "Asset shelf",
+      "priority": 5,
+      "same_state": false,
+      "reference_box_normalized": [
+        0.0,
+        0.02,
+        0.14,
+        0.98
+      ],
+      "candidate_box_normalized": [
+        0.0,
+        0.8,
+        0.82,
+        0.94
+      ],
+      "reference_crop_size": [
+        536,
+        1958
+      ],
+      "candidate_crop_size": [
+        2050,
+        199
+      ],
+      "reference_crop_aspect": 0.273749,
+      "candidate_crop_aspect": 10.301508,
+      "aspect_similarity": 0.026574,
+      "normalized_area_similarity": 0.854167,
+      "pixel_metrics_interpretable": false,
+      "metrics_warning": "Crop shapes differ substantially; use the crop geometry and overlay, not pixel scores.",
+      "valid_pixel_ratio": 0.026558,
+      "pixel_agreement_at_threshold": 0.4375,
+      "mean_max_channel_error_0_255": 53.1951,
+      "ssim_local_approx": 0.117099,
+      "checks_for_visual_review": [
+        "Reference shelf is a tall left dock; candidate shelf is a horizontal bottom strip",
+        "Asset thumbnails remain readable at comparable scale"
+      ],
+      "outputs": [
+        "asset_shelf_overlay.png",
+        "asset_shelf_difference.png"
+      ]
+    },
+    {
+      "id": "texture_set_and_layers",
+      "label": "Texture set and layers dock",
+      "priority": 5,
+      "same_state": false,
+      "reference_box_normalized": [
+        0.86,
+        0.02,
+        0.99,
+        0.76
+      ],
+      "candidate_box_normalized": [
+        0.68,
+        0.08,
+        0.82,
+        0.8
+      ],
+      "reference_crop_size": [
+        498,
+        1509
+      ],
+      "candidate_crop_size": [
+        350,
+        1017
+      ],
+      "reference_crop_aspect": 0.33002,
+      "candidate_crop_aspect": 0.344149,
+      "aspect_similarity": 0.958943,
+      "normalized_area_similarity": 0.954365,
+      "pixel_metrics_interpretable": true,
+      "metrics_warning": "",
+      "valid_pixel_ratio": 0.958913,
+      "pixel_agreement_at_threshold": 0.611571,
+      "mean_max_channel_error_0_255": 41.3028,
+      "ssim_local_approx": 0.537069,
+      "checks_for_visual_review": [
+        "Texture set list and layer stack share the right-side dock",
+        "No unrelated default Properties editor displaces the Painter panels"
+      ],
+      "outputs": [
+        "texture_set_and_layers_overlay.png",
+        "texture_set_and_layers_difference.png"
+      ]
+    }
+  ],
+  "interpretation": "Region scores are diagnostic. SSIM is a local Gaussian approximation; neither metric establishes semantic or functional equivalence."
+}

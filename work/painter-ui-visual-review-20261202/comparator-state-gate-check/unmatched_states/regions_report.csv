@@ -1,0 +1,7 @@
+﻿id,label,priority,same_state,comparison_status,pixel_metrics_interpretable,aspect_similarity,normalized_area_similarity,pixel_agreement_at_threshold,ssim_local_approx,mean_max_channel_error_0_255,valid_pixel_ratio,outputs
+viewport_3d,3D model viewport,5,False,unconfirmed_state,False,0.867845,0.910608,0.210456,0.616902,47.721,0.867487,"[""viewport_3d_overlay.png"", ""viewport_3d_difference.png""]"
+texture_2d,2D texture canvas,5,False,unconfirmed_state,False,0.805975,0.845746,0.35956,0.645548,67.4097,0.805839,"[""texture_2d_overlay.png"", ""texture_2d_difference.png""]"
+right_dock,"Texture set, layers and paint properties dock",5,False,unconfirmed_state,False,0.816274,0.883325,0.456415,0.626098,33.0938,0.816139,"[""right_dock_overlay.png"", ""right_dock_difference.png""]"
+assets_browser,Left asset browser and brush controls,5,False,unconfirmed_state,False,0.86209,0.932788,0.576169,0.486429,42.5217,0.862104,"[""assets_browser_overlay.png"", ""assets_browser_difference.png""]"
+bottom_timeline,Bottom timeline footprint,4,False,unconfirmed_state,False,0.324599,0.545886,0.76155,0.404695,23.8633,0.324614,"[""bottom_timeline_overlay.png"", ""bottom_timeline_difference.png""]"
+top_brush_bar,Top brush and map controls,3,False,unconfirmed_state,False,0.82798,0.886894,0.635824,0.470088,28.5312,0.828,"[""top_brush_bar_overlay.png"", ""top_brush_bar_difference.png""]"

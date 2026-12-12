@@ -1,0 +1,5 @@
+﻿id,label,priority,same_state,pixel_metrics_interpretable,aspect_similarity,normalized_area_similarity,pixel_agreement_at_threshold,ssim_local_approx,mean_max_channel_error_0_255,valid_pixel_ratio,outputs
+viewport_3d,3D viewport,5,False,True,0.748824,0.709677,0.145797,0.630491,47.8489,0.748729,"[""viewport_3d_overlay.png"", ""viewport_3d_difference.png""]"
+viewport_2d,2D texture view,5,False,True,0.747717,0.709677,0.410926,0.503342,45.32,0.748003,"[""viewport_2d_overlay.png"", ""viewport_2d_difference.png""]"
+asset_shelf,Asset shelf,5,False,False,0.026574,0.854167,0.4375,0.117099,53.1951,0.026558,"[""asset_shelf_overlay.png"", ""asset_shelf_difference.png""]"
+texture_set_and_layers,Texture set and layers dock,5,False,True,0.958943,0.954365,0.611571,0.537069,41.3028,0.958913,"[""texture_set_and_layers_overlay.png"", ""texture_set_and_layers_difference.png""]"
