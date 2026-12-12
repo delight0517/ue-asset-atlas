@@ -247,25 +247,31 @@ def _send_live_link_request(payload_dict: dict, timeout: float = 15.0) -> tuple[
         return False, {"ok": False, "error": f"Live Link error: {exc}"}
 
 
-def _extract_prefix(stem: str) -> str:
+def _channel_match(stem: str) -> tuple[str, int] | None:
+    """(channel, start) of the right-most channel token, so 'Metal_Frame_Roughness' is roughness."""
     lower = stem.lower()
-    for keywords in CHANNEL_KEYWORDS.values():
-        for kw in sorted(keywords, key=len, reverse=True):
-            for sep in ("_", "-", "."):
-                token = sep + kw
-                idx = lower.rfind(token)
-                if idx > 0:
-                    return stem[:idx]
-    return ""
+    best = None  # (end, length, channel, start)
+    for channel, keywords in CHANNEL_KEYWORDS.items():
+        for kw in keywords:
+            for m in re.finditer(rf"(?:^|[_\-.]){re.escape(kw)}(?=[_\-.]|$)", lower):
+                found = (m.end(), m.end() - m.start(), channel, m.start())
+                if best is None or found[:2] > best[:2]:
+                    best = found
+    return (best[2], best[3]) if best else None
+
+
+def _extract_prefix(stem: str) -> str:
+    found = _channel_match(stem)
+    return stem[: found[1]] if found else ""
 
 
 def _classify_channel(stem: str) -> str | None:
-    lower = stem.lower()
-    for channel, keywords in CHANNEL_KEYWORDS.items():
-        for kw in sorted(keywords, key=len, reverse=True):
-            if re.search(rf"(^|[_\-.]){re.escape(kw)}([_\-.]|$)", lower):
-                return channel
-    return None
+    found = _channel_match(stem)
+    return found[0] if found else None
+
+
+def _set_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
 
 
 def _detect_udim(objs) -> bool:
@@ -299,8 +305,9 @@ def _find_companion_high_poly(low_objs: list) -> list:
     return highs
 
 
-def _export_open_painter_baked_maps(low_objs: list, out_dir: str) -> dict[str, str]:
-    exported: dict[str, str] = {}
+def _export_open_painter_baked_maps(low_objs: list, out_dir: str) -> dict[str, dict[str, str]]:
+    """{material / Texture Set name: {map kind: png path}}"""
+    exported: dict[str, dict[str, str]] = {}
     scene = getattr(bpy.context, "scene", None)
     project = getattr(scene, "open_painter", None) if scene else None
     if project is None:
@@ -327,7 +334,8 @@ def _export_open_painter_baked_maps(low_objs: list, out_dir: str) -> dict[str, s
                 img.file_format = "PNG"
                 img.save()
                 if os.path.isfile(out_path):
-                    exported[kind] = out_path
+                    set_name = getattr(getattr(ts, "material", None), "name", "") or ts.name
+                    exported.setdefault(set_name, {})[kind] = out_path
             except Exception:
                 pass
             finally:
@@ -389,7 +397,34 @@ def _load_image_node(nodes, path: str, colorspace: str, location: tuple[int, int
     return tex
 
 
-def _apply_pbr_to_material(mat, maps: dict[str, str], normal_format: str = "OpenGL", is_udim: bool = False) -> str:
+GLTF_GROUP_NAME = "glTF Material Output"
+
+
+def _gltf_output_group():
+    """The node group Blender's glTF exporter reads ambient occlusion from."""
+    group = bpy.data.node_groups.get(GLTF_GROUP_NAME)
+    if group is None:
+        group = bpy.data.node_groups.new(GLTF_GROUP_NAME, "ShaderNodeTree")
+        group.interface.new_socket(name="Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
+    return group
+
+
+def _apply_pbr_to_material(
+    mat,
+    maps: dict[str, str],
+    normal_format: str = "OpenGL",
+    is_udim: bool = False,
+    include_height: bool = True,
+    for_gltf: bool = False,
+) -> str:
+    """Wire the maps onto a Principled BSDF.
+
+    ``for_gltf`` builds the plain layout the glTF exporter understands: AO goes to the
+    glTF occlusion input instead of being multiplied in, and there is no bump chain.
+    """
+    mat["atlas_pbr_maps"] = json.dumps(
+        {"maps": maps, "normal_format": normal_format, "udim": is_udim, "include_height": include_height}
+    )
     mat.use_nodes = True
     nt = mat.node_tree
     nodes = nt.nodes
@@ -410,7 +445,14 @@ def _apply_pbr_to_material(mat, maps: dict[str, str], normal_format: str = "Open
 
     if "ao" in maps and os.path.isfile(maps["ao"]):
         tex_ao = _load_image_node(nodes, maps["ao"], "Non-Color", (-520, 620), is_udim=is_udim)
-        if base_socket is not None:
+        if for_gltf:
+            occlusion = nodes.new("ShaderNodeGroup")
+            occlusion.node_tree = _gltf_output_group()
+            occlusion.location = (180, 420)
+            links.new(tex_ao.outputs["Color"], occlusion.inputs["Occlusion"])
+            if base_socket is not None:
+                links.new(base_socket, bsdf.inputs["Base Color"])
+        elif base_socket is not None:
             mix = nodes.new("ShaderNodeMix")
             mix.data_type = "RGBA"
             mix.blend_type = "MULTIPLY"
@@ -456,7 +498,8 @@ def _apply_pbr_to_material(mat, maps: dict[str, str], normal_format: str = "Open
             links.new(tex_n.outputs["Color"], nrm_map.inputs["Color"])
         normal_out_socket = nrm_map.outputs["Normal"]
 
-    if "height" in maps and os.path.isfile(maps["height"]):
+    use_bump = not for_gltf and (include_height or normal_out_socket is None)
+    if use_bump and "height" in maps and os.path.isfile(maps["height"]):
         tex_h = _load_image_node(nodes, maps["height"], "Non-Color", (-520, -740), is_udim=is_udim)
         bump = nodes.new("ShaderNodeBump")
         bump.location = (-20, -600)
@@ -584,7 +627,7 @@ def _sync_to_open_painter(
 
 def _resolve_slot_material(obj, ts_name: str, slot_fallback: int):
     for idx, mat in enumerate(obj.data.materials):
-        if mat is not None and (mat.name == ts_name or mat.name.lower() == ts_name.lower()):
+        if mat is not None and _set_key(mat.name) == _set_key(ts_name):
             return idx, mat
     if 0 <= slot_fallback < len(obj.data.materials) and obj.data.materials[slot_fallback] is not None and len(obj.data.materials) == 1:
         return slot_fallback, obj.data.materials[slot_fallback]
@@ -603,17 +646,27 @@ def _apply_roundtrip_manifest_to_object(obj, manifest_path: str) -> tuple[list[s
     if spp_path:
         obj["sp_project_path"] = spp_path
 
+    include_height = not manifest.get("normal_includes_height", False)
+
     applied_mats: list[str] = []
     total_maps = 0
-    for idx, ts_entry in enumerate(manifest.get("texture_sets", ())):
+    slot_keys = {_set_key(m.name) for m in obj.data.materials if m is not None}
+    texture_sets = list(manifest.get("texture_sets", ()))
+    # When the object already owns some of the sets, the others belong to other objects.
+    any_match = any(_set_key(e.get("name", "")) in slot_keys for e in texture_sets)
+    for idx, ts_entry in enumerate(texture_sets):
         ts_name = ts_entry.get("name") or f"{obj.name}_Set{idx}"
         channels = ts_entry.get("channels", {}) or {}
         mesh_maps = ts_entry.get("mesh_maps", {}) or {}
         if not channels and not mesh_maps:
             continue
+        if any_match and _set_key(ts_name) not in slot_keys:
+            continue
         _slot_idx, mat = _resolve_slot_material(obj, ts_name, idx)
         if channels:
-            _apply_pbr_to_material(mat, channels, normal_format=normal_format, is_udim=is_udim)
+            _apply_pbr_to_material(
+                mat, channels, normal_format=normal_format, is_udim=is_udim, include_height=include_height
+            )
         _sync_to_open_painter(
             obj,
             mat,
@@ -633,6 +686,30 @@ def _import_painter_object_into_scene(
     base_name: str,
     manifest_path: str = "",
 ) -> tuple[bool, str]:
+    if not manifest_path and tex_dir:
+        candidate = os.path.join(tex_dir, "sp_roundtrip_manifest.json")
+        if os.path.isfile(candidate):
+            manifest_path = candidate
+
+    # Objects already in this scene that own one of the Texture Sets get the maps directly,
+    # so a second round trip never adds a duplicate copy of the mesh.
+    existing = []
+    if manifest_path and os.path.isfile(manifest_path):
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            set_keys = {_set_key(e.get("name", "")) for e in json.load(f).get("texture_sets", ())}
+        existing = [
+            o for o in bpy.context.scene.objects
+            if o.type == "MESH"
+            and not o.name.lower().endswith("_high")
+            and any(m is not None and _set_key(m.name) in set_keys for m in o.data.materials)
+        ]
+    if existing:
+        summary = []
+        for obj in existing:
+            mats, total = _apply_roundtrip_manifest_to_object(obj, manifest_path)
+            summary.append(f"{obj.name}:{len(mats)}mat/{total}map")
+        return True, f"Updated existing object(s) ({', '.join(summary)})"
+
     before_objs = set(bpy.data.objects.keys())
     if mesh_path and os.path.isfile(mesh_path):
         ext = os.path.splitext(mesh_path)[1].lower()
@@ -653,11 +730,6 @@ def _import_painter_object_into_scene(
 
     if not new_objs:
         return False, "No mesh object imported or matched in Blender scene"
-
-    if not manifest_path and tex_dir:
-        candidate = os.path.join(tex_dir, "sp_roundtrip_manifest.json")
-        if os.path.isfile(candidate):
-            manifest_path = candidate
 
     if manifest_path and os.path.isfile(manifest_path):
         summary = []
@@ -881,7 +953,8 @@ class EXPORT_OT_substance_painter(Operator):
 
         use_udim = _detect_udim(selected_meshes)
         baked_maps_dir = os.path.join(export_dir, "baked_maps", base_name)
-        baked_maps = _export_open_painter_baked_maps(selected_meshes, baked_maps_dir)
+        baked_maps_by_set = _export_open_painter_baked_maps(selected_meshes, baked_maps_dir)
+        baked_maps = {kind: path for maps in baked_maps_by_set.values() for kind, path in maps.items()}
         material_slots = [
             mat.name for obj in selected_meshes for mat in obj.data.materials if mat is not None
         ]
@@ -896,6 +969,7 @@ class EXPORT_OT_substance_painter(Operator):
             "resolution": 2048,
             "material_slots": material_slots,
             "baked_maps": baked_maps,
+            "baked_maps_by_set": baked_maps_by_set,
             "blend_file": bpy.data.filepath,
             "blender_exe": bpy.app.binary_path,
         }
@@ -923,6 +997,7 @@ class EXPORT_OT_substance_painter(Operator):
                     "normal_format": "OpenGL",
                     "resolution": 2048,
                     "baked_maps": baked_maps,
+                    "baked_maps_by_set": baked_maps_by_set,
                     "mode": live_link_mode,
                 },
                 timeout=3.0,
@@ -956,6 +1031,119 @@ class EXPORT_OT_substance_painter(Operator):
             return {"CANCELLED"}
 
         self.report({"INFO"}, f"'{fbx_path}' 저장 후 Substance 3D Painter를 실행했습니다.")
+        return {"FINISHED"}
+
+
+def _opengl_normal_copy(path: str) -> str:
+    """Write a green-flipped copy of a DirectX normal map next to the original."""
+    import numpy as np
+
+    out_path = os.path.splitext(path)[0] + "_toGL.png"
+    source = bpy.data.images.load(path, check_existing=False)
+    try:
+        source.colorspace_settings.name = "Non-Color"
+        width, height = source.size
+        pixels = np.empty(width * height * 4, dtype=np.float32)
+        source.pixels.foreach_get(pixels)
+        pixels[1::4] = 1.0 - pixels[1::4]
+        flipped = bpy.data.images.new("atlas_normal_gl", width, height, alpha=True)
+        try:
+            flipped.colorspace_settings.name = "Non-Color"
+            flipped.pixels.foreach_set(pixels)
+            flipped.filepath_raw = out_path
+            flipped.file_format = "PNG"
+            flipped.save()
+        finally:
+            bpy.data.images.remove(flipped)
+    finally:
+        bpy.data.images.remove(source)
+    return out_path
+
+
+def export_unreal_glb(filepath: str, objects: list) -> list[str]:
+    """Export objects as one GLB for Unreal's built-in importer. Returns rebuilt material names.
+
+    Materials wired by this add-on are swapped for a glTF-friendly twin during the export
+    and restored afterwards, so the .blend is left as it was.
+    """
+    slots = [s for o in objects for s in o.material_slots if s.material is not None]
+    originals = {s.material for s in slots if s.material.get("atlas_pbr_maps")}
+    swapped = []  # (slot, original)
+    twins = []  # (twin, original, original name)
+    try:
+        for original in originals:
+            info = json.loads(original["atlas_pbr_maps"])
+            if info.get("udim"):
+                raise ValueError(f"'{original.name}' uses UDIM tiles, which glTF cannot carry")
+            maps = dict(info["maps"])
+            normal_format = str(info.get("normal_format", "OpenGL"))
+            if normal_format.lower() == "directx" and os.path.isfile(maps.get("normal", "")):
+                maps["normal"] = _opengl_normal_copy(maps["normal"])
+            name = original.name
+            original.name = name[:55] + "~atlas"
+            twin = bpy.data.materials.new(name)
+            twins.append((twin, original, name))
+            _apply_pbr_to_material(twin, maps, for_gltf=True)
+            twin.use_backface_culling = original.use_backface_culling
+            for slot in slots:
+                if slot.material == original:
+                    slot.material = twin
+                    swapped.append((slot, original))
+
+        previous = list(bpy.context.selected_objects)
+        active = bpy.context.view_layer.objects.active
+        try:
+            for obj in previous:
+                obj.select_set(False)
+            for obj in objects:
+                obj.select_set(True)
+            bpy.context.view_layer.objects.active = objects[0]
+            bpy.ops.export_scene.gltf(
+                filepath=filepath, export_format="GLB", use_selection=True, export_apply=True, export_yup=True
+            )
+        finally:
+            for obj in objects:
+                obj.select_set(False)
+            for obj in previous:
+                obj.select_set(True)
+            bpy.context.view_layer.objects.active = active
+    finally:
+        for slot, original in swapped:
+            slot.material = original
+        for twin, original, name in twins:
+            bpy.data.materials.remove(twin)
+            original.name = name
+    return sorted(name for _twin, _original, name in twins)
+
+
+class EXPORT_OT_atlas_unreal_glb(Operator):
+    """Export selected mesh(es) as a GLB with PBR textures; Unreal builds the materials on import"""
+
+    bl_idname = "export_scene.atlas_unreal_glb"
+    bl_label = "Unreal Engine (.glb, materials included)"
+    bl_options = {"REGISTER"}
+
+    export_dir_override: StringProperty(name="Export Directory Override", default="", options={"SKIP_SAVE"})
+
+    def execute(self, context):
+        meshes = [obj for obj in context.selected_objects if obj.type == "MESH"]
+        if not meshes:
+            self.report({"ERROR"}, "No mesh object selected. Select at least one mesh object first.")
+            return {"CANCELLED"}
+        active = context.active_object if context.active_object in meshes else meshes[0]
+        try:
+            folder = os.path.join(_bridge_dir(self.export_dir_override), "unreal")
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, f"{_sanitize_filename(active.name)}.glb")
+            rebuilt = export_unreal_glb(path, meshes)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.report({"ERROR"}, f"Unreal export failed: {exc}")
+            return {"CANCELLED"}
+        context.window_manager.clipboard = path
+        self.report(
+            {"INFO"},
+            f"'{path}' 저장 ({len(rebuilt)} Painter 재질). 경로를 복사했습니다. Unreal 콘텐츠 브라우저에 끌어다 놓으세요.",
+        )
         return {"FINISHED"}
 
 
@@ -1409,6 +1597,8 @@ class VIEW3D_PT_substance_painter_bridge(bpy.types.Panel):
 
         col.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import PBR / .spp", icon="FILE_IMAGE")
         col.separator()
+        col.operator(EXPORT_OT_atlas_unreal_glb.bl_idname, text="Send to Unreal (.glb)", icon="EXPORT")
+        col.separator()
         r3 = col.row(align=True)
         r3.operator(PAINT_OT_open_painter_layers_window.bl_idname, text="Painter 레이어 창 (Alt+L)", icon="RENDERLAYERS")
         r4 = col.row(align=True)
@@ -1437,6 +1627,7 @@ class VIEW3D_PT_substance_painter_help(bpy.types.Panel):
 
 def menu_func_export(self, context):
     self.layout.operator(EXPORT_OT_substance_painter.bl_idname, text="Substance 3D Painter (.fbx)")
+    self.layout.operator(EXPORT_OT_atlas_unreal_glb.bl_idname)
 
 
 def menu_func_import(self, context):
@@ -1454,6 +1645,7 @@ def menu_func_context(self, context):
 classes = (
     SUBSTANCE_PAINTER_AddonPreferences,
     EXPORT_OT_substance_painter,
+    EXPORT_OT_atlas_unreal_glb,
     IMPORT_OT_substance_painter_textures,
     IMPORT_OT_substance_painter_live_pull,
     PAINT_OT_fill_selected_faces_mask,
