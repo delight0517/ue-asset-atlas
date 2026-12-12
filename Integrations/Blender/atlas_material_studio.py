@@ -1186,6 +1186,11 @@ class AMS_PT_root(_Panel, bpy.types.Panel):
             row.menu("AMS_MT_mixed", text="", icon="ADD")
             if is_mix(obj.active_material):
                 layout.prop(obj.active_material, "name", text="믹스 이름")
+            elif len(obj.material_slots) > 1 and _painter_layers() is not None:
+                layout.label(text="슬롯은 면별 재질이라 서로 겹치지 않습니다", icon="INFO")
+                layout.operator(
+                    "ams.convert_material_slots", text="슬롯을 겹치는 레이어로 변환",
+                    icon="NODE_MATERIAL")
         if "painter_screen" in dir(bpy.ops.ams):
             row = layout.row()
             row.scale_y = 1.4
