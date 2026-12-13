@@ -6,7 +6,7 @@
 
 1. **Blender → Painter**: 메시 선택 → `Seam & Painter` 패널의 **Send to Painter**.
    재질 슬롯 이름이 Painter의 Texture Set 이름이 되고, Open Painter에서 베이크한 맵은 각 Set의 Mesh map 칸에 배정됩니다.
-2. **Painter → Blender**: Painter `File > Export to Blender` 또는 Blender의 **Pull from Painter**.
+2. **Painter → Blender**: `.spp`를 Blender 3D 뷰포트로 끌어 놓으면 연결된 원본 메시 FBX와 export manifest의 PBR 및 베이크 맵을 씬에 가져옵니다. 선택된 메시가 필요하지 않습니다. FBX 안에 여러 메시가 있으면 함께 들어옵니다. Painter 플러그인이 준비되지 않았으면 Blender가 Painter 응답을 기다립니다. 다른 프로젝트가 열려 있으면 잘못 내보내지 않고 거부합니다. Painter `File > Export to Blender` 또는 Blender의 **Pull from Painter**는 기존 선택 메시 갱신 경로입니다.
    원래 오브젝트의 같은 이름 슬롯에 BaseColor/Normal/Roughness/Metallic/AO/Height/Opacity/Emissive가 연결됩니다.
    BaseColor와 Emissive는 sRGB, 나머지는 Non-Color이고 노멀은 항상 OpenGL입니다.
 3. **Blender → Unreal**: **Send to Unreal (.glb)** → 생긴 `Documents\AtlasPainterBridge\unreal\<이름>.glb`를
@@ -18,6 +18,37 @@
 
 같은 폴더에 다시 가져오면 자산이 늘지 않고 갱신됩니다.
 
+## 전송 전 확인
+
+**Send to Painter**는 아래가 있으면 무엇이 문제인지 보여 주고 묻습니다.
+
+- 적용 안 된 스케일·회전, 음수 스케일(`_high` 짝 포함)
+- Open Painter Texture Set 또는 `_high` 짝이 있는데 베이크 맵이 없음
+
+| 선택 | 동작 |
+|---|---|
+| 적용/베이크 후 전송 | 트랜스폼은 **임시 복사본**에만 적용. 베이크는 Atlas 1-Click 베이크(Game Ready, 2048)로 원본 .blend에 맵을 추가하고, Open Painter가 바꿔 끼운 재질 슬롯은 되돌림. 베이크를 못 끝내면 보내지 않음 |
+| 그대로 전송 | 지금 상태 그대로 |
+| 취소 | 아무것도 보내지 않음 |
+
+스크립트의 `EXEC_DEFAULT` 호출은 묻지 않고 예전처럼 보냅니다.
+
+## Painter의 geometry mask에서 재질 영역 고르기
+
+Painter의 geometry mask는 **지금 선택한 Texture Set 안의 메시 이름(또는 UV 타일)** 만 고릅니다.
+재질마다 Texture Set을 만들면, mask를 켰을 때 다른 재질의 면은 반투명해지고 선택할 수 없습니다. 고장이 아닙니다.
+
+재질이 2개 이상이면 전송 창의 **재질 구성**에서 고릅니다.
+
+- **Texture Set 1개, 재질은 파트**(처음 기본값): Texture Set 이름은 오브젝트 이름, 메시 이름은 재질 이름.
+  geometry mask 목록에서 재질 영역을 고를 수 있습니다. 돌아올 때는 교환 폴더의 `atlas_send_state.json`을 보고
+  같은 맵을 원래 재질 슬롯 전부에 연결합니다.
+- **재질마다 Texture Set**: 예전 방식. Texture Set 목록에서 재질을 고릅니다.
+
+"파트" 구성은 재질끼리 UV가 겹치지 않아야 하고 UDIM에는 쓰지 않습니다. 베이크 맵이 재질마다 다르면
+합친 Set에는 넣지 않으니 Painter에서 Bake 합니다. 이미 칠한 `.spp`를 새로고침할 때 구성을 바꾸면
+Texture Set 이름이 달라져 칠한 내용이 따라오지 않습니다.
+
 ## 구간별 상태
 
 | 구간 | 이전 | 지금 | 확인 방법 |
@@ -28,6 +59,8 @@
 
 ## 검증
 
+`.spp` 자동 소환 경로는 synthetic SPP/manifest/FBX로 확인합니다. 실제 Painter 설치본과 사용자의 실제 `.spp`를 드롭한 end-to-end 검증은 별도입니다.
+
 ```powershell
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python-exit-code 1 --python Tools\painter_parity\verify_texture_bridge.py -- <작업 폴더>
 ```
@@ -37,6 +70,10 @@
 두 번째 가져오기 뒤에도 자산 수는 11개로 같았습니다.
 
 Painter 단계는 이 검증에서 플러그인의 파일 이름 규칙으로 만든 가짜 맵이 대신합니다.
+
+전송 전 확인과 "파트" 구성은 `Tools\painter_parity\verify_send_preflight.py`(인자 동일)로 확인합니다.
+2026-12-12: Blender 5.3 헤드리스 통과. 설치된 Open Painter + Atlas 베이커로 "베이크 후 전송"도 1회 확인했습니다.
+**Painter에서 파트가 geometry mask 목록에 나오는지, 전송 창의 실제 화면은 확인하지 않았습니다.**
 
 ## 한계
 

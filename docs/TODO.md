@@ -159,3 +159,10 @@
 - **QA:** Node suite 19/19 passed; Python web export/sync suite 19/19 passed; JS syntax checks passed; `git diff --check` passed. Existing loopback server PID 43392 responded HTTP 200 for `/portfolio/` and the preview module. Current public manifest contains zero assets, so real asset grouping/rendering and visual appearance could not be observed; no browser was raised or controlled. Browser HMR confirmation is not available from background server response alone.
 - **Storage:** read-only before/after inventory completed; preserve Binaries (190 MB), Intermediate (16 MB), Content (37 MB), and work (9.9 MB); no cleanup performed.
 - **Next:** populate project IDs in the local portfolio selection for the approved public derivatives; then do a hidden runtime interaction/render check with synthetic GLBs when a headless browser is available. The existing Unreal panel readability/visual QA and missing original reference remain separate open work.
+
+
+## Incident — SPP drop did not summon baked FBX (2026-12-13)
+- Symptom: dropping .spp did nothing useful unless a Blender mesh was selected; the importer only applied maps to that object.
+- Cause: the FileHandler required an active mesh, and the .spp branch never called the existing FBX import helper. Painter also exported its current project without confirming it matched the requested SPP.
+- Change: allow viewport drops without a selected mesh; resolve an exact SPP manifest and import its linked source mesh with all available channels/maps. If export is needed, wait asynchronously for Painter. Refuse exports from a mismatched open project.
+- Check: Python syntax passed; Blender 5.3 headless `verify_send_preflight.py` passed, including synthetic SPP → linked FBX + map manifest with no selected mesh, exact project-match checks, mismatch rejection, and drop polling. The actual installed Blender 5.3 add-on also passed a synthetic FBX/manifest summon probe and rejected a same-name SPP from another directory. Painter is not running, so the live socket/real saved SPP round trip remains unverified; changes are installed on disk but not yet loaded by a live app process.

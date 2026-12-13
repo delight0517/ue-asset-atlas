@@ -1,7 +1,7 @@
 """Substance 3D Painter Live Link Plugin for Lossless Blender Round-Trip (MIT License).
 
 Features:
-1) Listens on 127.0.0.1:49876 for:
+1) Listens on 127.0.0.1:29876 for:
    - `open_or_reload`: loads/reloads mesh with OpenGL/UDIM/resolution project settings,
      optionally imports pre-baked mesh maps from Blender/Atlas, and records high-poly metadata.
    - `export_to_blender`: exports all Texture Sets (full PBR channels + baked mesh maps +
@@ -34,7 +34,7 @@ except ImportError:
 
 
 HOST = "127.0.0.1"
-PORT = 49876
+PORT = 29876
 BLENDER_RECEIVER_PORT = 49877
 DEFAULT_BRIDGE_DIR = os.path.join(os.path.expanduser("~"), "Documents", "AtlasPainterBridge")
 BRIDGE_CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".atlas_painter_bridge.json")
@@ -419,6 +419,15 @@ def _create_painter_project(mesh_path: str, use_udim: bool, normal_format: str, 
         sp_project.create(mesh_file_path=mesh_path)
 
 
+def _canonical_project_path(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        return os.path.normcase(os.path.realpath(os.path.abspath(os.path.expanduser(str(value)))))
+    except (OSError, TypeError, ValueError):
+        return ""
+
+
 def _process_queue():
     while not _request_queue.empty():
         try:
@@ -436,8 +445,24 @@ def _process_queue():
             if action == "export_to_blender":
                 export_dir = data.get("export_dir", "")
                 spp_path = data.get("spp_path", "")
-                if spp_path and os.path.isfile(spp_path) and not sp_project.is_open():
-                    sp_project.open(spp_path)
+                if spp_path:
+                    if not os.path.isfile(spp_path):
+                        result_box.update({"ok": False, "error": f".spp not found: {spp_path}"})
+                        done_event.set()
+                        continue
+                    if not sp_project.is_open():
+                        sp_project.open(spp_path)
+                    active_spp = sp_project.file_path() if sp_project.is_open() else ""
+                    if _canonical_project_path(active_spp) != _canonical_project_path(spp_path):
+                        result_box.update({
+                            "ok": False,
+                            "error": (
+                                "Painter project mismatch: refusing to export the currently open project. "
+                                f"Requested '{spp_path}', open project '{active_spp or '(none)'}'."
+                            ),
+                        })
+                        done_event.set()
+                        continue
                 result_box.update(_export_active_project_textures(export_dir))
             elif action == "open_spp":
                 spp_path = data.get("spp_path", "")
