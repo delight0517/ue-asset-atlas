@@ -239,9 +239,19 @@ def _addon_prefs():
     return addon.preferences if addon else None
 
 
+def _bridge_settings(context=None):
+    """Return AddonPreferences when enabled persistently, else WindowManager fallback settings."""
+    prefs = _addon_prefs()
+    if prefs is not None:
+        return prefs
+    ctx = context or getattr(bpy, "context", None)
+    wm = getattr(ctx, "window_manager", None) if ctx else None
+    return getattr(wm, "atlas_bridge_settings", None) if wm else None
+
+
 def _bridge_dir(override: str = "") -> str:
     """Absolute exchange folder; also records it for the Painter-side plugin."""
-    prefs = _addon_prefs()
+    prefs = _bridge_settings()
     folder = override or (prefs.export_dir if prefs else "")
     folder = os.path.normpath(bpy.path.abspath(folder)) if folder else DEFAULT_EXPORT_DIR
     os.makedirs(folder, exist_ok=True)
@@ -1422,7 +1432,7 @@ def _import_painter_object_into_scene(
         if os.path.isfile(candidate):
             manifest_path = candidate
 
-    prefs = _addon_prefs()
+    prefs = _bridge_settings()
     replace_mode = prefs.replace_selected_on_import if prefs else True
     session_meta = _read_session_for_manifest(manifest_path, tex_dir)
 
@@ -1742,7 +1752,7 @@ def _inspect_exchange_artifacts(export_dir: str, active_name: str = "") -> dict:
 
 
 def _collect_atlas_bridge_state(context, probe_painter: bool = True) -> dict:
-    prefs = _addon_prefs()
+    prefs = _bridge_settings(context)
     export_dir = _bridge_dir()
     scene = getattr(context, "scene", None) if context else None
     raw_targets = _selected_targets_raw(context)
@@ -1858,14 +1868,14 @@ def _collect_atlas_bridge_state(context, probe_painter: bool = True) -> dict:
     current_view_channel = str(getattr(scene, "substance_view_mode", "MATERIAL")) if has_sp_mode else "MATERIAL"
     total_affected = max(len(expanded_meshes), len(instances_out))
 
-    # 5-stage pipeline visualization states
+    # 5-stage pipeline visualization states (concise copy so cards never truncate)
     if not source_meshes:
         stages = [
-            {"id": "selection", "title": "1. 씬 · 인스턴스", "status": "idle", "summary": "선택 없음", "detail": "뷰포트에서 메시 또는 컬렉션 인스턴스를 선택하세요"},
-            {"id": "origin", "title": "2. 원점 · 트랜스폼", "status": "idle", "summary": "대기", "detail": "원점(0,0,0) 정렬 준비"},
-            {"id": "painter", "title": "3. 베이크 · 섭페", "status": "ready" if painter_alive else "idle", "summary": "Painter 연결됨" if painter_alive else "대기", "detail": "Live Link :29876"},
-            {"id": "replace", "title": "4. 제자리 교체", "status": "ready" if exchange["sp_manifest_path"] else "idle", "summary": "매니페스트 있음" if exchange["sp_manifest_path"] else "대기", "detail": "Alt+D / 컬렉션 유지"},
-            {"id": "unreal", "title": "5. 언리얼 GLB", "status": "ready" if exchange["unreal_glb"]["exists"] else "idle", "summary": "GLB 준비됨" if exchange["unreal_glb"]["exists"] else "대기", "detail": "PBR 자동 연결"},
+            {"id": "selection", "short_title": "1. Mesh", "title": "1. 씬 · UV", "status": "idle", "badge": "NONE", "summary": "선택 없음", "detail": "뷰포트에서 메시 선택"},
+            {"id": "origin", "short_title": "2. Origin", "title": "2. 원점 · 변환", "status": "idle", "badge": "(0,0,0)" if (prefs and prefs.export_at_origin) else "WORLD", "summary": "원점 정렬 대기", "detail": "씬 배치/인스턴스 유지"},
+            {"id": "painter", "short_title": "3. Painter", "title": "3. 베이크 · 섭페", "status": "ready" if painter_alive else "idle", "badge": "LIVE" if painter_alive else "WAIT", "summary": "Live Link 연결됨" if painter_alive else "Painter 대기", "detail": "포트 :29876"},
+            {"id": "replace", "short_title": "4. Replace", "title": "4. 제자리 교체", "status": "ready" if exchange["sp_manifest_path"] else "idle", "badge": "READY" if exchange["sp_manifest_path"] else "IDLE", "summary": "매니페스트 준비" if exchange["sp_manifest_path"] else "대기 중", "detail": "Alt+D · 컬렉션 유지"},
+            {"id": "unreal", "short_title": "5. UE GLB", "title": "5. 언리얼 GLB", "status": "ready" if exchange["unreal_glb"]["exists"] else "idle", "badge": "GLB" if exchange["unreal_glb"]["exists"] else "IDLE", "summary": "GLB 준비됨" if exchange["unreal_glb"]["exists"] else "내보내기 대기", "detail": "ORM + OpenGL Normal"},
         ]
     else:
         s1_status = "warn" if missing_uv else "ready"
@@ -1874,41 +1884,52 @@ def _collect_atlas_bridge_state(context, probe_painter: bool = True) -> dict:
         s4_status = "ready" if (exchange["sp_manifest_path"] or exchange["pbr_channels"] or exchange["fbx"]["exists"]) else "idle"
         has_pbr = any(slot.get("has_pbr") for it in items for slot in it.get("material_slots", ())) or bool(exchange["pbr_channels"])
         s5_status = "warn" if use_udim else ("ready" if has_pbr else "idle")
+        extra_inst = max(0, total_affected - len(source_meshes))
         stages = [
             {
                 "id": "selection",
-                "title": "1. 씬 · 인스턴스",
+                "short_title": "1. Mesh",
+                "title": "1. 씬 · UV",
                 "status": s1_status,
-                "summary": f"{rep_name} (총 {total_affected}개)" if total_affected > 1 else f"{rep_name} (단일)",
-                "detail": f"UV 누락: {', '.join(missing_uv)}" if missing_uv else f"UV 정상 · 메시 {len(source_meshes)}개 · 인스턴스 {max(0, total_affected - len(source_meshes))}개",
+                "badge": "NO UV" if missing_uv else f"×{total_affected}",
+                "summary": f"{rep_name} (×{total_affected})" if total_affected > 1 else f"{rep_name} (단일)",
+                "detail": f"UV 누락 {len(missing_uv)}개" if missing_uv else f"UV OK · 인스턴스 {extra_inst}개",
             },
             {
                 "id": "origin",
-                "title": "2. 원점 · 트랜스폼",
+                "short_title": "2. Origin",
+                "title": "2. 원점 · 변환",
                 "status": s2_status,
-                "summary": "원점(0,0,0) 로컬 ON" if (prefs and prefs.export_at_origin) else "월드 좌표 그대로",
-                "detail": transform_issues[0] if transform_issues else "적용 완료 · 임시 복사본만 원점 정렬",
+                "badge": "WARN" if transform_issues else ("(0,0,0)" if (prefs and prefs.export_at_origin) else "WORLD"),
+                "summary": "원점(0,0,0) 정렬" if (prefs and prefs.export_at_origin) else "월드 좌표 유지",
+                "detail": "스케일/회전 보정 필요" if transform_issues else "임시 복사본만 로컬 정렬",
             },
             {
                 "id": "painter",
+                "short_title": "3. Painter",
                 "title": "3. 베이크 · 섭페",
                 "status": s3_status,
-                "summary": ("Painter Live Link ON" if painter_alive else "Painter 대기") + (f" · 베이크 {len(open_painter_maps)}개" if open_painter_maps else ""),
-                "detail": f"하이폴리 {len(high_objs)}개 감지 · 구성 {recommended_layout}",
+                "badge": "LIVE" if painter_alive else (f"BK {len(open_painter_maps)}" if open_painter_maps else "WAIT"),
+                "summary": "Live Link 연결됨" if painter_alive else "Painter 대기",
+                "detail": f"HP {len(high_objs)} · 베이크 {len(open_painter_maps)} · {recommended_layout}",
             },
             {
                 "id": "replace",
+                "short_title": "4. Replace",
                 "title": "4. 제자리 교체",
                 "status": s4_status,
-                "summary": f"대상 {total_affected}개 제자리 교체" if (prefs and prefs.replace_selected_on_import) else "텍스처만 갱신",
-                "detail": f"PBR 채널 {len(exchange['pbr_channels'])}개 준비됨" if exchange["pbr_channels"] else "Painter에서 Export 시 즉시 교체",
+                "badge": f"{len(exchange['pbr_channels'])} PBR" if exchange["pbr_channels"] else ("FBX" if exchange["fbx"]["exists"] else "IDLE"),
+                "summary": f"×{total_affected} 제자리 교체" if (prefs and prefs.replace_selected_on_import) else "텍스처만 갱신",
+                "detail": f"PBR {len(exchange['pbr_channels'])}맵 준비" if exchange["pbr_channels"] else "Export 시 자동 반영",
             },
             {
                 "id": "unreal",
+                "short_title": "5. UE GLB",
                 "title": "5. 언리얼 GLB",
                 "status": s5_status,
-                "summary": "UDIM 미지원(glTF)" if use_udim else ("UE5 GLB 내보내기 가능" if has_pbr else "재질 대기"),
-                "detail": f"{len(materials)}개 머티리얼 · glTF Occlusion + OpenGL Normal",
+                "badge": "UDIM" if use_udim else ("READY" if has_pbr else "IDLE"),
+                "summary": "UDIM 미지원" if use_udim else ("GLB 내보내기 가능" if has_pbr else "재질 대기"),
+                "detail": f"{len(materials)} Mat · OpenGL+ORM",
             },
         ]
 
@@ -1954,7 +1975,7 @@ def _exec_atlas_bridge_command(command: str, params: dict | None = None) -> dict
     params = params or {}
 
     def _run(ctx):
-        prefs = _addon_prefs()
+        prefs = _bridge_settings(ctx)
         if command == "set_pref":
             key = str(params.get("key", ""))
             val = params.get("value")
@@ -2174,16 +2195,43 @@ class SUBSTANCE_PAINTER_AddonPreferences(AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
-        layout.prop(self, "painter_exe")
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+
+        box_path = layout.box()
+        box_path.label(text="Painter & Exchange Paths", icon="FILE_FOLDER")
+        box_path.prop(self, "painter_exe")
         for install in find_painter_installs():
-            layout.label(text=f"감지됨: {install['label']}  ({install['exe']})")
-        layout.prop(self, "export_dir")
-        layout.prop(self, "use_live_link")
+            box_path.label(text=f"감지됨: {install['label']}", icon="CHECKMARK")
+        box_path.prop(self, "export_dir")
+
+        box_rt = layout.box()
+        box_rt.label(text="Round-Trip & Live Link", icon="LINKED")
+        box_rt.prop(self, "use_live_link")
         if self.use_live_link:
-            layout.prop(self, "live_link_mode")
-        layout.prop(self, "export_at_origin")
-        layout.prop(self, "replace_selected_on_import")
-        layout.prop(self, "show_viewport_hud")
+            box_rt.prop(self, "live_link_mode")
+        box_rt.prop(self, "export_at_origin")
+        box_rt.prop(self, "replace_selected_on_import")
+        box_rt.prop(self, "show_viewport_hud")
+
+
+class AtlasBridgeRuntimeSettings(bpy.types.PropertyGroup):
+    """Session-safe fallback settings when add-on preferences are not persisted (e.g. transient enable)."""
+
+    painter_exe: StringProperty(name="Painter Executable", subtype="FILE_PATH", default="")
+    export_dir: StringProperty(name="교환 폴더", subtype="DIR_PATH", default=DEFAULT_EXPORT_DIR)
+    use_live_link: BoolProperty(name="Painter Live Link (:29876)", default=True)
+    live_link_mode: EnumProperty(
+        name="When Project Is Open",
+        items=[
+            ("RELOAD", "Reload Mesh (Preserve Strokes)", "Update mesh in the currently open Painter project"),
+            ("NEW_PROJECT", "Create New Project", "Create a new Painter project with the exported mesh"),
+        ],
+        default="RELOAD",
+    )
+    export_at_origin: BoolProperty(name="원점(0,0,0) 정렬", default=True)
+    replace_selected_on_import: BoolProperty(name="선택+인스턴스 교체", default=True)
+    show_viewport_hud: BoolProperty(name="뷰포트 하단 HUD", default=True)
 
 
 def _export_selected_fbx(filepath: str, has_ngons: bool):
@@ -2263,7 +2311,7 @@ class EXPORT_OT_substance_painter(Operator):
         if not (self._transform_issues or self._bake_issues or self._choose_version or self._several_materials):
             return self.execute(context)
 
-        prefs = _addon_prefs()
+        prefs = _bridge_settings(context)
         if self._choose_version:
             saved = os.path.normcase(prefs.painter_exe) if prefs and prefs.painter_exe else ""
             self.painter_choice = next(
@@ -2278,48 +2326,69 @@ class EXPORT_OT_substance_painter(Operator):
         else:
             self.material_layout = "SETS"
         return context.window_manager.invoke_props_dialog(
-            self, width=560, title="Send to Painter (Pre-flight)", confirm_text="보내기"
+            self, width=600, title="Send to Substance Painter  ·  Pre-flight", confirm_text="보내기"
         )
 
     def draw(self, context):
         layout = self.layout
-        prefs = _addon_prefs()
+        prefs = _bridge_settings(context)
         origin_on = prefs.export_at_origin if prefs else True
+        selected_meshes = _selected_source_meshes(context)
+        _exp, total_inst = _affected_instance_count(selected_meshes)
+        active = context.active_object if context.active_object in selected_meshes else (selected_meshes[0] if selected_meshes else None)
+
         hdr = layout.box()
-        hdr.label(
-            text="원점(0,0,0) 로컬 정렬 전송 ON · 씬 배치/인스턴스 위치 유지" if origin_on else "월드 좌표 그대로 전송",
+        hrow = hdr.row(align=True)
+        hrow.label(
+            text=f"대상: {active.name if active else '-'}  (영향 ×{total_inst})",
+            icon="LINKED" if total_inst > 1 else "OBJECT_DATA",
+        )
+        pill = hrow.row(align=True)
+        pill.alignment = "RIGHT"
+        pill.label(
+            text="원점 (0,0,0) 로컬 정렬" if origin_on else "월드 좌표 그대로",
             icon="ORIENTATION_LOCAL" if origin_on else "WORLD",
         )
+
         issues = self._transform_issues + self._bake_issues
         if issues:
             box = layout.box()
-            for message in issues[:8]:
-                box.label(text=message, icon="ERROR")
-            if len(issues) > 8:
-                box.label(text=f"… 외 {len(issues) - 8}건")
-            layout.label(text="적용(apply) / 베이크(bake)해서 보내시겠습니까?")
-            layout.prop(self, "preflight_action", expand=True)
+            warn_hdr = box.row(align=True)
+            warn_hdr.alert = True
+            warn_hdr.label(text=f"사전 점검 항목 {len(issues)}건 발견", icon="ERROR")
+            for message in issues[:6]:
+                box.label(text=f"• {message}")
+            if len(issues) > 6:
+                box.label(text=f"… 외 {len(issues) - 6}건")
+            box.separator(factor=0.4)
+            box.prop(self, "preflight_action", expand=True)
             if self._transform_issues:
-                layout.label(text="적용은 임시 복사본에만 합니다. 원본 오브젝트와 인스턴스 변환은 그대로 유지됩니다.")
+                box.label(text="임시 복사본만 보정되며 원본 씬/인스턴스 배치는 유지됩니다.", icon="INFO")
             if self._bake_issues:
-                layout.label(
-                    text="베이크는 .blend에 맵을 추가하며 몇 분간 멈춘 듯 보일 수 있습니다."
+                box.label(
+                    text="누락 맵 베이크 시 작업량에 따라 몇 초~몇 분 소요될 수 있습니다."
                     if _can_bake() else "Atlas 베이크 기능이 꺼져 있어 베이크는 건너뜁니다.",
                     icon="INFO",
                 )
+
         if self._several_materials:
-            layout.separator()
+            mat_box = layout.box()
+            mat_box.label(text="Texture Set 구성", icon="MATERIAL")
             if self._parts_blocked:
-                layout.label(text=self._parts_blocked, icon="INFO")
+                mat_box.label(text=self._parts_blocked, icon="INFO")
             else:
-                layout.prop(self, "material_layout")
-                layout.label(text="이미 칠한 Painter 프로젝트가 있으면 지난번과 같은 구성을 고르세요.")
-        if self._choose_version:
-            layout.prop(self, "painter_choice")
-        if prefs:
-            layout.prop(prefs, "export_at_origin", text="원점(0,0,0) 기준 내보내기")
-            layout.prop(prefs, "export_dir", text="저장 위치")
-        layout.label(text="보내지 않으려면 취소를 누르세요.")
+                mat_box.prop(self, "material_layout", expand=True)
+                mat_box.label(text="기존 Painter 프로젝트가 있으면 이전과 동일한 구성을 권장합니다.", icon="INFO")
+
+        if self._choose_version or prefs:
+            opt_box = layout.box()
+            opt_box.use_property_split = True
+            opt_box.use_property_decorate = False
+            if self._choose_version:
+                opt_box.prop(self, "painter_choice")
+            if prefs:
+                opt_box.prop(prefs, "export_at_origin", text="원점(0,0,0) 기준 내보내기")
+                opt_box.prop(prefs, "export_dir", text="교환 폴더")
 
     def execute(self, context):
         selected_meshes = _selected_source_meshes(context)
@@ -2334,7 +2403,7 @@ class EXPORT_OT_substance_painter(Operator):
                 f"Object(s) without UV map: {', '.join(missing_uv)}. Substance Painter requires UVs for painting.",
             )
 
-        prefs = _addon_prefs()
+        prefs = _bridge_settings(context)
         use_live_link = prefs.use_live_link if prefs else True
         live_link_mode = prefs.live_link_mode if prefs else "RELOAD"
 
@@ -2656,7 +2725,7 @@ class IMPORT_OT_substance_painter_textures(Operator):
             self.report({"ERROR"}, "No file or folder selected.")
             return {"CANCELLED"}
         ext = os.path.splitext(path)[1].lower()
-        prefs = _addon_prefs()
+        prefs = _bridge_settings(context)
         bridge_dir = _bridge_dir()
 
         if ext == ".spp":
@@ -3028,7 +3097,7 @@ class OBJECT_OT_atlas_toggle_pref(Operator):
     key: StringProperty(default="export_at_origin", options={"SKIP_SAVE"})
 
     def execute(self, context):
-        prefs = _addon_prefs()
+        prefs = _bridge_settings(context)
         if prefs is None:
             return {"CANCELLED"}
         if hasattr(prefs, self.key):
@@ -3337,8 +3406,77 @@ class PAINT_OT_open_painter_layers_window(bpy.types.Operator):
                 r.label(text=img_name, icon="IMAGE_DATA")
 
 
+_CHANNEL_PREVIEW_ROWS = (
+    (("MATERIAL", "Material", "SHADING_RENDERED"), ("BASE_COLOR", "Base", "IMAGE_RGB"), ("ROUGHNESS", "Rough", "NODE_TEXTURE")),
+    (("METALLIC", "Metal", "MATERIAL"), ("NORMAL", "Norm", "NORMALS_FACE"), ("AO", "AO", "SHADING_SOLID")),
+)
+
+_PBR_MATRIX_SLOTS = (
+    (("base_color", "BaseColor"), ("metallic", "Metallic"), ("roughness", "Roughness"), ("normal", "Normal")),
+    (("height", "Height"), ("ao", "AO"), ("opacity", "Opacity"), ("emissive", "Emissive")),
+)
+
+
+def _draw_channel_preview_grid(layout, view_channel: str, has_sp_mode: bool = True):
+    """Shared 3x2 3D Viewport channel preview grid for Studio and N-Panel."""
+    for row_items in _CHANNEL_PREVIEW_ROWS:
+        row = layout.row(align=True)
+        row.scale_y = 1.1
+        for ch_id, label, icon_id in row_items:
+            op = row.operator(
+                PAINT_OT_atlas_set_channel_preview.bl_idname,
+                text=label,
+                icon=icon_id,
+                depress=(view_channel == ch_id),
+            )
+            op.channel = ch_id
+    if not has_sp_mode:
+        hint = layout.row()
+        hint.scale_y = 0.85
+        hint.label(text="Substance Painter Mode 활성화 시 실시간 채널 전환", icon="INFO")
+
+
+def _draw_pbr_map_matrix(layout, pbr_channels: dict, compact: bool = False):
+    """Presence badge grid for Painter PBR channels in the exchange folder (2x4 in narrow N-panel, 4x2 in Studio)."""
+    normalized = {str(k).lower(): v for k, v in (pbr_channels or {}).items()}
+    if compact:
+        items = [cell for row in _PBR_MATRIX_SLOTS for cell in row]
+        for idx in range(0, len(items), 2):
+            row = layout.row(align=True)
+            for key, label in items[idx : idx + 2]:
+                cell = row.row(align=True)
+                has_map = key in normalized or (key == "base_color" and "basecolor" in normalized)
+                cell.enabled = has_map
+                cell.label(text=label, icon="CHECKMARK" if has_map else "RADIOBUT_OFF")
+        return
+    for row_items in _PBR_MATRIX_SLOTS:
+        row = layout.row(align=True)
+        for key, label in row_items:
+            cell = row.row(align=True)
+            has_map = key in normalized or (key == "base_color" and "basecolor" in normalized)
+            cell.enabled = has_map
+            cell.label(text=label, icon="CHECKMARK" if has_map else "RADIOBUT_OFF")
+
+
+def _draw_roundtrip_toggles(layout, prefs, compact: bool = False):
+    """Shared toggle pill grid for round-trip bridge settings."""
+    if prefs is None:
+        return
+    r1 = layout.row(align=True)
+    r1.scale_y = 1.12
+    r1.prop(prefs, "export_at_origin", text="Origin" if compact else "원점 (0,0,0)", icon="ORIENTATION_LOCAL", toggle=True)
+    r1.prop(prefs, "replace_selected_on_import", text="In-Place" if compact else "제자리 교체", icon="FILE_REFRESH", toggle=True)
+    if compact:
+        r1.prop(prefs, "show_viewport_hud", text="HUD", icon="VIEW3D", toggle=True)
+        return
+    r2 = layout.row(align=True)
+    r2.scale_y = 1.12
+    r2.prop(prefs, "use_live_link", text="Live Link :29876", icon="LINKED", toggle=True)
+    r2.prop(prefs, "show_viewport_hud", text="Viewport HUD", icon="VIEW3D", toggle=True)
+
+
 class WM_OT_atlas_pipeline_studio(Operator):
-    """Wide multi-column Pipeline Studio (breaks out of the narrow N-panel)"""
+    """Wide centered Pipeline Studio workbench inside Blender"""
 
     bl_idname = "wm.atlas_pipeline_studio"
     bl_label = "Atlas Pipeline Studio"
@@ -3347,215 +3485,245 @@ class WM_OT_atlas_pipeline_studio(Operator):
 
     def invoke(self, context, event):
         _refresh_painter_probe_async(force=True)
-        return context.window_manager.invoke_popup(self, width=1020)
+        return context.window_manager.invoke_props_dialog(
+            self,
+            width=1060,
+            title="Atlas Pipeline Studio  ·  Blender ↔ Substance Painter ↔ UE 5.8",
+            confirm_text="닫기",
+        )
 
     def execute(self, context):
         return {"FINISHED"}
 
     def draw(self, context):
         layout = self.layout
-        prefs = _addon_prefs()
+        prefs = _bridge_settings(context)
         state = _collect_atlas_bridge_state(context, probe_painter=False)
         painter_alive = state["painter_live_link"]
         origin_on = state["prefs"]["export_at_origin"]
-        replace_on = state["prefs"]["replace_selected_on_import"]
         sel_count = state["selected_count"]
         total_inst = state["total_affected_instances"]
         active_name = state["active_object"] or "선택된 오브젝트 없음"
+        has_issues = bool(state["missing_uv"] or state["transform_issues"])
 
         # 1. Top Command Banner
         hdr = layout.box()
         top = hdr.row(align=True)
-        top.label(text="ATLAS PIPELINE STUDIO  ·  Blender ↔ Substance Painter ↔ UE 5.8", icon="SHADERFX")
+        left_hdr = top.row(align=True)
+        left_hdr.label(
+            text=f"ATLAS PIPELINE STUDIO   |   {active_name}" + (f" (×{total_inst})" if total_inst > 1 else ""),
+            icon="SHADERFX",
+        )
         badges = top.row(align=True)
         badges.alignment = "RIGHT"
-        badges.label(
+        if prefs is not None:
+            badges.prop(prefs, "export_at_origin", text="Origin (0,0,0)", icon="ORIENTATION_LOCAL", toggle=True)
+        op_lk = badges.operator(
+            OBJECT_OT_atlas_toggle_pref.bl_idname,
             text="Painter :29876 LIVE" if painter_alive else "Painter :29876 대기",
             icon="CHECKMARK" if painter_alive else "RADIOBUT_OFF",
+            depress=painter_alive,
         )
-        badges.label(text=f"Bridge :{BLENDER_RECEIVER_PORT} ON", icon="LINKED")
-        badges.operator(WM_OT_open_ue_asset_atlas_app.bl_idname, text="Open Atlas App", icon="URL")
+        op_lk.key = "use_live_link"
+        badges.operator(WM_OT_open_ue_asset_atlas_app.bl_idname, text="Atlas App", icon="WINDOW")
 
-        # 2. Visual 5-Stage Pipeline Stepper
-        flow = layout.row(align=False)
+        layout.separator(factor=0.35)
+
+        # 2. Visual 5-Stage Pipeline Stepper (even 5-column grid, zero truncation)
+        flow = layout.grid_flow(row_major=True, columns=5, even_columns=True, align=True)
         stages = state["pipeline_stages"]
         icon_map = {"ready": "CHECKMARK", "warn": "ERROR", "blocked": "CANCEL", "idle": "RADIOBUT_OFF"}
-        for idx, st in enumerate(stages):
+        for st in stages:
             card = flow.box()
             c_hdr = card.row(align=True)
+            c_hdr.alert = st["status"] in ("warn", "blocked")
             c_hdr.label(text=st["title"], icon=icon_map.get(st["status"], "INFO"))
+            b_row = c_hdr.row(align=True)
+            b_row.alignment = "RIGHT"
+            b_row.label(text=f"[{st.get('badge', '')}]")
             card.label(text=st["summary"])
             sub = card.row()
-            sub.scale_y = 0.82
-            sub.label(text=st["detail"][:36])
-            if idx < len(stages) - 1:
-                arr = flow.column()
-                arr.scale_x = 0.35
-                arr.label(text="▶")
+            sub.scale_y = 0.85
+            sub.enabled = False
+            sub.label(text=st["detail"])
+
+        layout.separator(factor=0.45)
 
         # 3. Three-Column Studio Workspace
-        cols = layout.split(factor=0.33, align=False)
+        cols = layout.split(factor=0.32, align=False)
 
-        # ---- Column A: Selection, Instances & Origin Transform ----
+        # ---- Column A: Selection, Instances & Round-Trip Controls ----
         col_a = cols.column(align=False)
         box_tr = col_a.box()
-        box_tr.label(text=f"인스턴스 & 트랜스폼 ({active_name})", icon="ORIENTATION_LOCAL")
+        tr_hdr = box_tr.row(align=True)
+        tr_hdr.label(text=f"타겟 & 트랜스폼  ·  {active_name}", icon="ORIENTATION_LOCAL")
         items = state["selected_items"]
         if items:
             first = items[0]
             loc = first["location"]
             rot = first["rotation_deg"]
             scl = first["scale"]
-            box_tr.label(text=f"씬 위치: ({loc[0]}, {loc[1]}, {loc[2]})")
-            box_tr.label(text=f"회전°: ({rot[0]}, {rot[1]}, {rot[2]})  |  스케일: ({scl[0]}, {scl[1]}, {scl[2]})")
-            box_tr.label(
-                text="내보내기 기준: (0,0,0) 로컬 원점 (씬 배치 유지)" if origin_on else "내보내기 기준: 월드 좌표 그대로",
-                icon="CHECKMARK" if origin_on else "INFO",
+            meta_row = box_tr.row(align=True)
+            meta_row.label(text=f"Polys: {first['poly_count']:,}", icon="MESH_DATA")
+            uv_col = meta_row.row(align=True)
+            uv_col.alert = not first["has_uv"]
+            uv_col.label(text="UV OK" if first["has_uv"] else "UV 누락", icon="UV_DATA" if first["has_uv"] else "ERROR")
+
+            grid_tr = box_tr.column(align=True)
+            grid_tr.scale_y = 0.9
+            grid_tr.label(text=f"위치: ({loc[0]}, {loc[1]}, {loc[2]})")
+            grid_tr.label(text=f"회전°: ({rot[0]}, {rot[1]}, {rot[2]})")
+            grid_tr.label(text=f"스케일: ({scl[0]}, {scl[1]}, {scl[2]})")
+
+            orig_row = box_tr.row(align=True)
+            orig_row.label(
+                text="전송 기준: (0,0,0) 원점 (씬 배치 유지)" if origin_on else "전송 기준: 월드 좌표 그대로",
+                icon="CHECKMARK" if origin_on else "WORLD",
             )
             if first["needs_apply"]:
-                box_tr.label(text="주의: 회전/스케일 미적용 → 임시 복사본 자동 보정 가능", icon="ERROR")
+                warn_row = box_tr.row(align=True)
+                warn_row.alert = True
+                warn_row.label(text="회전/스케일 미적용 (임시 복사본 자동 보정)", icon="ERROR")
         else:
             box_tr.label(text="뷰포트에서 메시 또는 컬렉션 인스턴스를 선택하세요.", icon="INFO")
 
         box_inst = col_a.box()
-        box_inst.label(text=f"연결된 인스턴스 (Alt+D / 컬렉션): 총 {total_inst}개", icon="OUTLINER_OB_EMPTY")
+        box_inst.label(text=f"연결 인스턴스 (Alt+D / 컬렉션): 총 {total_inst}개", icon="OUTLINER_OB_EMPTY")
         instances = state["instances"]
         if instances:
-            for inst in instances[:5]:
+            for inst in instances[:4]:
                 tag = "ColInst" if inst["is_collection_instance"] else ("Active" if inst["is_active"] else "Alt+D")
                 il = inst["location"]
                 box_inst.label(
                     text=f"[{tag}] {inst['name']} @ ({il[0]}, {il[1]}, {il[2]})",
-                    icon="LINKED" if not inst["is_active"] else "OBJECT_DATA",
+                    icon="OBJECT_DATA" if inst["is_active"] else "LINKED",
                 )
-            if len(instances) > 5:
-                box_inst.label(text=f"… 외 {len(instances) - 5}개 인스턴스")
-            op_sel = box_inst.operator(
+            if len(instances) > 4:
+                box_inst.label(text=f"… 외 {len(instances) - 4}개 인스턴스")
+            r_sel = box_inst.row(align=True)
+            r_sel.scale_y = 1.15
+            r_sel.operator(
                 OBJECT_OT_select_linked_instances.bl_idname,
                 text=f"연결 인스턴스 모두 선택 ({total_inst})",
                 icon="RESTRICT_SELECT_OFF",
             )
         else:
-            box_inst.label(text="선택된 대상이 없습니다.")
+            box_inst.label(text="선택된 인스턴스가 없습니다.", icon="RADIOBUT_OFF")
 
-        if prefs:
+        if prefs is not None:
             box_opt = col_a.box()
-            box_opt.label(text="왕복 동작 설정", icon="PREFERENCES")
-            box_opt.prop(prefs, "export_at_origin", text="원점(0,0,0) 기준 내보내기")
-            box_opt.prop(prefs, "replace_selected_on_import", text="가져올 때 선택(+인스턴스) 제자리 교체")
-            box_opt.prop(prefs, "use_live_link", text="Painter Live Link (:29876)")
-            box_opt.prop(prefs, "show_viewport_hud", text="뷰포트 하단 파이프라인 HUD")
+            box_opt.label(text="왕복 브릿지 설정", icon="PREFERENCES")
+            _draw_roundtrip_toggles(box_opt, prefs, compact=False)
+            box_opt.separator(factor=0.3)
             box_opt.prop(prefs, "export_dir", text="교환 폴더")
 
-        # ---- Column B: Bake, UV & Material / Channel Preview ----
-        cols_mid_right = cols.split(factor=0.51, align=False)
+        # ---- Column B: Materials, PBR Matrix & 3D Channel Preview ----
+        cols_mid_right = cols.split(factor=0.50, align=False)
         col_b = cols_mid_right.column(align=False)
 
         box_uv = col_b.box()
-        box_uv.label(text="재질 슬롯 · UV · Texture Set 구성", icon="MATERIAL")
+        box_uv.label(text="재질 슬롯 · UV · Texture Set", icon="MATERIAL")
         if items:
-            mats = state["materials"]
-            box_uv.label(
-                text=f"UV: {'OK' if not state['missing_uv'] else '누락 있음'}  |  UDIM: {'Yes' if state['use_udim'] else 'No'}  |  추천: {state['recommended_layout']}",
+            uv_badge = "OK" if not state["missing_uv"] else "누락"
+            udim_badge = "UDIM" if state["use_udim"] else "Single"
+            r_uv = box_uv.row(align=True)
+            r_uv.alert = bool(state["missing_uv"])
+            r_uv.label(
+                text=f"UV {uv_badge}  |  {udim_badge}  |  추천: {state['recommended_layout']}",
                 icon="UV_DATA" if not state["missing_uv"] else "ERROR",
             )
             if state["parts_blocked_reason"]:
                 box_uv.label(text=state["parts_blocked_reason"], icon="INFO")
             for slot in items[0]["material_slots"][:4]:
-                ch_txt = ", ".join(slot["channels"][:4]) if slot["channels"] else "기본 머티리얼"
+                ch_cnt = len(slot["channels"])
                 box_uv.label(
-                    text=f"• {slot['name']} [{ch_txt}]",
+                    text=f"• {slot['name']}  ({ch_cnt} PBR 맵)" if ch_cnt else f"• {slot['name']}  (기본 머티리얼)",
                     icon="SHADING_RENDERED" if slot["has_pbr"] else "MATERIAL",
                 )
         else:
-            box_uv.label(text="선택 오브젝트의 재질/UV 정보가 여기에 표시됩니다.")
+            box_uv.label(text="선택 오브젝트의 재질·UV 구성이 표시됩니다.", icon="INFO")
 
         box_bk = col_b.box()
         op_maps = state["open_painter_baked_maps"]
         ex = state["exchange"]
         pbr_ch = ex["pbr_channels"]
         box_bk.label(
-            text=f"베이크 & PBR 출력 (Bake {len(op_maps)} · PBR {len(pbr_ch)})",
+            text=f"베이크 & PBR 출력  (Bake {len(op_maps)} · PBR {len(pbr_ch)})",
             icon="RENDER_STILL",
         )
+        _draw_pbr_map_matrix(box_bk, pbr_ch)
         if state["high_poly_companions"]:
             box_bk.label(text=f"하이폴리 페어: {', '.join(state['high_poly_companions'])}", icon="LINKED")
         if op_maps:
-            box_bk.label(text="OpenPainter Bake: " + ", ".join(sorted(op_maps.keys())[:6]), icon="CHECKMARK")
+            box_bk.label(text="Bake 완료: " + ", ".join(sorted(op_maps.keys())[:5]), icon="CHECKMARK")
         elif state["bake_issues"]:
-            box_bk.label(text=state["bake_issues"][0][:48], icon="ERROR")
-        else:
-            box_bk.label(text="로컬 Bake 맵 대기 (필요 시 Send 대화창에서 FIX)", icon="INFO")
-
-        if pbr_ch:
-            box_bk.label(text="Painter PBR: " + ", ".join(sorted(pbr_ch.keys())), icon="IMAGE_DATA")
-        elif ex["fbx"]["exists"]:
+            warn_b = box_bk.row(align=True)
+            warn_b.alert = True
+            warn_b.label(text=state["bake_issues"][0], icon="ERROR")
+        if ex["fbx"]["exists"]:
             box_bk.label(text=f"최근 FBX: {os.path.basename(ex['fbx']['path'])} ({ex['fbx']['size_kb']} KB)", icon="FILE_3D")
 
         box_ch = col_b.box()
-        box_ch.label(text=f"3D 채널 미리보기 (현재: {state['view_channel']})", icon="HIDE_OFF")
-        ch_row1 = box_ch.row(align=True)
-        for ch_id, label in (("MATERIAL", "Mat"), ("BASE_COLOR", "Base"), ("ROUGHNESS", "Rough")):
-            op_c = ch_row1.operator(
-                PAINT_OT_atlas_set_channel_preview.bl_idname,
-                text=label,
-                depress=(state["view_channel"] == ch_id),
-            )
-            op_c.channel = ch_id
-        ch_row2 = box_ch.row(align=True)
-        for ch_id, label in (("METALLIC", "Metal"), ("NORMAL", "Norm"), ("AO", "AO")):
-            op_c = ch_row2.operator(
-                PAINT_OT_atlas_set_channel_preview.bl_idname,
-                text=label,
-                depress=(state["view_channel"] == ch_id),
-            )
-            op_c.channel = ch_id
+        box_ch.label(text=f"3D 채널 미리보기  (현재: {state['view_channel']})", icon="HIDE_OFF")
+        _draw_channel_preview_grid(box_ch, state["view_channel"], state["has_sp_mode"])
 
-        # ---- Column C: 1-Click Round-Trip Actions & Clear Roles ----
+        # ---- Column C: 1-Click Round-Trip Command Deck ----
         col_c = cols_mid_right.column(align=False)
         box_act = col_c.box()
-        box_act.label(text="원클릭 왕복 제어 (역할 구분)", icon="PLAY")
+        box_act.label(text="원클릭 왕복 커맨드 덱", icon="PLAY")
 
-        act1 = box_act.column(align=True)
-        act1.enabled = bool(sel_count)
-        r_send = act1.row(align=True)
-        r_send.scale_y = 1.4
-        r_send.operator(EXPORT_OT_substance_painter.bl_idname, text="1. Send to Painter (원점 로컬)", icon="EXPORT")
-        act1.label(text="  └ 씬 위치 유지 · 임시 복사본만 (0,0,0) 정렬 전송")
+        act_send = box_act.column(align=True)
+        act_send.enabled = bool(sel_count)
+        r_send = act_send.row(align=True)
+        r_send.scale_y = 1.5
+        r_send.alert = has_issues and bool(sel_count)
+        send_lbl = "Send to Painter  (원점 0,0,0)" if origin_on else "Send to Painter  (월드 좌표)"
+        r_send.operator(EXPORT_OT_substance_painter.bl_idname, text=send_lbl, icon="EXPORT", depress=bool(sel_count) and not has_issues)
+        sub_send = act_send.row()
+        sub_send.scale_y = 0.85
+        sub_send.enabled = False
+        sub_send.label(text="임시 복사본만 로컬 정렬 · 씬 배치/인스턴스 보존")
 
-        r_rep = act1.row(align=True)
-        r_rep.scale_y = 1.35
+        box_act.separator(factor=0.35)
+
+        act_ret = box_act.column(align=True)
+        act_ret.enabled = bool(sel_count)
+        r_rep = act_ret.row(align=True)
+        r_rep.scale_y = 1.38
         r_rep.operator(
             IMPORT_OT_substance_painter_replace_instances.bl_idname,
-            text=f"2. Replace Placed (+{total_inst} Instances)" if total_inst > 1 else "2. Replace Placed (+Instances)",
+            text=f"Replace Placed  (메시+재질 ×{total_inst})" if total_inst > 1 else "Replace Placed  (메시+재질 교체)",
             icon="FILE_REFRESH",
         )
-        act1.label(text="  └ 섭페 메시+재질로 모든 Alt+D·컬렉션 제자리 교체")
-
-        r_pull = act1.row(align=True)
+        r_pull = act_ret.row(align=True)
         r_pull.scale_y = 1.2
-        r_pull.operator(IMPORT_OT_substance_painter_live_pull.bl_idname, text="3. Pull Textures Only (메시 유지)", icon="IMPORT")
-        act1.label(text="  └ 메시는 건드리지 않고 최신 PBR/레이어만 반영")
+        r_pull.operator(IMPORT_OT_substance_painter_live_pull.bl_idname, text="Pull Textures Only  (메시 유지)", icon="IMPORT")
 
-        act_imp = box_act.row(align=True)
-        act_imp.scale_y = 1.15
-        act_imp.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="4. Import .spp / Manifest / PBR", icon="FILE_IMAGE")
+        r_imp = box_act.row(align=True)
+        r_imp.scale_y = 1.15
+        r_imp.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import .spp / Manifest / PBR", icon="FILE_IMAGE")
+
+        box_act.separator(factor=0.35)
 
         act_ue = box_act.column(align=True)
         act_ue.enabled = bool(sel_count)
         r_ue = act_ue.row(align=True)
-        r_ue.scale_y = 1.25
-        r_ue.operator(EXPORT_OT_atlas_unreal_glb.bl_idname, text="5. Send to Unreal 5.8 (.glb)", icon="EXPORT")
-        act_ue.label(text="  └ glTF Occlusion + DirectX→OpenGL 자동 변환")
+        r_ue.scale_y = 1.3
+        r_ue.operator(EXPORT_OT_atlas_unreal_glb.bl_idname, text="Send to Unreal 5.8  (.glb)", icon="EXPORT")
+        sub_ue = act_ue.row()
+        sub_ue.scale_y = 0.85
+        sub_ue.enabled = False
+        sub_ue.label(text="glTF Occlusion + DirectX → OpenGL 자동 변환")
 
         box_app = col_c.box()
-        box_app.label(text="빠른 페인트 & 데스크톱 스튜디오", icon="DESKTOP")
+        box_app.label(text="빠른 페인트 & 데스크톱 앱", icon="DESKTOP")
         r_p = box_app.row(align=True)
+        r_p.scale_y = 1.15
         r_p.operator(PAINT_OT_open_painter_layers_window.bl_idname, text="Layers (Alt+L)", icon="RENDERLAYERS")
         r_p.operator(PAINT_OT_fill_selected_faces_mask.bl_idname, text="Fill (Alt+BS)", icon="BRUSH_DATA")
         r_app = box_app.row(align=True)
         r_app.scale_y = 1.25
-        r_app.operator(WM_OT_open_ue_asset_atlas_app.bl_idname, text="UE Asset Atlas 앱 대시보드 열기", icon="WINDOW")
+        r_app.operator(WM_OT_open_ue_asset_atlas_app.bl_idname, text="UE Asset Atlas 대시보드 열기", icon="WINDOW")
 
 
 def _affected_instance_count(selected_targets: list) -> tuple[list, int]:
@@ -3576,26 +3744,46 @@ def _draw_view3d_atlas_header(self, context):
     row = layout.row(align=True)
     row.operator(WM_OT_atlas_pipeline_studio.bl_idname, text="Atlas Studio", icon="SHADERFX")
     if selected:
-        row.operator(EXPORT_OT_substance_painter.bl_idname, text="SP", icon="EXPORT")
+        row.operator(EXPORT_OT_substance_painter.bl_idname, text="Send → SP", icon="EXPORT")
         row.operator(
             IMPORT_OT_substance_painter_replace_instances.bl_idname,
-            text=f"×{total_inst}" if total_inst > 1 else "Replace",
+            text=f"Replace ×{total_inst}" if total_inst > 1 else "Replace",
             icon="FILE_REFRESH",
         )
 
 
+def _append_quad_tris(verts: list, indices: list, x: float, y: float, w: float, h: float):
+    base = len(verts)
+    verts.extend(((x, y), (x + w, y), (x + w, y + h), (x, y + h)))
+    indices.extend(((base, base + 1, base + 2), (base, base + 2, base + 3)))
+
+
+def _draw_quads(shader, rects: list[tuple[float, float, float, float]], color: tuple[float, float, float, float]):
+    from gpu_extras.batch import batch_for_shader
+
+    if not rects:
+        return
+    verts: list[tuple[float, float]] = []
+    indices: list[tuple[int, int, int]] = []
+    for x, y, w, h in rects:
+        _append_quad_tris(verts, indices, x, y, w, h)
+    batch = batch_for_shader(shader, "TRIS", {"pos": verts}, indices=indices)
+    shader.uniform_float("color", color)
+    batch.draw(shader)
+
+
 def _draw_atlas_viewport_hud():
-    """Draw a sleek, non-intrusive bottom-center Pipeline HUD inside the 3D Viewport."""
+    """Draw a sleek, layered Studio Glass Pipeline HUD at bottom-center of the 3D Viewport."""
     try:
         ctx = bpy.context
         if ctx is None or getattr(bpy.app, "background", False):
             return
-        prefs = _addon_prefs()
+        prefs = _bridge_settings(ctx)
         if prefs is not None and not getattr(prefs, "show_viewport_hud", True):
             return
         area = getattr(ctx, "area", None)
         region = getattr(ctx, "region", None)
-        if area is None or area.type != "VIEW_3D" or region is None or region.width < 540 or region.height < 260:
+        if area is None or area.type != "VIEW_3D" or region is None or region.width < 560 or region.height < 260:
             return
         selected = _selected_targets_raw(ctx)
         if not selected:
@@ -3603,65 +3791,172 @@ def _draw_atlas_viewport_hud():
 
         import blf
         import gpu
-        from gpu_extras.batch import batch_for_shader
 
         expanded, total_inst = _affected_instance_count(selected)
+        meshes = [o for o in expanded if o.type == "MESH"]
         active = ctx.active_object if ctx.active_object in selected else selected[0]
         origin_on = prefs.export_at_origin if prefs else True
+        replace_on = prefs.replace_selected_on_import if prefs else True
         painter_ok = _painter_live_link_cached()
-        mats = _material_names([o for o in expanded if o.type == "MESH"][:8])
-
-        line1 = (
-            f"ATLAS PIPELINE  |  {active.name} (x{total_inst})  |  "
-            f"Origin(0,0,0): {'ON' if origin_on else 'OFF'}  |  "
-            f"Painter :29876 {'LIVE' if painter_ok else 'WAIT'}  |  Mats: {len(mats)}"
-        )
-        line2 = "1.Mesh -> 2.Origin(0,0,0) -> 3.Painter -> 4.Replace In-Place -> 5.UE GLB    [Ctrl+Alt+Shift+R: Wide Studio]"
+        mats = _material_names(meshes[:8])
+        missing_uv = any(not o.data.uv_layers for o in meshes) if meshes else False
 
         ui_scale = getattr(ctx.preferences.system, "ui_scale", 1.0) or 1.0
         font_id = 0
-        blf.size(font_id, int(11 * ui_scale))
-        w1, _ = blf.dimensions(font_id, line1)
+        pad_x = 14.0 * ui_scale
+        pill_pad = 8.0 * ui_scale
+
+        # Telemetry tokens
+        badge_txt = "ATLAS"
+        target_txt = f"{active.name} (×{total_inst})" if total_inst > 1 else active.name
+        origin_txt = "Origin (0,0,0)" if origin_on else "World"
+        painter_txt = "Painter :29876 LIVE" if painter_ok else "Painter :29876 WAIT"
+        uv_txt = "NO UV" if missing_uv else "UV OK"
+        mat_txt = f"{len(mats)} Mat"
+        hint_txt = "Ctrl+Alt+Shift+R  Studio"
+
+        # Compute step states without heavy disk scans on every draw tick
+        step_items = (
+            ("1 Mesh", "warn" if missing_uv else "ready"),
+            ("2 Origin", "ready" if origin_on else "idle"),
+            ("3 Painter", "ready" if painter_ok else "idle"),
+            ("4 Replace", "ready" if replace_on else "idle"),
+            ("5 UE GLB", "ready" if mats and not missing_uv else "idle"),
+        )
+
         blf.size(font_id, int(10 * ui_scale))
-        w2, _ = blf.dimensions(font_id, line2)
-        box_w = min(region.width - 40, max(w1, w2) + 28 * ui_scale)
-        box_h = 44 * ui_scale
+        badge_w = blf.dimensions(font_id, badge_txt)[0] + 12.0 * ui_scale
+        blf.size(font_id, int(11 * ui_scale))
+        top_w = (
+            badge_w
+            + 10.0 * ui_scale
+            + blf.dimensions(font_id, target_txt)[0]
+            + 18.0 * ui_scale
+            + blf.dimensions(font_id, origin_txt)[0]
+            + 18.0 * ui_scale
+            + blf.dimensions(font_id, painter_txt)[0]
+            + 18.0 * ui_scale
+            + blf.dimensions(font_id, uv_txt)[0]
+            + 18.0 * ui_scale
+            + blf.dimensions(font_id, mat_txt)[0]
+        )
+
+        blf.size(font_id, int(10 * ui_scale))
+        step_widths = [blf.dimensions(font_id, lbl)[0] + 22.0 * ui_scale for lbl, _st in step_items]
+        hint_w = blf.dimensions(font_id, hint_txt)[0] + 12.0 * ui_scale
+        bot_w = sum(step_widths) + 6.0 * ui_scale * (len(step_items) - 1) + 18.0 * ui_scale + hint_w
+
+        box_w = min(region.width - 40.0, max(top_w, bot_w) + pad_x * 2.0 + 6.0 * ui_scale)
+        box_h = 54.0 * ui_scale
         x0 = max(16.0, (region.width - box_w) * 0.5)
         y0 = 16.0 * ui_scale
 
-        verts = (
-            (x0, y0),
-            (x0 + box_w, y0),
-            (x0 + box_w, y0 + box_h),
-            (x0, y0 + box_h),
-        )
-        accent_verts = (
-            (x0, y0),
-            (x0 + 4.0 * ui_scale, y0),
-            (x0 + 4.0 * ui_scale, y0 + box_h),
-            (x0, y0 + box_h),
-        )
+        # Colors (Dune Studio Glass)
+        c_bg = (0.075, 0.068, 0.062, 0.88)
+        c_border = (0.83, 0.53, 0.31, 0.42)
+        c_divider = (1.0, 1.0, 1.0, 0.08)
+        c_copper = (0.83, 0.53, 0.31, 0.96)
+        c_green = (0.24, 0.78, 0.48, 0.95)
+        c_coral = (0.92, 0.36, 0.28, 0.95)
+        c_muted = (0.48, 0.46, 0.44, 0.75)
+        c_pill_bg = (0.14, 0.13, 0.12, 0.85)
+        c_pill_ready = (0.16, 0.24, 0.19, 0.88)
+        c_pill_warn = (0.28, 0.14, 0.12, 0.90)
+
+        accent_color = c_coral if missing_uv else (c_green if painter_ok else c_copper)
+        bw = max(1.0, 1.0 * ui_scale)
+
         shader = gpu.shader.from_builtin("UNIFORM_COLOR")
         gpu.state.blend_set("ALPHA")
-        batch_bg = batch_for_shader(shader, "TRIS", {"pos": verts}, indices=((0, 1, 2), (0, 2, 3)))
         shader.bind()
-        shader.uniform_float("color", (0.08, 0.07, 0.06, 0.84))
-        batch_bg.draw(shader)
 
-        batch_acc = batch_for_shader(shader, "TRIS", {"pos": accent_verts}, indices=((0, 1, 2), (0, 2, 3)))
-        shader.uniform_float("color", (0.83, 0.53, 0.31, 0.96))
-        batch_acc.draw(shader)
+        # Backdrop + 1px border + horizontal divider + left accent
+        _draw_quads(shader, [(x0, y0, box_w, box_h)], c_bg)
+        _draw_quads(
+            shader,
+            [
+                (x0, y0 + box_h - bw, box_w, bw),
+                (x0, y0, box_w, bw),
+                (x0 + box_w - bw, y0, bw, box_h),
+            ],
+            c_border,
+        )
+        _draw_quads(shader, [(x0 + 4.0 * ui_scale, y0 + 27.0 * ui_scale, box_w - 8.0 * ui_scale, bw)], c_divider)
+        _draw_quads(shader, [(x0, y0, 4.0 * ui_scale, box_h)], accent_color)
+
+        # Top brand pill [ATLAS]
+        bx = x0 + pad_x
+        by_top = y0 + 33.0 * ui_scale
+        _draw_quads(shader, [(bx, by_top - 2.0 * ui_scale, badge_w, 16.0 * ui_scale)], c_copper)
+
+        # Bottom 5 step pills
+        sx = x0 + pad_x
+        sy = y0 + 6.0 * ui_scale
+        sh = 17.0 * ui_scale
+        dot_sz = 5.0 * ui_scale
+        pill_positions = []
+        for (lbl, st), sw in zip(step_items, step_widths):
+            bg_c = c_pill_warn if st == "warn" else (c_pill_ready if st == "ready" else c_pill_bg)
+            dot_c = c_coral if st == "warn" else (c_green if st == "ready" else c_muted)
+            _draw_quads(shader, [(sx, sy, sw, sh)], bg_c)
+            _draw_quads(shader, [(sx + 6.0 * ui_scale, sy + (sh - dot_sz) * 0.5, dot_sz, dot_sz)], dot_c)
+            pill_positions.append((sx, lbl, st))
+            sx += sw + 6.0 * ui_scale
+
+        # Top telemetry status dots
+        blf.size(font_id, int(11 * ui_scale))
+        tx = bx + badge_w + 10.0 * ui_scale
+        tx_target = tx
+        tx += blf.dimensions(font_id, target_txt)[0] + 14.0 * ui_scale
+
+        top_tokens = (
+            (origin_txt, c_green if origin_on else c_muted),
+            (painter_txt, c_green if painter_ok else c_muted),
+            (uv_txt, c_coral if missing_uv else c_green),
+            (mat_txt, c_copper if mats else c_muted),
+        )
+        token_positions = []
+        for t_lbl, t_col in top_tokens:
+            if tx + 14.0 * ui_scale + blf.dimensions(font_id, t_lbl)[0] > x0 + box_w - pad_x:
+                break
+            _draw_quads(shader, [(tx, by_top + 3.0 * ui_scale, dot_sz, dot_sz)], t_col)
+            token_positions.append((tx + dot_sz + 5.0 * ui_scale, t_lbl, t_col))
+            tx += dot_sz + 5.0 * ui_scale + blf.dimensions(font_id, t_lbl)[0] + 12.0 * ui_scale
+
         gpu.state.blend_set("NONE")
 
-        blf.color(font_id, 0.96, 0.94, 0.90, 1.0)
-        blf.size(font_id, int(11 * ui_scale))
-        blf.position(font_id, x0 + 12 * ui_scale, y0 + 25 * ui_scale, 0)
-        blf.draw(font_id, line1)
-
-        blf.color(font_id, 0.78, 0.72, 0.65, 0.95)
+        # Draw Text
         blf.size(font_id, int(10 * ui_scale))
-        blf.position(font_id, x0 + 12 * ui_scale, y0 + 9 * ui_scale, 0)
-        blf.draw(font_id, line2)
+        blf.color(font_id, 0.08, 0.07, 0.06, 1.0)
+        blf.position(font_id, bx + 6.0 * ui_scale, by_top + 2.0 * ui_scale, 0)
+        blf.draw(font_id, badge_txt)
+
+        blf.size(font_id, int(11 * ui_scale))
+        blf.color(font_id, 0.96, 0.94, 0.90, 1.0)
+        blf.position(font_id, tx_target, by_top + 1.5 * ui_scale, 0)
+        blf.draw(font_id, target_txt)
+
+        for px, t_lbl, t_col in token_positions:
+            if t_col == c_coral:
+                blf.color(font_id, 0.98, 0.58, 0.52, 1.0)
+            elif t_col == c_green:
+                blf.color(font_id, 0.85, 0.95, 0.88, 1.0)
+            else:
+                blf.color(font_id, 0.72, 0.68, 0.64, 0.95)
+            blf.position(font_id, px, by_top + 1.5 * ui_scale, 0)
+            blf.draw(font_id, t_lbl)
+
+        blf.size(font_id, int(10 * ui_scale))
+        for px, lbl, st in pill_positions:
+            blf.color(font_id, 0.95, 0.93, 0.89, 1.0) if st != "idle" else blf.color(font_id, 0.70, 0.67, 0.63, 0.92)
+            blf.position(font_id, px + 14.0 * ui_scale, sy + 4.5 * ui_scale, 0)
+            blf.draw(font_id, lbl)
+
+        hint_x = x0 + box_w - pad_x - blf.dimensions(font_id, hint_txt)[0]
+        if hint_x > sx + 8.0 * ui_scale:
+            blf.color(font_id, 0.83, 0.58, 0.36, 0.95)
+            blf.position(font_id, hint_x, sy + 4.5 * ui_scale, 0)
+            blf.draw(font_id, hint_txt)
     except Exception:
         pass
 
@@ -3676,81 +3971,149 @@ class VIEW3D_PT_substance_painter_bridge(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         selected_targets = _selected_targets_raw(context)
-        _expanded, total_inst = _affected_instance_count(selected_targets)
-        prefs = _addon_prefs()
+        source_meshes = _selected_source_meshes(context)
+        expanded, total_inst = _affected_instance_count(selected_targets)
+        prefs = _bridge_settings(context)
         painter_ok = _painter_live_link_cached()
+        origin_on = prefs.export_at_origin if prefs else True
+        missing_uv = [o.name for o in source_meshes if not o.data.uv_layers] if source_meshes else []
+        mats = _material_names(source_meshes) if source_meshes else []
 
-        # Hero Wide Studio Launcher (Escape the narrow N-panel!)
-        hero = layout.box()
-        r_hero = hero.row(align=True)
-        r_hero.scale_y = 1.45
-        r_hero.operator(WM_OT_atlas_pipeline_studio.bl_idname, text="Wide Pipeline Studio", icon="SHADERFX")
-        r_app = hero.row(align=True)
-        r_app.scale_y = 1.15
-        r_app.operator(WM_OT_open_ue_asset_atlas_app.bl_idname, text="UE Asset Atlas 앱 열기", icon="WINDOW")
-
-        # Live Telemetry Summary
+        # 1. Live Telemetry Pill Strip
         status_box = layout.box()
-        status_box.label(
-            text="Painter :29876 LIVE" if painter_ok else "Painter :29876 대기중",
+        top_pills = status_box.split(factor=0.56, align=True)
+        op_live = top_pills.operator(
+            OBJECT_OT_atlas_toggle_pref.bl_idname,
+            text="Painter LIVE" if painter_ok else "Painter 대기",
             icon="CHECKMARK" if painter_ok else "RADIOBUT_OFF",
+            depress=painter_ok,
         )
+        op_live.key = "use_live_link"
+        r_br = top_pills.row(align=True)
+        r_br.enabled = False
+        r_br.label(text=f":{BLENDER_RECEIVER_PORT} ON", icon="LINKED")
+
         if selected_targets:
             active = context.active_object if context.active_object in selected_targets else selected_targets[0]
-            status_box.label(
-                text=f"대상: {active.name} · 영향 {total_inst}개",
-                icon="LINKED" if total_inst > 1 else "OBJECT_DATA",
+            tgt_row = status_box.row(align=True)
+            tgt_row.alert = bool(missing_uv)
+            tgt_row.label(
+                text=f"{active.name} (×{total_inst})" if total_inst > 1 else active.name,
+                icon="ERROR" if missing_uv else ("LINKED" if total_inst > 1 else "OBJECT_DATA"),
             )
-            if prefs:
-                status_box.label(
-                    text="원점(0,0,0) 로컬 정렬 ON" if prefs.export_at_origin else "월드 좌표 그대로 전송",
-                    icon="ORIENTATION_LOCAL" if prefs.export_at_origin else "WORLD",
-                )
+            info_r = tgt_row.row(align=True)
+            info_r.alignment = "RIGHT"
+            info_r.label(text=f"{len(mats)}M · {'NO UV' if missing_uv else 'UV OK'}")
         else:
-            status_box.label(text="메시 또는 컬렉션 인스턴스를 선택하세요", icon="INFO")
+            status_box.label(text="메시 또는 컬렉션 인스턴스 선택", icon="INFO")
 
-        # Grouped Actions with Clear Roles
-        col = layout.column(align=True)
-        col.enabled = bool(selected_targets)
-        r1 = col.row(align=True)
-        r1.scale_y = 1.3
-        r1.operator(EXPORT_OT_substance_painter.bl_idname, text="Send to Painter (Origin)", icon="EXPORT")
+        # 2. Hero Studio & Desktop App Split
+        hero_split = layout.split(factor=0.66, align=True)
+        hero_split.scale_y = 1.38
+        hero_split.operator(WM_OT_atlas_pipeline_studio.bl_idname, text="Atlas Studio", icon="SHADERFX", depress=True)
+        hero_split.operator(WM_OT_open_ue_asset_atlas_app.bl_idname, text="App", icon="WINDOW")
 
-        if prefs:
-            box = layout.box()
-            box.prop(prefs, "export_at_origin", text="원점(0,0,0) 기준 보내기")
-            box.prop(prefs, "replace_selected_on_import", text="가져올 때 선택(+인스턴스) 교체")
-            box.prop(prefs, "show_viewport_hud", text="뷰포트 하단 HUD 표시")
-            box.prop(prefs, "export_dir", text="저장 위치")
+        # 3. 1-Click Round-Trip Command Deck
+        deck = layout.box()
+        deck_main = deck.column(align=True)
+        deck_main.enabled = bool(selected_targets)
 
-        col2 = layout.column(align=True)
-        col2.enabled = bool(selected_targets)
-        r_rep = col2.row(align=True)
-        r_rep.scale_y = 1.25
-        r_rep.operator(
+        r_send = deck_main.row(align=True)
+        r_send.scale_y = 1.42
+        r_send.alert = bool(missing_uv)
+        r_send.operator(
+            EXPORT_OT_substance_painter.bl_idname,
+            text="Send → Painter (0,0,0)" if origin_on else "Send → Painter (World)",
+            icon="EXPORT",
+            depress=bool(selected_targets) and not missing_uv,
+        )
+
+        ret_split = deck_main.split(factor=0.58, align=True)
+        ret_split.scale_y = 1.28
+        ret_split.operator(
             IMPORT_OT_substance_painter_replace_instances.bl_idname,
-            text=f"Replace (+Instances: {total_inst})" if total_inst > 1 else "Replace Placed (+Instances)",
+            text=f"Replace ×{total_inst}" if total_inst > 1 else "Replace",
             icon="FILE_REFRESH",
         )
-        r2 = col2.row(align=True)
-        r2.scale_y = 1.15
-        r2.operator(IMPORT_OT_substance_painter_live_pull.bl_idname, text="Pull Textures Only", icon="IMPORT")
-        if total_inst > len(selected_targets):
-            col2.operator(OBJECT_OT_select_linked_instances.bl_idname, text=f"Select All Instances ({total_inst})", icon="LINKED")
+        ret_split.operator(IMPORT_OT_substance_painter_live_pull.bl_idname, text="Pull Tex", icon="IMPORT")
 
-        layout.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import PBR / .spp / .fbx", icon="FILE_IMAGE")
-        layout.separator()
-        col3 = layout.column(align=True)
-        col3.enabled = bool(selected_targets)
-        col3.operator(EXPORT_OT_atlas_unreal_glb.bl_idname, text="Send to Unreal (.glb)", icon="EXPORT")
-        col3.separator()
-        r3 = col3.row(align=True)
-        r3.operator(PAINT_OT_open_painter_layers_window.bl_idname, text="Layers (Alt+L)", icon="RENDERLAYERS")
-        r3.operator(PAINT_OT_fill_selected_faces_mask.bl_idname, text="Fill (Alt+BS)", icon="BRUSH_DATA")
+        if total_inst > len(selected_targets):
+            sec_split = deck.split(factor=0.72, align=True)
+            sec_split.scale_y = 1.1
+            sec_split.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import .spp/PBR", icon="FILE_IMAGE")
+            sec_split.operator(OBJECT_OT_select_linked_instances.bl_idname, text=f"×{total_inst}", icon="LINKED")
+        else:
+            sec_row = deck.row(align=True)
+            sec_row.scale_y = 1.1
+            sec_row.operator(IMPORT_OT_substance_painter_textures.bl_idname, text="Import .spp / PBR", icon="FILE_IMAGE")
+
+        # 4. Quick Mode Toggle Pills (always visible)
+        if prefs is not None:
+            _draw_roundtrip_toggles(layout, prefs, compact=True)
+
+        # 5. Unreal & Quick Paint Strip
+        ue_box = layout.box()
+        ue_col = ue_box.column(align=True)
+        ue_col.enabled = bool(selected_targets)
+        r_ue = ue_col.row(align=True)
+        r_ue.scale_y = 1.24
+        r_ue.operator(EXPORT_OT_atlas_unreal_glb.bl_idname, text="Send to Unreal 5.8 (.glb)", icon="EXPORT")
+        r_paint = ue_box.row(align=True)
+        r_paint.scale_y = 1.12
+        r_paint.operator(PAINT_OT_open_painter_layers_window.bl_idname, text="Layers (Alt+L)", icon="RENDERLAYERS")
+        r_paint.operator(PAINT_OT_fill_selected_faces_mask.bl_idname, text="Fill (Alt+BS)", icon="BRUSH_DATA")
+
+
+class VIEW3D_PT_substance_painter_preview(bpy.types.Panel):
+    bl_label = "3D Channel & PBR Maps"
+    bl_idname = "VIEW3D_PT_substance_painter_preview"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Seam & Painter"
+    bl_parent_id = "VIEW3D_PT_substance_painter_bridge"
+
+    def draw(self, context):
+        layout = self.layout
+        scene = getattr(context, "scene", None)
+        has_sp_mode = bool(scene is not None and hasattr(scene, "substance_view_mode"))
+        view_channel = str(getattr(scene, "substance_view_mode", "MATERIAL")) if has_sp_mode else "MATERIAL"
+        _draw_channel_preview_grid(layout, view_channel, has_sp_mode)
+
+        selected = _selected_source_meshes(context)
+        active = context.active_object if context.active_object in selected else (selected[0] if selected else None)
+        ex = _inspect_exchange_artifacts(_bridge_dir(), active.name if active else "")
+        pbr_ch = ex["pbr_channels"]
+        box = layout.box()
+        box.label(text=f"교환 폴더 PBR 맵 ({len(pbr_ch)}개)", icon="IMAGE_DATA")
+        _draw_pbr_map_matrix(box, pbr_ch, compact=True)
+
+
+class VIEW3D_PT_substance_painter_settings(bpy.types.Panel):
+    bl_label = "Bridge Paths & Live Link"
+    bl_idname = "VIEW3D_PT_substance_painter_settings"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Seam & Painter"
+    bl_parent_id = "VIEW3D_PT_substance_painter_bridge"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        prefs = _bridge_settings(context)
+        if prefs is None:
+            layout.label(text="애드온 설정을 사용할 수 없습니다.", icon="INFO")
+            return
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.prop(prefs, "export_dir", text="교환 폴더")
+        layout.prop(prefs, "use_live_link", text="Live Link")
+        if prefs.use_live_link:
+            layout.prop(prefs, "live_link_mode", text="모드")
+        layout.prop(prefs, "painter_exe", text="Painter 경로")
 
 
 class VIEW3D_PT_substance_painter_help(bpy.types.Panel):
-    bl_label = "Tool Roles & Shortcuts"
+    bl_label = "Shortcuts & Roles"
     bl_idname = "VIEW3D_PT_substance_painter_help"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -3760,15 +4123,21 @@ class VIEW3D_PT_substance_painter_help(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        col = layout.column(align=True)
-        col.label(text="Studio: Ctrl+Alt+Shift+R")
-        col.label(text="Send (Origin): Ctrl+Alt+Shift+E")
-        col.label(text="Pull Textures: Ctrl+Alt+Shift+I")
-        col.label(text="Auto-Bake UV: Ctrl+Alt+Shift+U")
-        col.separator()
-        col.label(text="Replace = 메시+재질 제자리 교체")
-        col.label(text="Pull = 메시는 유지, 텍스처만 갱신")
-        col.label(text="Drop .spp / PNG on 3D view")
+        shortcuts = (
+            ("Ctrl+Alt+Shift+R", "Wide Studio"),
+            ("Ctrl+Alt+Shift+E", "Send (Origin)"),
+            ("Ctrl+Alt+Shift+I", "Pull Textures"),
+            ("Alt+L / Alt+BS", "Layers / Face Fill"),
+        )
+        box = layout.box()
+        for keys, desc in shortcuts:
+            s = box.split(factor=0.52, align=True)
+            s.label(text=keys)
+            s.label(text=desc)
+        box2 = layout.box()
+        box2.label(text="Replace = 메시+재질 제자리 교체", icon="FILE_REFRESH")
+        box2.label(text="Pull Tex = 메시 유지, 텍스처만 갱신", icon="IMPORT")
+        box2.label(text=".spp / PNG 뷰포트 드래그 지원", icon="FILE_IMAGE")
 
 
 def menu_func_export(self, context):
@@ -3790,6 +4159,7 @@ def menu_func_context(self, context):
 
 classes = (
     SUBSTANCE_PAINTER_AddonPreferences,
+    AtlasBridgeRuntimeSettings,
     EXPORT_OT_substance_painter,
     EXPORT_OT_atlas_unreal_glb,
     IMPORT_OT_substance_painter_textures,
@@ -3804,6 +4174,8 @@ classes = (
     PAINT_OT_open_painter_layers_window,
     FILEHANDLER_FH_substance_painter,
     VIEW3D_PT_substance_painter_bridge,
+    VIEW3D_PT_substance_painter_preview,
+    VIEW3D_PT_substance_painter_settings,
     VIEW3D_PT_substance_painter_help,
 )
 
@@ -3813,6 +4185,7 @@ def register():
 
     for cls in classes:
         bpy.utils.register_class(cls)
+    bpy.types.WindowManager.atlas_bridge_settings = bpy.props.PointerProperty(type=AtlasBridgeRuntimeSettings)
     bpy.types.TOPBAR_MT_file_export.append(menu_func_export)
     bpy.types.TOPBAR_MT_file_import.append(menu_func_import)
     bpy.types.VIEW3D_MT_object_context_menu.append(menu_func_context)
@@ -3906,6 +4279,8 @@ def unregister():
     bpy.types.VIEW3D_MT_object_context_menu.remove(menu_func_context)
     bpy.types.TOPBAR_MT_file_import.remove(menu_func_import)
     bpy.types.TOPBAR_MT_file_export.remove(menu_func_export)
+    if hasattr(bpy.types.WindowManager, "atlas_bridge_settings"):
+        del bpy.types.WindowManager.atlas_bridge_settings
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
 
