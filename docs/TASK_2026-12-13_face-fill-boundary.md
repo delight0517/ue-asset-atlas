@@ -39,5 +39,11 @@
 - 채우기를 Ctrl+Z로 되돌릴 수 있는지.
 
 ## 남은 것
-- `substance_painter_export.py`의 `paint.fill_selected_faces_mask`("Painter Bridge" 패널 버튼)는
-  그대로다. 선택이 없으면 모든 면을 칠한다. Painter ON일 때 Alt+Backspace는 새 연산자가 받는다.
+- `substance_painter_export.py`의 `paint.fill_selected_faces_mask`(Painter Bridge 패널)은 선택이 없을 때 모든 면을 채우는 기존 동작 그대로다. 다른 작업의 소유 파일이므로 수정하지 않았다. Painter 모드에서 새 선택 면 채우기 연산자를 사용한다.
+
+## 이 세션의 반영 결과 (2026-12-13)
+- 로컬 `main`에 B1~B4 기능 변경만 반영해 `e4f6cc9`로 커밋했다. 다른 Painter 브리지 변경 파일은 커밋하지 않았다. 이 로컬 `main`은 `origin/main`과 계보가 달라 원격에는 push하지 않았다.
+- Blender 5.0, 5.2, 5.3 Roaming 및 5.2.5 Portable Add-ons 폴더에 `substance_painter_mode.py`와 `atlas_face_fill.py`를 설치했고, 네 폴더 모두 정본과 SHA-256이 일치한다. 모드 파일: `17dbd2ae0d43b8d61817251b61e57b2f683a0763ee21e1f1221668368d1846b4`; helper: `8d3d0f9549dc2b7257d2bf435f5a82ad2d8f8d079e9a0d5edf3407aa4e902a84`.
+- 전체 `sync_and_verify_hashes.py`는 미커밋 상태인 다른 Painter 소스까지 함께 복사하므로 실행하지 않고 요청 기능 파일 두 개만 선택 설치했다.
+- 기능 테스트는 이 세션에서 재실행하지 않았다. 전달된 브랜치 기록에는 Blender 5.2.5 테스트 통과가 기재되어 있다.
+- Blender 5.3 PID 39728이 실행 중이었다. 설치 파일은 디스크에 반영했으며, 실행 중 세션이 새 코드를 로드했는지는 확인하지 않았다.
