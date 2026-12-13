@@ -16,6 +16,10 @@ BOUNDARY_ATTRIBUTE = "atlas_paint_boundary"
 _hooks = {}
 _draw_handle = None
 _line_cache = {}
+_wire_handles = []
+_wire_cache = {}
+
+POLYGON_LINE_COLOR = (0.95, 0.22, 0.18, 0.9)
 _revision = 0
 
 
@@ -373,6 +377,115 @@ def _draw_boundaries():
     gpu.state.depth_test_set("NONE")
 
 
+# ---------------------------------------------------------------- polygon outlines (Polygon Fill)
+
+def _polygon_fill_object(context):
+    """The mesh whose polygons should be outlined, or None when Polygon Fill is off."""
+    scene = context.scene
+    if not (getattr(scene, "substance_painter_mode", False)
+            and getattr(scene, "atlas_polygon_fill_active", False)):
+        return None
+    obj = context.active_object
+    if obj is None or obj.type != "MESH":
+        return None
+    space = context.space_data
+    overlay = getattr(space, "overlay", None)
+    if overlay is not None and hasattr(overlay, "show_overlays") and not overlay.show_overlays:
+        return None
+    return obj
+
+
+def polygon_edge_lines(mesh):
+    """Object-space end points of every polygon edge, lifted slightly off the surface."""
+    if not mesh.vertices:
+        return []
+    low = [min(v.co[i] for v in mesh.vertices) for i in range(3)]
+    high = [max(v.co[i] for v in mesh.vertices) for i in range(3)]
+    lift = max(h - l for l, h in zip(low, high)) * 0.0015
+    points = [v.co + v.normal * lift for v in mesh.vertices]
+    return [points[v] for edge in mesh.edges for v in edge.vertices]
+
+
+def uv_edge_lines(mesh):
+    """UV end points of every polygon edge, two per edge, shared edges drawn once."""
+    layer = mesh.uv_layers.active
+    if layer is None:
+        return []
+    uvs = [(uv.vector.x, uv.vector.y) for uv in layer.uv]
+    seen = set()
+    lines = []
+    for polygon in mesh.polygons:
+        loops = polygon.loop_indices
+        for i in range(len(loops)):
+            a, b = uvs[loops[i]], uvs[loops[(i + 1) % len(loops)]]
+            key = (a, b) if a <= b else (b, a)
+            if key not in seen:
+                seen.add(key)
+                lines += (a, b)
+    return lines
+
+
+def _cached_lines(obj, kind, build):
+    key = (obj.data.session_uid, kind)
+    entry = _wire_cache.get(key)
+    if entry is None or entry[0] != _revision:
+        entry = _wire_cache[key] = (_revision, build(obj.data))
+    return entry[1]
+
+
+def _line_shader(context, width):
+    import gpu
+
+    shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+    shader.uniform_float("viewportSize", (context.region.width, context.region.height))
+    shader.uniform_float("lineWidth", width)
+    shader.uniform_float("color", POLYGON_LINE_COLOR)
+    return shader
+
+
+def _draw_polygons_3d():
+    context = bpy.context
+    obj = _polygon_fill_object(context)
+    if obj is None or obj.mode == "EDIT":
+        return
+    lines = _cached_lines(obj, "3D", polygon_edge_lines)
+    if not lines:
+        return
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+
+    shader = _line_shader(context, 1.2)
+    gpu.state.blend_set("ALPHA")
+    gpu.state.depth_test_set("LESS_EQUAL")
+    with gpu.matrix.push_pop():
+        gpu.matrix.multiply_matrix(obj.matrix_world)
+        batch_for_shader(shader, "LINES", {"pos": lines}).draw(shader)
+    gpu.state.depth_test_set("NONE")
+    gpu.state.blend_set("NONE")
+
+
+def _draw_polygons_uv():
+    context = bpy.context
+    obj = _polygon_fill_object(context)
+    if obj is None or obj.mode == "EDIT" or context.region is None:
+        return
+    lines = _cached_lines(obj, "UV", uv_edge_lines)
+    if not lines:
+        return
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+
+    view = context.region.view2d
+    x0, y0 = view.view_to_region(0.0, 0.0, clip=False)
+    x1, y1 = view.view_to_region(100.0, 100.0, clip=False)
+    sx, sy = (x1 - x0) / 100.0, (y1 - y0) / 100.0
+    pos = [(x0 + u * sx, y0 + v * sy) for u, v in lines]
+    shader = _line_shader(context, 1.2)
+    gpu.state.blend_set("ALPHA")
+    batch_for_shader(shader, "LINES", {"pos": pos}).draw(shader)
+    gpu.state.blend_set("NONE")
+
+
 @bpy.app.handlers.persistent
 def _invalidate_lines(*_args):
     global _revision
@@ -392,6 +505,10 @@ def register(resolve_target, commit):
     bpy.app.handlers.undo_post.append(_invalidate_lines)
     bpy.app.handlers.redo_post.append(_invalidate_lines)
     _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_boundaries, (), "WINDOW", "POST_VIEW")
+    for space, draw, region_pass in (
+            (bpy.types.SpaceView3D, _draw_polygons_3d, "POST_VIEW"),
+            (bpy.types.SpaceImageEditor, _draw_polygons_uv, "POST_PIXEL")):
+        _wire_handles.append((space, space.draw_handler_add(draw, (), "WINDOW", region_pass)))
 
 
 def unregister():
@@ -399,6 +516,10 @@ def unregister():
     if _draw_handle is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, "WINDOW")
         _draw_handle = None
+    while _wire_handles:
+        space, handle = _wire_handles.pop()
+        space.draw_handler_remove(handle, "WINDOW")
+    _wire_cache.clear()
     for handlers in (bpy.app.handlers.depsgraph_update_post,
                      bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
         if _invalidate_lines in handlers:
