@@ -919,6 +919,7 @@ def _point_ucupaint(context, yp, index):
     while len(ui.channels) < len(yp.channels):
         ui.channels.add()
     list_items = ams._uc("ListItem")
+    ams.leave_mask_view(yp)
     yp.active_layer_index = index
     list_items.refresh_list_items(yp)
     list_items.set_active_entity_item(yp.layers[index])
@@ -1121,10 +1122,13 @@ def perform(context, action, shift=False, ctrl=False, alt=False):
         if mask >= 0 and shift:
             layer.masks[mask].enable = not layer.masks[mask].enable
         elif mask >= 0:
+            # Read before painting starts: that already leaves the mask view.
+            viewing = (yp.preview_mode and yp.preview_mode_type == "SPECIFIC_MASK"
+                       and index == yp.active_layer_index and layer.masks[mask].active_edit)
             ams._activate(context, obj)
             bpy.ops.ams.paint(layer_index=index, mask_index=mask)
             if alt:
-                bpy.ops.ams.mask_view(mask_only=not yp.preview_mode)
+                bpy.ops.ams.mask_view(mask_only=not viewing)
         elif layer.type == "IMAGE":
             ams._activate(context, obj)
             bpy.ops.ams.paint(layer_index=index, mask_index=-1)
@@ -1420,6 +1424,26 @@ class AMS_OT_dock_stack(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class AMS_OT_leave_mask_view(bpy.types.Operator):
+    """M: 마스크만 보기에서 재질 보기로"""
+    bl_idname = "ams.leave_mask_view"
+    bl_label = "재질 보기"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        area, screen = context.area, context.screen
+        if not area or area.type not in {"VIEW_3D", "IMAGE_EDITOR", "TEXT_EDITOR"}:
+            return False
+        yp = yp_of(context) if screen and is_dock(screen) else None
+        return bool(yp and yp.preview_mode and yp.preview_mode_type == "SPECIFIC_MASK")
+
+    def invoke(self, context, event):
+        ams.leave_mask_view(yp_of(context))
+        redraw_docks()
+        return {"PASS_THROUGH"}  # M keeps its own meaning (material channel view)
+
+
 class AMS_MT_channels(bpy.types.Menu):
     bl_idname = "AMS_MT_channels"
     bl_label = "채널"
@@ -1558,6 +1582,7 @@ class AMS_MT_layer(bpy.types.Menu):
         layout.operator("ams.add_mask", text="흰 마스크 추가").kind = "WHITE"
         mask = active_mask_index(yp.layers[index])
         if mask >= 0:
+            layout.prop(yp.layers[index].masks[mask], "enable", text="마스크 켜기")
             for idname, text in (("ams.invert_mask", "마스크 반전"), ("ams.remove_mask", "마스크 삭제")):
                 button = layout.operator(idname, text=text)
                 button.layer_index, button.mask_index = index, mask
@@ -1913,7 +1938,7 @@ CLASSES = (
     AMS_MT_channels, AMS_MT_view_channel, AMS_MT_blend, AMS_MT_add_mask, AMS_MT_effects,
     AMS_MT_smart, AMS_MT_layer, AMS_PT_opacity, AMS_PT_properties_material,
     AMS_PT_properties_dock, AMS_OT_convert_material_slots,
-    AMS_OT_add_layer_effect, AMS_OT_remove_layer_effect,
+    AMS_OT_add_layer_effect, AMS_OT_remove_layer_effect, AMS_OT_leave_mask_view,
 )
 
 EVENTS = (
@@ -1966,6 +1991,12 @@ def register():
             _keymaps.append((keymap, item))
         item = keymap.keymap_items.new("ams.dock_hover", "MOUSEMOVE", "ANY")
         _keymaps.append((keymap, item))
+        for name, space in (("Image Paint", "EMPTY"), ("Object Mode", "EMPTY"),
+                            ("3D View", "VIEW_3D"), ("Image", "IMAGE_EDITOR"),
+                            ("Text Generic", "TEXT_EDITOR")):
+            keymap = config.keymaps.new(name=name, space_type=space)
+            item = keymap.keymap_items.new("ams.leave_mask_view", "M", "PRESS", head=True)
+            _keymaps.append((keymap, item))
     # Imported under its add-on name too, like this module is by Material Studio.
     sys.modules.setdefault("atlas_painter_layers", sys.modules[__name__])
     for name in _SIBLINGS:

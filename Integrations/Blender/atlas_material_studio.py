@@ -641,9 +641,17 @@ def _brush_color(context, color):
                 pass
 
 
+def leave_mask_view(yp):
+    """Back from the grayscale mask view to the material (a single channel view stays)."""
+    if yp.preview_mode and yp.preview_mode_type != "CHANNEL":
+        yp.preview_mode = False
+
+
 def _select_target(context, layer_index, mask_index):
     """Make a layer (mask_index -1) or one of its masks the thing the brush paints."""
     yp = _active_yp(context)
+    # Before the index changes: Ucupaint cannot rebuild the mask view for another layer.
+    leave_mask_view(yp)
     yp.active_layer_index = layer_index
     layer = yp.layers[layer_index]
     for index, mask in enumerate(layer.masks):
