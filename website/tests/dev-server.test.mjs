@@ -26,8 +26,18 @@ test("dev server serves the actual static build and a non-cached content hash ma
     assert.equal(manifestResponse.headers.get("cache-control"), "no-store");
     const manifest = await manifestResponse.json();
     assert.equal(manifest.dev, true);
-    assert.deepEqual(manifest.modules.map(module => module.id), ["asset-preview", "manifest-copy"]);
-    assert.deepEqual(manifest.styles.map(style => style.id), ["site-theme", "asset-preview"]);
+    assert.deepEqual(manifest.modules.map(module => module.id), [
+      "asset-preview",
+      "manifest-copy",
+      "substance-painter-mode",
+      "pipeline-studio",
+    ]);
+    assert.deepEqual(manifest.styles.map(style => style.id), [
+      "site-theme",
+      "asset-preview",
+      "substance-painter-mode",
+      "pipeline-studio",
+    ]);
     const sourceResponse = await fetch(`http://127.0.0.1:${port}/modules/manifest-copy.js`);
     const source = await sourceResponse.text();
     const hash = createHash("sha256").update(source).digest("hex").slice(0, 20);

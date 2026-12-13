@@ -10,9 +10,9 @@ import bpy
 
 def _reset_clean():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    addon_utils.enable("bl_ext.user_default.open_painter", default_set=False, persistent=False)
-    addon_utils.enable("substance_painter_mode", default_set=False, persistent=False)
-    addon_utils.enable("substance_painter_export", default_set=False, persistent=False)
+    addon_utils.enable("bl_ext.user_default.open_painter", default_set=True, persistent=False)
+    addon_utils.enable("substance_painter_mode", default_set=True, persistent=False)
+    addon_utils.enable("substance_painter_export", default_set=True, persistent=False)
 
 
 def _write_test_png(path: str, rgba: tuple[float, float, float, float], size: int = 16):
@@ -213,6 +213,174 @@ def test_lossless_export_and_import_roundtrip():
         print("CHECK_SP_IMPORT_LOSSLESS_ROUNDTRIP_OK")
 
 
+def test_origin_export_replace_instances_and_bridge_state():
+    import math
+    from mathutils import Euler, Vector
+    import substance_painter_export as spe
+
+    _reset_clean()
+    prefs = spe._addon_prefs()
+    assert prefs is not None
+    orig_export_dir = prefs.export_dir
+    orig_export_origin = prefs.export_at_origin
+    orig_use_live = prefs.use_live_link
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bridge_dir = os.path.join(tmpdir, "bridge")
+            os.makedirs(bridge_dir, exist_ok=True)
+            prefs.export_dir = bridge_dir
+            prefs.export_at_origin = True
+            prefs.use_live_link = False
+
+            # Dedicated collection used both directly and as a Collection Instance
+            col = bpy.data.collections.new("PropCollection")
+            bpy.context.scene.collection.children.link(col)
+
+            bpy.ops.mesh.primitive_cube_add(size=2.0, location=(5.0, -3.0, 2.0))
+            prop = bpy.context.active_object
+            prop.name = "PropPlaced"
+            prop.rotation_euler = Euler((math.radians(15.0), math.radians(25.0), math.radians(45.0)), "XYZ")
+            prop.scale = Vector((1.5, 2.0, 0.75))
+            # Link solely inside PropCollection so Collection Instance includes it cleanly
+            for c in list(prop.users_collection):
+                c.objects.unlink(prop)
+            col.objects.link(prop)
+
+            mat = bpy.data.materials.new("M_Prop")
+            mat.use_nodes = True
+            prop.data.materials.append(mat)
+
+            # Alt+D linked duplicate placed elsewhere in the world
+            inst = bpy.data.objects.new("PropPlaced_Inst", prop.data)
+            inst.location = Vector((12.0, 4.0, -1.0))
+            inst.rotation_euler = Euler((0.0, 0.0, math.radians(-60.0)), "XYZ")
+            inst.scale = Vector((0.8, 0.8, 0.8))
+            bpy.context.scene.collection.objects.link(inst)
+
+            # Collection Instance Empty pointing to PropCollection
+            col_empty = bpy.data.objects.new("PropPlaced_ColInst", None)
+            col_empty.empty_display_type = "PLAIN_AXES"
+            col_empty.instance_type = "COLLECTION"
+            col_empty.instance_collection = col
+            col_empty.location = Vector((-4.0, 6.0, 1.0))
+            col_empty.rotation_euler = Euler((0.0, 0.0, math.radians(90.0)), "XYZ")
+            bpy.context.scene.collection.objects.link(col_empty)
+
+            orig_prop_loc = prop.location.copy()
+            orig_prop_rot = tuple(prop.rotation_euler)
+            orig_prop_scale = prop.scale.copy()
+            orig_inst_loc = inst.location.copy()
+            orig_col_loc = col_empty.location.copy()
+
+            # Select only PropPlaced and export with export_at_origin=True
+            for o in bpy.context.scene.objects:
+                o.select_set(False)
+            prop.select_set(True)
+            bpy.context.view_layer.objects.active = prop
+
+            res_exp = bpy.ops.export_scene.substance_painter(
+                "EXEC_DEFAULT",
+                launch_painter=False,
+                preflight_action="AS_IS",
+                material_layout="SETS",
+            )
+            assert "FINISHED" in res_exp
+            assert (prop.location - orig_prop_loc).length < 1e-4, "Original placed object moved during origin export"
+            assert (prop.scale - orig_prop_scale).length < 1e-4
+
+            exp_manifest_path = os.path.join(bridge_dir, "atlas_roundtrip_manifest.json")
+            with open(exp_manifest_path, "r", encoding="utf-8") as f:
+                exp_m = json.load(f)
+            assert exp_m.get("export_at_origin") is True
+            assert os.path.isfile(exp_m["mesh_path"])
+
+            # Verify exported FBX geometry sits centered around local origin (0,0,0), NOT baked at (5,-3,2)
+            verify_col = bpy.data.collections.new("_VerifyOriginFBX")
+            bpy.context.scene.collection.children.link(verify_col)
+            before_names = set(bpy.data.objects.keys())
+            bpy.ops.import_scene.fbx(filepath=exp_m["mesh_path"])
+            imported = [bpy.data.objects[n] for n in bpy.data.objects.keys() if n not in before_names and bpy.data.objects[n].type == "MESH"]
+            assert len(imported) >= 1
+            bbox_center = sum((imported[0].matrix_world @ Vector(corner) for corner in imported[0].bound_box), Vector((0, 0, 0))) / 8.0
+            assert bbox_center.length < 0.05, f"Origin-exported FBX should center near (0,0,0), got {bbox_center}"
+            for o in imported:
+                bpy.data.objects.remove(o, do_unlink=True)
+            bpy.data.collections.remove(verify_col)
+
+            # Create an updated high-detail origin mesh FBX + textures mimicking Painter export back to Blender
+            imp_dir = os.path.join(bridge_dir, "textures_from_painter", "PropPlaced")
+            os.makedirs(imp_dir, exist_ok=True)
+            bc_png = os.path.join(imp_dir, "M_Prop_BaseColor.png")
+            nm_png = os.path.join(imp_dir, "M_Prop_Normal.png")
+            _write_test_png(bc_png, (0.2, 0.7, 0.5, 1.0))
+            _write_test_png(nm_png, (0.5, 0.5, 1.0, 1.0))
+
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=1.0, location=(0.0, 0.0, 0.0))
+            painted_src = bpy.context.active_object
+            painted_src.name = "PropPlaced_PainterSrc"
+            painted_src.data.materials.append(mat)
+            updated_fbx = os.path.join(imp_dir, "PropPlaced_from_sp.fbx")
+            for o in bpy.context.scene.objects:
+                o.select_set(False)
+            painted_src.select_set(True)
+            bpy.ops.export_scene.fbx(filepath=updated_fbx, use_selection=True, object_types={"MESH"})
+            bpy.data.objects.remove(painted_src, do_unlink=True)
+
+            sp_manifest = os.path.join(imp_dir, "sp_roundtrip_manifest.json")
+            with open(sp_manifest, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "schema_version": 1,
+                        "mesh_path": updated_fbx,
+                        "normal_format": "OpenGL",
+                        "export_dir": imp_dir,
+                        "texture_sets": [
+                            {"name": "M_Prop", "channels": {"basecolor": bc_png, "normal": nm_png}, "mesh_maps": {}, "layers": []}
+                        ],
+                    },
+                    f,
+                )
+
+            # Re-select ONLY PropPlaced and invoke in-place instance replacement
+            for o in bpy.context.scene.objects:
+                o.select_set(False)
+            prop.select_set(True)
+            bpy.context.view_layer.objects.active = prop
+            old_vert_count = len(prop.data.vertices)
+            assert old_vert_count == 8
+
+            res_rep = bpy.ops.import_scene.substance_painter_replace_instances("EXEC_DEFAULT")
+            assert "FINISHED" in res_rep, f"Replace instances failed: {res_rep}"
+            assert len(prop.data.vertices) > old_vert_count, "PropPlaced mesh was not replaced"
+            assert prop.data == inst.data, "Alt+D instance did not keep shared replaced mesh"
+            assert (prop.location - orig_prop_loc).length < 1e-4, "PropPlaced location shifted after replace"
+            assert tuple(round(v, 3) for v in prop.rotation_euler) == tuple(round(v, 3) for v in orig_prop_rot)
+            assert (prop.scale - orig_prop_scale).length < 1e-4, "PropPlaced scale distorted after replace"
+            assert (inst.location - orig_inst_loc).length < 1e-4, "Alt+D instance location shifted"
+            assert (col_empty.location - orig_col_loc).length < 1e-4, "Collection instance location shifted"
+
+            # Verify live bridge telemetry & command handler
+            state = spe._collect_atlas_bridge_state(bpy.context, probe_painter=False)
+            assert state["ok"] is True
+            assert state["total_affected_instances"] >= 3, f"Expected >=3 instances, got {state['total_affected_instances']}"
+            assert len(state["pipeline_stages"]) == 5
+            assert state["exchange"]["pbr_channels"].get("basecolor") == bc_png
+            assert json.dumps(state)
+
+            cmd_res = spe._exec_atlas_bridge_command("set_pref", {"key": "show_viewport_hud", "value": False})
+            assert cmd_res["ok"] is True
+            assert cmd_res["state"]["prefs"]["show_viewport_hud"] is False
+            spe._exec_atlas_bridge_command("set_pref", {"key": "show_viewport_hud", "value": True})
+
+            print("CHECK_ORIGIN_REPLACE_INSTANCES_AND_BRIDGE_OK")
+    finally:
+        prefs.export_dir = orig_export_dir
+        prefs.export_at_origin = orig_export_origin
+        prefs.use_live_link = orig_use_live
+
+
 if __name__ == "__main__":
     test_lossless_export_and_import_roundtrip()
+    test_origin_export_replace_instances_and_bridge_state()
     print("ALL_ROUNDTRIP_AND_LOWHIGH_CHECKS_PASSED")

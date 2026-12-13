@@ -82,6 +82,9 @@ fn mime_type(path: &Path) -> &'static str {
         "json" => "application/json; charset=utf-8",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "tga" => "image/x-tga",
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
         _ => "application/octet-stream",
@@ -936,7 +939,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
 
     if path_only == "/__api/release_preflight" || path_only == "/__api/release_status" {
         if method != "GET" {
-            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"GET 요청만 허용됩니다.\"}");
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", "{\"ok\":false,\"message\":\"GET 요청만 허용됩니다.\"}".as_bytes());
             return;
         }
         let action = if path_only.ends_with("_status") { "Status" } else { "Preflight" };
@@ -948,12 +951,12 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
 
     if path_only == "/__api/publish_release" {
         if method != "POST" || !has_local_release_origin(&req) {
-            write_http(&mut stream, "403 Forbidden", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"Atlas 앱 안에서만 공개 요청을 시작할 수 있습니다.\"}");
+            write_http(&mut stream, "403 Forbidden", "application/json; charset=utf-8", "{\"ok\":false,\"message\":\"Atlas 앱 안에서만 공개 요청을 시작할 수 있습니다.\"}".as_bytes());
             return;
         }
         let expected_tag = String::from_utf8_lossy(&req_body).trim().to_string();
         if !is_atlas_release_tag(&expected_tag) {
-            write_http(&mut stream, "400 Bad Request", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"버전 확인 값이 올바르지 않습니다. 먼저 공개 준비를 다시 확인하세요.\"}");
+            write_http(&mut stream, "400 Bad Request", "application/json; charset=utf-8", "{\"ok\":false,\"message\":\"버전 확인 값이 올바르지 않습니다. 먼저 공개 준비를 다시 확인하세요.\"}".as_bytes());
             return;
         }
         let root = state.lock().unwrap().repo_root.clone();
@@ -996,6 +999,341 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
         let repo_root = state.lock().unwrap().repo_root.clone();
         let (ok, msg) = run_install_plugins(&repo_root, "all");
         let body = format!("{{\"ok\":{ok},\"message\":\"{}\"}}", json_escape(&msg));
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+const BLENDER_RECEIVER_PORT: u16 = 29877;
+const PAINTER_LIVE_LINK_PORT: u16 = 29876;
+
+fn user_home_dir() -> PathBuf {
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(r"C:\Users\delig"))
+}
+
+fn atlas_bridge_dir() -> PathBuf {
+    let cfg = user_home_dir().join(".atlas_painter_bridge.json");
+    if let Ok(txt) = fs::read_to_string(&cfg) {
+        if let Some(dir) = extract_json_string_field(&txt, "export_dir") {
+            let p = PathBuf::from(dir.trim());
+            if !dir.trim().is_empty() {
+                return p;
+            }
+        }
+    }
+    user_home_dir().join("Documents").join("AtlasPainterBridge")
+}
+
+fn tcp_port_open(port: u16, timeout_ms: u64) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms)).is_ok()
+}
+
+fn query_blender_bridge_line(payload_line: &str, timeout_ms: u64) -> Result<String, String> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], BLENDER_RECEIVER_PORT));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(250))
+        .map_err(|e| format!("Blender bridge offline: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(timeout_ms)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let mut msg = payload_line.trim().to_string();
+    msg.push('\n');
+    stream
+        .write_all(msg.as_bytes())
+        .map_err(|e| format!("Write failed: {e}"))?;
+    let _ = stream.flush();
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if chunk[..n].contains(&b'\n') || buf.len() > 2_097_152 {
+                    break;
+                }
+            }
+            Err(e) => {
+                if buf.is_empty() {
+                    return Err(format!("Read failed: {e}"));
+                }
+                break;
+            }
+        }
+    }
+    let text = String::from_utf8_lossy(&buf).trim().to_string();
+    if text.starts_with('{') {
+        Ok(text)
+    } else {
+        Err("Invalid response from Blender bridge".to_string())
+    }
+}
+
+fn read_json_object_file(path: &Path) -> String {
+    if !path.is_file() {
+        return "null".to_string();
+    }
+    match fs::read_to_string(path) {
+        Ok(s) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with('{') && trimmed.ends_with('}') {
+                trimmed.to_string()
+            } else {
+                "null".to_string()
+            }
+        }
+        Err(_) => "null".to_string(),
+    }
+}
+
+fn discover_offline_bridge_artifacts(export_dir: &Path) -> (String, String, Vec<String>) {
+    let atlas_manifest = read_json_object_file(&export_dir.join("atlas_roundtrip_manifest.json"));
+    let mut newest_sp_path: Option<(std::time::SystemTime, PathBuf)> = None;
+    let tex_root = export_dir.join("textures_from_painter");
+    if let Ok(entries) = fs::read_dir(&tex_root) {
+        for entry in entries.flatten() {
+            let cand = entry.path().join("sp_roundtrip_manifest.json");
+            if cand.is_file() {
+                let mt = fs::metadata(&cand)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                if newest_sp_path.as_ref().map(|(t, _)| mt > *t).unwrap_or(true) {
+                    newest_sp_path = Some((mt, cand));
+                }
+            }
+        }
+    }
+    let sp_manifest = newest_sp_path
+        .as_ref()
+        .map(|(_, p)| read_json_object_file(p))
+        .unwrap_or_else(|| "null".to_string());
+
+    let mut images = Vec::new();
+    let scan_dir = newest_sp_path
+        .as_ref()
+        .and_then(|(_, p)| p.parent().map(PathBuf::from))
+        .unwrap_or_else(|| tex_root.clone());
+    if let Ok(entries) = fs::read_dir(&scan_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "tga" | "bmp") {
+                    images.push(p.to_string_lossy().into_owned());
+                    if images.len() >= 16 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    (atlas_manifest, sp_manifest, images)
+}
+
+fn detect_installed_blenders() -> Vec<(String, PathBuf)> {
+    let mut found = Vec::new();
+    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+    let pf_blender = PathBuf::from(pf).join("Blender Foundation");
+    if let Ok(entries) = fs::read_dir(&pf_blender) {
+        for entry in entries.flatten() {
+            let p = entry.path().join("blender.exe");
+            if p.is_file() {
+                found.push((entry.file_name().to_string_lossy().into_owned(), p));
+            }
+        }
+    }
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let p525 = PathBuf::from(local_app)
+            .join("Programs")
+            .join("Blender Foundation")
+            .join("Blender 5.2.5")
+            .join("blender-5.2.5-windows-x64")
+            .join("blender.exe");
+        if p525.is_file() {
+            found.push(("Blender 5.2.5 Portable".to_string(), p525));
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found
+}
+
+fn blender_bridge_status_json() -> String {
+    let export_dir = atlas_bridge_dir();
+    let painter_live = tcp_port_open(PAINTER_LIVE_LINK_PORT, 90);
+    let installed = detect_installed_blenders();
+    let installed_json: Vec<String> = installed
+        .iter()
+        .map(|(label, path)| {
+            format!(
+                "{{\"label\":\"{}\",\"exe\":\"{}\"}}",
+                json_escape(label),
+                json_escape(&path.to_string_lossy())
+            )
+        })
+        .collect();
+
+    if let Ok(live_json) = query_blender_bridge_line("{\"action\":\"get_atlas_state\"}", 1800) {
+        return format!(
+            "{{\"ok\":true,\"blender_connected\":true,\"painter_live_link\":{painter_live},\"export_dir\":\"{}\",\"installed_blenders\":[{}],\"blender_state\":{live_json}}}",
+            json_escape(&export_dir.to_string_lossy()),
+            installed_json.join(",")
+        );
+    }
+
+    let (atlas_manifest, sp_manifest, images) = discover_offline_bridge_artifacts(&export_dir);
+    let images_json: Vec<String> = images
+        .iter()
+        .map(|p| format!("\"{}\"", json_escape(p)))
+        .collect();
+    format!(
+        "{{\"ok\":true,\"blender_connected\":false,\"painter_live_link\":{painter_live},\"export_dir\":\"{}\",\"installed_blenders\":[{}],\"atlas_manifest\":{atlas_manifest},\"sp_manifest\":{sp_manifest},\"discovered_images\":[{}]}}",
+        json_escape(&export_dir.to_string_lossy()),
+        installed_json.join(","),
+        images_json.join(",")
+    )
+}
+
+fn is_allowed_bridge_command(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "send_to_painter"
+            | "bake_and_send"
+            | "pull_textures"
+            | "replace_instances"
+            | "select_all_instances"
+            | "send_to_unreal"
+            | "set_pref"
+            | "set_preview_channel"
+            | "focus_object"
+            | "open_pipeline_studio"
+    )
+}
+
+fn run_python_sync_addons(repo_root: &Path) -> (bool, String) {
+    let script = repo_root.join("Tools").join("painter_parity").join("sync_and_verify_hashes.py");
+    if script.is_file() {
+        let mut cmd = Command::new("python");
+        cmd.arg(&script);
+        if let Ok(out) = cmd
+            .current_dir(repo_root)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+        {
+            if out.status.success() {
+                let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return (true, format!("Blender 5.0/5.2/5.3/5.2.5 Portable 애드온 동기화 및 해시 검증 완료\n{txt}"));
+            }
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return (false, format!("동기화 오류: {err}"));
+        }
+    }
+    run_install_plugins(repo_root, "substance_painter_export")
+}
+
+    if path_only == "/__api/blender_bridge/status" {
+        let body = blender_bridge_status_json();
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/blender_bridge/exec" {
+        if method != "POST" {
+            write_http(
+                &mut stream,
+                "405 Method Not Allowed",
+                "application/json; charset=utf-8",
+                "{\"ok\":false,\"error\":\"POST only\"}".as_bytes(),
+            );
+            return;
+        }
+        let body_str = String::from_utf8_lossy(&req_body).trim().to_string();
+        let cmd_name = extract_json_string_field(&body_str, "command").unwrap_or_default();
+        if body_str.contains('\n') || body_str.contains('\r') || !body_str.starts_with('{') || !is_allowed_bridge_command(&cmd_name) {
+            write_http(
+                &mut stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                "{\"ok\":false,\"error\":\"유효하지 않은 Blender 브릿지 명령입니다.\"}".as_bytes(),
+            );
+            return;
+        }
+        let forwarded = if extract_json_string_field(&body_str, "action").as_deref() == Some("exec_atlas_command") {
+            body_str
+        } else {
+            format!("{{\"action\":\"exec_atlas_command\",{}", &body_str[1..])
+        };
+        let resp = match query_blender_bridge_line(&forwarded, 45_000) {
+            Ok(json_resp) => json_resp,
+            Err(err) => format!(
+                "{{\"ok\":false,\"blender_connected\":false,\"error\":\"{}\"}}",
+                json_escape(&err)
+            ),
+        };
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", resp.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/blender_bridge/image" {
+        let raw_path = query_param(query, "path");
+        let export_dir = atlas_bridge_dir();
+        let candidate = PathBuf::from(&raw_path);
+        let ext = candidate
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tga") {
+            if let (Ok(canon_root), Ok(canon_file)) = (export_dir.canonicalize(), candidate.canonicalize()) {
+                if canon_file.starts_with(&canon_root) && canon_file.is_file() {
+                    if let Ok(bytes) = fs::read(&canon_file) {
+                        write_http(&mut stream, "200 OK", mime_type(&canon_file), &bytes);
+                        return;
+                    }
+                }
+            }
+        }
+        write_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Image not found");
+        return;
+    }
+
+    if path_only == "/__api/blender_bridge/open_export_dir" {
+        let export_dir = atlas_bridge_dir();
+        let _ = fs::create_dir_all(&export_dir);
+        let _ = Command::new("explorer.exe").arg(&export_dir).spawn();
+        let body = format!(
+            "{{\"ok\":true,\"export_dir\":\"{}\"}}",
+            json_escape(&export_dir.to_string_lossy())
+        );
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/blender_bridge/sync_addons" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let (ok, msg) = run_python_sync_addons(&root);
+        let body = format!("{{\"ok\":{ok},\"message\":\"{}\"}}", json_escape(&msg));
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/blender_bridge/launch_blender" {
+        let requested = query_param(query, "exe");
+        let installed = detect_installed_blenders();
+        let target = installed
+            .iter()
+            .find(|(_, p)| p.to_string_lossy().eq_ignore_ascii_case(&requested))
+            .or_else(|| installed.first())
+            .map(|(lbl, p)| (lbl.clone(), p.clone()));
+        let body = match target {
+            Some((lbl, exe)) => match Command::new(&exe).spawn() {
+                Ok(_) => format!("{{\"ok\":true,\"message\":\"{} 실행 요청됨\"}}", json_escape(&lbl)),
+                Err(e) => format!("{{\"ok\":false,\"message\":\"실행 실패: {}\"}}", json_escape(&e.to_string())),
+            },
+            None => "{\"ok\":false,\"message\":\"설치된 Blender를 찾지 못했습니다.\"}".to_string(),
+        };
         write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
         return;
     }

@@ -3,11 +3,13 @@
   "modules": [
     { "id": "asset-preview", "src": "/modules/asset-preview.js", "hash": "asset-preview-v1" },
     { "id": "manifest-copy", "src": "/modules/manifest-copy.js", "hash": "manifest-copy-v1" },
-    { "id": "substance-painter-mode", "src": "/modules/substance-painter-mode.js", "hash": "substance-painter-mode-ead9fae-v2" }
+    { "id": "substance-painter-mode", "src": "/modules/substance-painter-mode.js", "hash": "substance-painter-mode-ead9fae-v2" },
+    { "id": "pipeline-studio", "src": "/modules/pipeline-studio.js", "hash": "pipeline-studio-v1" }
   ],
   "styles": [
     { "id": "site-theme", "src": "/styles.css", "hash": "site-theme-v1" },
     { "id": "asset-preview", "src": "/modules/asset-preview.css", "hash": "asset-preview-css-v1" },
-    { "id": "substance-painter-mode", "src": "/modules/substance-painter-mode.css", "hash": "substance-painter-mode-css-v1" }
+    { "id": "substance-painter-mode", "src": "/modules/substance-painter-mode.css", "hash": "substance-painter-mode-css-v1" },
+    { "id": "pipeline-studio", "src": "/modules/pipeline-studio.css", "hash": "pipeline-studio-css-v1" }
   ]
 }
