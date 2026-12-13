@@ -36,7 +36,7 @@ DEFAULT_EXPORT_DIR = os.path.join(os.path.expanduser("~"), "Documents", "AtlasPa
 BRIDGE_CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".atlas_painter_bridge.json")
 PAINTER_LIVE_LINK_HOST = "127.0.0.1"
 PAINTER_LIVE_LINK_PORT = 29876
-BLENDER_RECEIVER_PORT = 49877
+BLENDER_RECEIVER_PORT = 29877
 IMAGE_EXTS = {".png", ".tga", ".exr", ".tif", ".tiff", ".jpg", ".jpeg"}
 
 CHANNEL_KEYWORDS = {

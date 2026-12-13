@@ -35,7 +35,7 @@ except ImportError:
 
 HOST = "127.0.0.1"
 PORT = 29876
-BLENDER_RECEIVER_PORT = 49877
+BLENDER_RECEIVER_PORT = 29877
 DEFAULT_BRIDGE_DIR = os.path.join(os.path.expanduser("~"), "Documents", "AtlasPainterBridge")
 BRIDGE_CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".atlas_painter_bridge.json")
 
