@@ -2686,7 +2686,7 @@ class PAINT_OT_painter_shortcut(bpy.types.Operator):
 
     bl_idname = "paint.painter_shortcut"
     bl_label = "Substance Painter Shortcut"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"REGISTER"}  # as in Painter, switching tool or view is not an undo step
 
     action: bpy.props.StringProperty()
 
@@ -3273,7 +3273,9 @@ def _update_substance_2d_channel(self, context):
             if area.type != "IMAGE_EDITOR" or _open_painter_area_registered(area):
                 continue
             area.spaces.active.image = image
-            area.spaces.active.ui_mode = "VIEW"
+            # Polygon Fill needs paint mode to get its 2D clicks; it never paints the map.
+            area.spaces.active.ui_mode = (
+                "PAINT" if getattr(scene, "atlas_polygon_fill_active", False) else "VIEW")
             area.tag_redraw()
             shown += 1
     scene.substance_view_status = (
@@ -4169,6 +4171,7 @@ class PAINT_OT_atlas_polygon_fill_click(bpy.types.Operator):
         hit_face_idx = -1
         hit_point_local = None
         hit_uv = None
+        x, y = event.mouse_x - region.x, event.mouse_y - region.y
 
         if area.type == "VIEW_3D":
             from bpy_extras import view3d_utils
@@ -4176,7 +4179,7 @@ class PAINT_OT_atlas_polygon_fill_click(bpy.types.Operator):
             rv3d = getattr(area.spaces.active, "region_3d", None)
             if rv3d is None:
                 return False
-            coord = (event.mouse_region_x, event.mouse_region_y)
+            coord = (x, y)
             ray_origin_w = view3d_utils.region_2d_to_origin_3d(region, rv3d, coord)
             ray_dir_w = view3d_utils.region_2d_to_vector_3d(region, rv3d, coord)
             inv_mat = obj.matrix_world.inverted()
@@ -4191,7 +4194,7 @@ class PAINT_OT_atlas_polygon_fill_click(bpy.types.Operator):
             uv_layer = getattr(obj.data.uv_layers, "active", None)
             if uv_layer is None:
                 return False
-            u, v = region.view2d.region_to_view(event.mouse_region_x, event.mouse_region_y)
+            u, v = region.view2d.region_to_view(x, y)
             uv_data = uv_layer.data
             for poly in obj.data.polygons:
                 loops = poly.loop_indices
@@ -4215,41 +4218,74 @@ class PAINT_OT_atlas_polygon_fill_click(bpy.types.Operator):
             obj.data, hit_face_idx, mode, hit_point_local=hit_point_local, hit_uv=hit_uv,
             faces_out=faces,
         )
-        if not uv_tris or stroke_key in self._visited_keys:
-            return False
-        self._visited_keys.add(stroke_key)
+        return self._paint(context, uv_tris, faces)
 
+    def _fill_rect(self, context, start, end):
+        """Painter's rectangle drag: every face the rectangle touches, on release."""
+        scene = context.scene
+        obj = context.active_object
+        region = context.region
+        rect = (min(start[0], end[0]), min(start[1], end[1]),
+                max(start[0], end[0]), max(start[1], end[1]))
+        if context.area.type == "VIEW_3D":
+            hits = atlas_face_fill.rect_hits_view(
+                obj, region, context.area.spaces.active.region_3d, rect,
+                scene.atlas_polygon_fill_visible_only)
+        else:
+            low = region.view2d.region_to_view(rect[0], rect[1])
+            high = region.view2d.region_to_view(rect[2], rect[3])
+            hits = atlas_face_fill.rect_hits_uv(obj.data, (*low, *high))
+        uv_tris, faces = atlas_face_fill.fill_triangles(
+            obj.data, hits, scene.atlas_polygon_fill_mode)
+        return self._paint(context, uv_tris, faces)
+
+    def _paint(self, context, uv_tris, faces):
+        scene = context.scene
+        obj = context.active_object
+        if not uv_tris:
+            return False
         img, target_kind, texture_set = _atlas_polygon_fill_resolve_target(context)
         if img is None:
             self.report({"WARNING"}, "Polygon Fill 대상 마스크/페인트 이미지를 찾지 못했습니다.")
             return False
 
+        changes = []
         filled_px = atlas_face_fill.rasterize(
             img, uv_tris, atlas_face_fill.paint_rgb(context, img, target_kind),
             bleed_px=int(getattr(scene, "atlas_polygon_fill_bleed", 2)),
             protect=atlas_face_fill.neighbor_triangles(obj.data, faces),
+            changes=changes,
         )
         if filled_px > 0:
+            atlas_face_fill.commit_history(scene, changes)
             _atlas_polygon_fill_commit(context, img, target_kind, texture_set)
-            self._total_filled += filled_px
             return True
         return False
 
     def invoke(self, context, event):
-        self._visited_keys = set()
-        self._total_filled = 0
-        self._fill_at_event(context, event)
+        region = context.region
+        self._start = (event.mouse_x - region.x, event.mouse_y - region.y)
+        self._dragging = False
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
+        region = context.region
+        at = (event.mouse_x - region.x, event.mouse_y - region.y)
+        if not self._dragging:
+            self._dragging = max(abs(at[0] - self._start[0]), abs(at[1] - self._start[1])) > 4
         if event.type == "MOUSEMOVE":
-            self._fill_at_event(context, event)
+            if self._dragging:
+                atlas_face_fill.set_marquee(region, self._start, at)
             return {"RUNNING_MODAL"}
         if event.type == "LEFTMOUSE" and event.value == "RELEASE":
-            return {"FINISHED"} if self._total_filled > 0 else {"CANCELLED"}
+            atlas_face_fill.set_marquee(region)
+            filled = (self._fill_rect(context, self._start, at) if self._dragging
+                      else self._fill_at_event(context, event))
+            return {"FINISHED"} if filled else {"CANCELLED"}
         if event.type in {"RIGHTMOUSE", "ESC"}:
-            return {"FINISHED"} if self._total_filled > 0 else {"CANCELLED"}
+            atlas_face_fill.set_marquee(region)
+            return {"CANCELLED"}
         return {"RUNNING_MODAL"}
 
 
@@ -9191,25 +9227,24 @@ def register():
         name="Polygon Fill Active",
         default=False,
         description="Enable Substance Painter-style click/drag Polygon Fill in 3D/2D viewports",
+        update=atlas_face_fill.fill_tool_update,
+    )
+    bpy.types.Scene.atlas_polygon_fill_visible_only = BoolProperty(
+        name="보이는 면만",
+        default=True,
+        description="3D 뷰에서 사각형 드래그가 뒤에 가려진 면은 채우지 않습니다",
     )
     bpy.types.Scene.atlas_polygon_fill_mode = EnumProperty(
         name="Polygon Fill Mode",
         items=[
-            ("TRIANGLE", "Tri", "Fill individual triangles", "MESH_DATA", 0),
-            ("POLYGON", "Poly", "Fill quad/n-gon polygons", "FACESEL", 1),
-            ("MESH", "Bucket", "Pour: fill connected faces up to the paint boundary lines", "OBJECT_DATA", 2),
-            ("UV_CHUNK", "UV", "Fill connected UV islands", "UV_ISLANDSEL", 3),
+            ("TRIANGLE", "삼각형", "Fill individual triangles", "MESH_DATA", 0),
+            ("POLYGON", "폴리곤", "Fill quad/n-gon polygons", "FACESEL", 1),
+            ("MESH", "메시", "Pour: fill connected faces up to the paint boundary lines", "OBJECT_DATA", 2),
+            ("UV_CHUNK", "UV 조각", "Fill connected UV islands", "UV_ISLANDSEL", 3),
         ],
         default="POLYGON",
     )
-    bpy.types.Scene.atlas_polygon_fill_value = bpy.props.FloatProperty(
-        name="Polygon Fill Value",
-        default=1.0,
-        min=0.0,
-        max=1.0,
-        subtype="FACTOR",
-        description="Mask fill grayscale value (1.0 = White/Reveal, 0.0 = Black/Hide)",
-    )
+    bpy.types.Scene.atlas_polygon_fill_value = atlas_face_fill.fill_value_property()
     bpy.types.Scene.atlas_polygon_fill_bleed = bpy.props.IntProperty(
         name="UV Bleed (px)",
         default=2,
@@ -9393,7 +9428,7 @@ def register():
 
         km_image = kc.keymaps.new(name="Image", space_type="IMAGE_EDITOR")
         kmi_pf_2d = km_image.keymap_items.new(
-            PAINT_OT_atlas_polygon_fill_click.bl_idname, type="LEFTMOUSE", value="PRESS"
+            PAINT_OT_atlas_polygon_fill_click.bl_idname, type="LEFTMOUSE", value="PRESS", head=True
         )
         _track_sp_kmi(km_image, kmi_pf_2d)
         for key in ("Y", "U", "I"):
@@ -9642,6 +9677,7 @@ def unregister():
         "atlas_polygon_fill_mode",
         "atlas_polygon_fill_value",
         "atlas_polygon_fill_bleed",
+        "atlas_polygon_fill_visible_only",
     ):
         if hasattr(bpy.types.Scene, prop_name):
             delattr(bpy.types.Scene, prop_name)

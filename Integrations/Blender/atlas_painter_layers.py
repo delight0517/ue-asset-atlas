@@ -1615,6 +1615,8 @@ def draw_properties(layout, context):
     layer = yp.layers[index]
     mask_index = active_mask_index(layer)
     brush = context.tool_settings.image_paint.brush
+    if getattr(context.scene, "atlas_polygon_fill_active", False):
+        _draw_polygon_fill(layout, context.scene)
     if mask_index >= 0:
         _draw_mask(layout, context, layer, mask_index, brush)
         return
@@ -1665,6 +1667,21 @@ def draw_properties(layout, context):
             if tree is not None:
                 modifier_ui.draw_modifier_properties(
                     context, "RGB", tree.nodes, modifier, layer, effect_box)
+
+
+def _draw_polygon_fill(layout, scene):
+    """Painter shows the fill mode and grayscale in Properties while 4 is on."""
+    layout.label(text="PROPERTIES - POLYGON FILL")
+    box = layout.box()
+    box.column(align=True).prop(scene, "atlas_polygon_fill_mode", expand=True)
+    box.prop(scene, "atlas_polygon_fill_value", text="Color", slider=True)
+    row = box.row(align=True)
+    row.operator("ams.brush_value", text="흰색").value = 1.0
+    row.operator("ams.brush_value", text="검정").value = 0.0
+    row.operator("paint.atlas_polygon_fill_flip", text="X", icon="ARROW_LEFTRIGHT")
+    row = box.row(align=True)
+    row.prop(scene, "atlas_polygon_fill_visible_only")
+    row.prop(scene, "atlas_polygon_fill_bleed", text="Bleed")
 
 
 def _draw_brush(layout, brush, color):

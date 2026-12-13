@@ -90,7 +90,7 @@ class AMS_OT_painter_tool(bpy.types.Operator):
     """1 붓, 2 지우개 (마스크에서는 흰색/검정으로 칠하기)"""
     bl_idname = "ams.painter_tool"
     bl_label = "Painter 도구"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"REGISTER"}
 
     action: StringProperty()
 
