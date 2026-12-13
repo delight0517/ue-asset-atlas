@@ -24,7 +24,7 @@ bl_info = {
     "category": "Material",
 }
 
-CATEGORY = "Seam & Painter"
+CATEGORY = "Painting"
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".exr", ".tga", ".bmp", ".webp"}
 MIX_TAG = "ams_mix"  # custom property marking a mixed material
 PICK_TAG = "ams_picked"  # names of the checked layers, stored on the layer tree
@@ -337,7 +337,7 @@ def stack_material(context, source, name=""):
         raise
 
 
-def _stack_onto(context, source):
+def _stack_onto(context, source, mask=True):
     obj = context.active_object
     uv = ensure_uv(context, obj)
     yp = _active_yp(context)
@@ -370,7 +370,7 @@ def _stack_onto(context, source):
         index = next(i for i, layer in enumerate(yp.layers) if layer.name == name)
         yp.active_layer_index = index
         layer = yp.layers[index]
-        if not any(mask.type == "IMAGE" for mask in layer.masks):
+        if mask and not any(item.type == "IMAGE" for item in layer.masks):
             bpy.ops.wm.y_new_layer_mask(
                 type="IMAGE", name=_unique(name + " 마스크", layer.masks),
                 color_option="BLACK", uv_map=uv)

@@ -6,6 +6,9 @@ a dedicated (empty) Text Editor area of a marked screen. `build()` returns the
 widgets for a region size; drawing and clicking both use that one list.
 """
 
+import importlib
+import sys
+
 import bpy
 from bpy.props import EnumProperty, IntProperty, StringProperty
 
@@ -1170,6 +1173,26 @@ def _tool(context, key):
 
 # ---------------------------------------------------------------- operators and menus
 
+def drop_target(context, y):
+    """(dest, parent, line_y, inset) for a cursor height over the drawn rows, or None."""
+    yp = yp_of(context)
+    if yp is None or _state["tab"] != "LAYERS":
+        return None
+    s = context.preferences.system.ui_scale
+    for index, row_y, row_h in _state.get("rows", ()):
+        if not row_y <= y < row_y + row_h or index >= len(yp.layers):
+            continue
+        layer = yp.layers[index]
+        part = (y - row_y) / row_h
+        inset = 30 * s + depth_of(yp, layer) * 14 * s
+        if layer.type == "GROUP" and 0.3 <= part <= 0.7:
+            return index + 1, index, row_y + row_h / 2, inset + 30 * s
+        if part > 0.5:
+            return index, layer.parent_idx, row_y + row_h, inset
+        return block_end(yp, index) + 1, layer.parent_idx, row_y, inset
+    return None
+
+
 def opens_popup(action):
     """Menus open when the button is released; opened on press they close again at once."""
     return action[0] in {"blend", "opacity", "channel_menu"} or (
@@ -1262,23 +1285,6 @@ class AMS_OT_dock_event(bpy.types.Operator):
         redraw_docks()
         return {"FINISHED"}
 
-    def _drop_target(self, context, y):
-        """(dest, parent, line_y, inset) for the cursor height, or None."""
-        yp = yp_of(context)
-        s = context.preferences.system.ui_scale
-        for index, row_y, row_h in _state.get("rows", ()):
-            if not row_y <= y < row_y + row_h:
-                continue
-            layer = yp.layers[index]
-            part = (y - row_y) / row_h
-            inset = 30 * s + depth_of(yp, layer) * 14 * s
-            if layer.type == "GROUP" and 0.3 <= part <= 0.7:
-                return index + 1, index, row_y + row_h / 2, inset + 30 * s
-            if part > 0.5:
-                return index, layer.parent_idx, row_y + row_h, inset
-            return block_end(yp, index) + 1, layer.parent_idx, row_y, inset
-        return None
-
     def modal(self, context, event):
         if self._popup is not None:
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
@@ -1290,13 +1296,13 @@ class AMS_OT_dock_event(bpy.types.Operator):
             if abs(event.mouse_region_y - self._start) > 8:
                 self._dragging = True
             if self._dragging:
-                target = self._drop_target(context, event.mouse_region_y)
+                target = drop_target(context, event.mouse_region_y)
                 _state["drop"] = target[2:] if target else None
                 context.area.tag_redraw()
         elif event.type == "LEFTMOUSE" and event.value == "RELEASE":
             _state["drop"] = None
             if self._dragging:
-                target = self._drop_target(context, event.mouse_region_y)
+                target = drop_target(context, event.mouse_region_y)
                 if target:
                     move_layer(context, self._source, target[0], target[1])
             redraw_docks()
@@ -1724,6 +1730,7 @@ class AMS_PT_properties_dock(_Properties, bpy.types.Panel):
 def _draw_view_header(self, context):
     if not is_dock(context.screen):
         return
+    self.layout.operator("ams.assets_panel", text="ASSETS", icon="MATERIAL")
     yp = ams._active_yp(context)
     if yp is None:
         return
@@ -1864,6 +1871,9 @@ class AMS_OT_painter_screen(bpy.types.Operator):
             and hasattr(context.scene, "substance_painter_mode") and not open_painter_installed()
         if painter and not context.scene.substance_painter_mode:
             bpy.ops.paint.enter_substance_mode()
+        if not painter and hasattr(context.scene, "substance_painter_mode"):
+            # Switches on that add-on's Painter keys only; the screen stays ours.
+            context.scene.substance_painter_mode = True
         state = {"tries": 0, "areas": None, "plain": not painter}
 
         def step():
@@ -1887,6 +1897,8 @@ class AMS_OT_painter_screen(bpy.types.Operator):
                             return 0.3
                 if not add_dock(window, state) and state["tries"] < 30:
                     return 0.3
+                if not _sibling("atlas_painter_assets").add_panel(window, state) and state["tries"] < 40:
+                    return 0.3
             except (RuntimeError, StopIteration) as exc:
                 print("PAINTER_DOCK_ERR:", repr(exc))
             return None
@@ -1908,6 +1920,14 @@ EVENTS = (
     ("LEFTMOUSE", "PRESS"), ("LEFTMOUSE", "DOUBLE_CLICK"), ("RIGHTMOUSE", "PRESS"),
     ("WHEELUPMOUSE", "PRESS"), ("WHEELDOWNMOUSE", "PRESS"),
 )
+
+
+_SIBLINGS = ("atlas_painter_assets", "atlas_painter_keys")
+
+
+def _sibling(name):
+    """A part of this screen shipped next to this file (it imports this module)."""
+    return importlib.import_module(name)
 
 
 @bpy.app.handlers.persistent
@@ -1946,6 +1966,13 @@ def register():
             _keymaps.append((keymap, item))
         item = keymap.keymap_items.new("ams.dock_hover", "MOUSEMOVE", "ANY")
         _keymaps.append((keymap, item))
+    # Imported under its add-on name too, like this module is by Material Studio.
+    sys.modules.setdefault("atlas_painter_layers", sys.modules[__name__])
+    for name in _SIBLINGS:
+        module = _sibling(name)
+        if module.apl is not sys.modules[__name__]:
+            module = importlib.reload(module)  # an add-on update reloaded this module
+        module.register()
 
 
 def unregister():
@@ -1953,6 +1980,8 @@ def unregister():
     if not _registered:
         return
     _registered = False
+    for name in _SIBLINGS:
+        _sibling(name).unregister()
     for keymap, item in _keymaps:
         keymap.keymap_items.remove(item)
     _keymaps.clear()
