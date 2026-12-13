@@ -38,10 +38,17 @@ blender.exe --factory-startup --no-window-focus --enable-event-simulate --window
 
 ## 남은 단계
 
-1. 필 레이어 색 변경 흐름 확인·다듬기
-2. 폴더 + 필 레이어 + 블랙 마스크
-3. 마스크에 흰색 폴리곤 필 클릭·드래그
-4. 화면 배치를 Painter 와 똑같이
+1. 폴더 + 필 레이어 + 블랙 마스크
+2. 마스크에 흰색 폴리곤 필 클릭·드래그
+3. 화면 배치를 Painter 와 똑같이
+
+## 필 레이어 색 변경 (확인 완료, 코드 변경 없음)
+
+레이어 바의 필(양동이) 버튼 → 속성 창 `Base Color` 칸 클릭 → 색 선택기. 모델과 레이어 썸네일이 바로 바뀌고
+선택기는 바깥을 클릭하면 닫힌다. `Ctrl+Z`/`Ctrl+Y` 동작. 레이어마다 색이 따로 유지된다.
+2026-12-13, Blender 5.3.0: `Tools/painter_parity/verify_fill_color.py`(같은 명령 형식) 13개 통과.
+
+한계: 나무·녹·스틸 같은 텍스처 기본 재질은 이미지 레이어라 Base Color 칸이 없다.
 
 ## 되돌리기
 
