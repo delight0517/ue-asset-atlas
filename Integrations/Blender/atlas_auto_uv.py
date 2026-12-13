@@ -361,6 +361,27 @@ class ATLASUV_OT_unwrap(Operator):
         return {"FINISHED"}
 
 
+class ATLASUV_OT_recalc_outside_and_flip(Operator):
+    bl_idname = "atlas_auto_uv.recalc_outside_and_flip"
+    bl_label = "Recalculate Outside + Flip"
+    bl_description = "Recalculate normals outside (Shift+N) and immediately flip selected faces"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        obj = context.active_object
+        if not obj or obj.type != "MESH" or context.mode != "EDIT_MESH":
+            self.report({"WARNING"}, "Edit Mode에서 메시 오브젝트를 선택한 상태로 실행하세요.")
+            return {"CANCELLED"}
+        try:
+            bpy.ops.mesh.normals_make_consistent(inside=False)
+            bpy.ops.mesh.flip_normals()
+        except RuntimeError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Recalculate Outside + Flip applied.")
+        return {"FINISHED"}
+
+
 class VIEW3D_PT_atlas_auto_uv(Panel):
     bl_label = "Atlas Auto UV"
     bl_idname = "VIEW3D_PT_atlas_auto_uv"
@@ -385,8 +406,26 @@ class VIEW3D_PT_atlas_auto_uv(Panel):
             layout.label(text=f"Mesh proportions: {obj.dimensions.x:.3f} × {obj.dimensions.y:.3f} × {obj.dimensions.z:.3f}")
         layout.label(text="Auto uses seams when present; otherwise Smart UV.")
 
+        box = layout.box()
+        box.label(text="Normals / Face Orientation", icon="NORMALS_FACE")
+        space = context.space_data
+        if space and space.type == "VIEW_3D" and hasattr(space, "overlay"):
+            box.prop(
+                space.overlay,
+                "show_face_orientation",
+                text="Show Face Orientation",
+                toggle=True,
+                icon="NORMALS_FACE",
+            )
+        box.operator(ATLASUV_OT_recalc_outside_and_flip.bl_idname, icon="FILE_REFRESH")
 
-CLASSES = (AtlasAutoUVSettings, ATLASUV_OT_unwrap, VIEW3D_PT_atlas_auto_uv)
+
+CLASSES = (
+    AtlasAutoUVSettings,
+    ATLASUV_OT_unwrap,
+    ATLASUV_OT_recalc_outside_and_flip,
+    VIEW3D_PT_atlas_auto_uv,
+)
 
 
 def register():
