@@ -25,7 +25,8 @@ bl_info = {
 }
 
 DOCK_TAG = "ams_dock"  # custom property on a screen that hosts the layer stack
-TABS = (("LAYERS", "LAYERS"), ("SETTINGS", "TEXTURE SET SETTINGS"), ("SETS", "TEXTURE SET LIST"))
+TABS = (("LAYERS", "LAYERS"), ("SETTINGS", "TEXTURE SET SETTINGS"))
+SET_ROWS = 4  # material slots shown in TEXTURE SET LIST above the tabs
 TOOLS = (
     ("EFFECT", "wand", "효과 추가"), ("MASK", "mask", "마스크 추가"), ("PAINT", "brush", "페인트 레이어"),
     ("FILL", "bucket", "필 레이어"), ("SMART", "smart", "스마트 머티리얼"), ("FOLDER", "folder", "폴더"),
@@ -145,19 +146,18 @@ def build(context, width, height, scale=1.0):
     """Widgets for a region of this size, back to front, y measured from the bottom."""
     s = scale
     items = [Widget(0, 0, width, height, "rect", color=BG)]
-    top = height - 26 * s
+    # Painter's right column: TEXTURE SET LIST on top, then the tabs and the layers.
+    top = _build_sets(items, context, width, height, s) - 28 * s
     items.append(Widget(0, top, width, 26 * s, "rect", color=LINE))
     x = 0
     for index, (key, label) in enumerate(TABS):
-        tab_width = min(width - x, (62 if index == 0 else (width / s - 62) / 2) * s)
+        tab_width = min(width - x, (62 if index == 0 else width / s - 62) * s)
         on = _state["tab"] == key
         items.append(Widget(x, top, tab_width - 1, 26 * s, "tab", ("tab", key), text=label, on=on))
         x += tab_width
     body_top = top
     yp = yp_of(context)
-    if _state["tab"] == "SETS":
-        _build_sets(items, context, width, body_top, s)
-    elif yp is None:
+    if yp is None:
         obj = context.active_object
         slots = obj.material_slots if obj and obj.type == "MESH" else ()
         if len(slots) > 1:
@@ -180,15 +180,21 @@ def build(context, width, height, scale=1.0):
 
 
 def _build_sets(items, context, width, top, s):
+    """TEXTURE SET LIST: one row per material slot. Returns where the next panel starts."""
     obj = context.active_object
     slots = obj.material_slots if obj and obj.type == "MESH" else []
-    y = top
-    for index, slot in enumerate(slots):
-        y -= 30 * s
+    y = top - 24 * s
+    items.append(Widget(0, y, width, 24 * s, "rect", color=LINE))
+    items.append(Widget(8 * s, y + 4 * s, width - 16 * s, 16 * s, "text",
+                        text="TEXTURE SET LIST"))
+    first = max(0, obj.active_material_index - SET_ROWS + 1) if slots else 0
+    for index, slot in list(enumerate(slots))[first:first + SET_ROWS]:
+        y -= 24 * s
         on = index == obj.active_material_index
-        items.append(Widget(4 * s, y + 2 * s, width - 8 * s, 27 * s, "row", ("set", index), on=on))
-        items.append(Widget(12 * s, y + 8 * s, width - 24 * s, 16 * s, "text",
+        items.append(Widget(4 * s, y + s, width - 8 * s, 22 * s, "row", ("set", index), on=on))
+        items.append(Widget(12 * s, y + 4 * s, width - 24 * s, 16 * s, "text",
                             text=slot.material.name if slot.material else "(빈 슬롯)"))
+    return y
 
 
 def _build_settings(items, yp, width, top, s):
@@ -388,6 +394,19 @@ GLYPHS = {
     "smart": [[(0.5, 0.9), (0.14, 0.7), (0.14, 0.3), (0.5, 0.1), (0.86, 0.3), (0.86, 0.7), (0.5, 0.9)],
               [(0.14, 0.7), (0.5, 0.5), (0.86, 0.7)], [(0.5, 0.5), (0.5, 0.1)]],
     "folder": [[(0.1, 0.2), (0.1, 0.8), (0.4, 0.8), (0.5, 0.68), (0.9, 0.68), (0.9, 0.2), (0.1, 0.2)]],
+    # The left tool bar (atlas_painter_assets).
+    "eraser": [[(0.1, 0.34), (0.56, 0.84), (0.9, 0.56), (0.46, 0.1), (0.28, 0.1), (0.1, 0.34)],
+               [(0.34, 0.6), (0.68, 0.32)], [(0.46, 0.1), (0.9, 0.1)]],
+    "projection": [[(0.08, 0.34), (0.08, 0.92), (0.66, 0.92), (0.66, 0.34), (0.08, 0.34)],
+                   [(0.4, 0.62), (0.9, 0.12)], [(0.9, 0.44), (0.9, 0.12), (0.58, 0.12)]],
+    "polyfill": [[(0.1, 0.14), (0.9, 0.14), (0.62, 0.86), (0.1, 0.14)],
+                 [(0.36, 0.5), (0.76, 0.5), (0.5, 0.14), (0.36, 0.5)]],
+    "smudge": [[(0.5, 0.92), (0.24, 0.5), (0.28, 0.24), (0.5, 0.1), (0.72, 0.24), (0.76, 0.5),
+                (0.5, 0.92)], [(0.38, 0.4), (0.44, 0.26)]],
+    "clone": [[(0.36, 0.88), (0.64, 0.88), (0.6, 0.52), (0.82, 0.48), (0.82, 0.28),
+               (0.18, 0.28), (0.18, 0.48), (0.4, 0.52), (0.36, 0.88)], [(0.14, 0.12), (0.86, 0.12)]],
+    "dropper": [[(0.1, 0.1), (0.16, 0.3), (0.56, 0.7), (0.7, 0.56), (0.3, 0.16), (0.1, 0.1)],
+                [(0.5, 0.78), (0.78, 0.5)], [(0.62, 0.68), (0.78, 0.9), (0.9, 0.78), (0.68, 0.62)]],
     "trash": [[(0.25, 0.72), (0.3, 0.1), (0.7, 0.1), (0.75, 0.72)], [(0.14, 0.74), (0.86, 0.74)],
               [(0.38, 0.76), (0.4, 0.9), (0.6, 0.9), (0.62, 0.76)], [(0.42, 0.24), (0.42, 0.6)],
               [(0.58, 0.24), (0.58, 0.6)]],
@@ -1735,16 +1754,6 @@ class _Properties:
         draw_properties(self.layout, context)
 
 
-def _painter_dock_panel():
-    """The properties dock of the separate Substance Painter Mode add-on, if it is on."""
-    return getattr(bpy.types, "PROPERTIES_PT_substance_painter_dock", None)
-
-
-def _draw_in_painter_dock(self, context):
-    if is_dock(context.screen):
-        draw_properties(self.layout, context)
-
-
 class AMS_PT_properties_material(_Properties, bpy.types.Panel):
     bl_idname = "AMS_PT_properties_material"
     bl_context = "material"
@@ -1761,12 +1770,8 @@ class AMS_PT_properties_dock(_Properties, bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        # With the painter add-on the same content is drawn at the top of its dock.
-        if not is_dock(context.screen):
-            return False
-        # In the painter add-on's mode the same content is at the top of its own dock.
-        return _painter_dock_panel() is None \
-            or not getattr(context.scene, "substance_painter_mode", False)
+        # The painter add-on's own dock is hidden on this screen (atlas_painter_toolbar).
+        return is_dock(context.screen)
 
 
 def _draw_view_header(self, context):
@@ -1845,10 +1850,6 @@ def add_dock(window, state):
                 area.spaces.active.shading.type = "MATERIAL"
             area.tag_redraw()
         return True
-    panel = _painter_dock_panel()
-    if panel is not None and not _state.get("prepended"):
-        panel.prepend(_draw_in_painter_dock)
-        _state["prepended"] = panel
     views = [a for a in screen.areas if a.type == "VIEW_3D"]
     if not views:
         return False
@@ -1860,7 +1861,11 @@ def add_dock(window, state):
     panels = [a for a in screen.areas if a.type == "PROPERTIES"]
     if panels:
         side = max(panels, key=lambda a: a.x + a.width)
-        if side.spaces.active.context != "PHYSICS":
+        # The physics tab is empty apart from our panel, so it reads like Painter's
+        # Properties window. Material and the other tabs stay one click away.
+        try:
+            side.spaces.active.context = "PHYSICS"
+        except TypeError:
             side.spaces.active.context = "MATERIAL"
         if side.width >= 620 * scale:
             direction, factor = "VERTICAL", 0.5
@@ -1941,6 +1946,7 @@ class AMS_OT_painter_screen(bpy.types.Operator):
                     return 0.3
                 if not _sibling("atlas_painter_assets").add_panel(window, state) and state["tries"] < 40:
                     return 0.3
+                _sibling("atlas_painter_toolbar").style(window, frame=True)
             except (RuntimeError, StopIteration) as exc:
                 print("PAINTER_DOCK_ERR:", repr(exc))
             return None
@@ -1964,7 +1970,7 @@ EVENTS = (
 )
 
 
-_SIBLINGS = ("atlas_painter_assets", "atlas_painter_keys")
+_SIBLINGS = ("atlas_painter_toolbar", "atlas_painter_assets", "atlas_painter_keys")
 
 
 def _sibling(name):
@@ -2043,12 +2049,6 @@ def unregister():
     if _drop_thumb in ams.thumb_listeners:
         ams.thumb_listeners.remove(_drop_thumb)
     bpy.types.VIEW3D_HT_header.remove(_draw_view_header)
-    panel = _state.pop("prepended", None)
-    if panel is not None:
-        try:
-            panel.remove(_draw_in_painter_dock)
-        except (ValueError, AttributeError, RuntimeError):
-            pass
     _textures.clear()
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

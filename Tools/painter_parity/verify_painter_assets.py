@@ -276,9 +276,9 @@ def scenario():
     check(not model().data.use_paint_mask, "1 does not toggle Blender's face mask selection")
     yield from press("2 eraser paints black on a mask", "TWO", color, lambda a, b: b == 0.0)
     yield from press("1 paints white again", "ONE", color, lambda a, b: b == 1.0)
-    yield from press("C next channel", "C", lambda: scene.substance_view_mode, changed)
-    yield from press("M material view", "M", lambda: scene.substance_view_mode,
-                     lambda a, b: b == "MATERIAL")
+    yield from press("C next channel", "C", lambda: apl.viewed_channel(yp()), changed)
+    yield from press("M material view", "M", lambda: apl.viewed_channel(yp()),
+                     lambda a, b: b == -1)
 
     for label, button, value in (("Alt+left orbit", "LEFTMOUSE", rotation),
                                  ("Alt+middle pan", "MIDDLEMOUSE", location),

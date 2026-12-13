@@ -18,6 +18,14 @@ import atlas_painter_layers as apl
 PANEL_TEXT = "Atlas ASSETS"  # text block that marks the assets area
 THUMB = 128
 TILE_W, TILE_H = 92, 108
+BAR_W = 34  # Painter's tool bar, the strip at the far left
+# action of ams.painter_tool, glyph, key shown in the hint
+TOOL_BAR = (
+    ("TOOL_PAINT", "brush", "붓 (1)"), ("TOOL_ERASER", "eraser", "지우개 (2)"),
+    ("PROJECTION", "projection", "투영 (3)"), ("TOOL_FILL", "polyfill", "폴리곤 필 (4)"),
+    ("TOOL_SMEAR", "smudge", "문지르기 (5)"), ("TOOL_CLONE", "clone", "복제 (6)"),
+    ("PICK", "dropper", "색 집기 (P)"),
+)
 CATEGORIES = (("ALL", "All"), ("LIBRARY", "기본 재질"), ("FILE", "이 파일"))
 
 _state = {"category": "ALL", "scroll": 0, "selected": None, "drag": None}
@@ -231,6 +239,8 @@ def build(context, width, height, scale=1.0):
     s = scale
     Widget = apl.Widget
     items = [Widget(0, 0, width, height, "rect", color=apl.BG)]
+    bar = BAR_W * s
+    width -= bar  # the tiles are laid out as if the area started right of the tool bar
     top = height - 26 * s
     body = top - 30 * s
     columns = max(1, int(width // (TILE_W * s)))
@@ -261,7 +271,41 @@ def build(context, width, height, scale=1.0):
     for index, (key, label) in enumerate(CATEGORIES):
         items.append(Widget(index * part, body + 2 * s, part - 1, 26 * s, "tab",
                             ("category", key), text=label, on=_state["category"] == key))
+    for widget in items[1:]:
+        widget.x += bar
+    items.append(Widget(0, 0, bar - s, height, "rect", color=apl.PANEL))
+    used = _current_tool(context)
+    y = height - 4 * s
+    for action, glyph, tip in TOOL_BAR:
+        y -= 30 * s
+        if used == action:
+            items.append(Widget(2 * s, y, bar - 5 * s, 28 * s, "rect", color=apl.BLUE))
+        items.append(Widget(3 * s, y + 2 * s, bar - 7 * s, 24 * s, "icon",
+                            ("painter_tool", action), glyph=glyph, tip=tip))
     return items
+
+
+def _current_tool(context):
+    import atlas_painter_toolbar as toolbar
+
+    return toolbar.current_tool(context)
+
+
+def _run_tool(context, action):
+    """A click on the tool bar does what the key does, in the 3D or 2D view."""
+    import atlas_painter_toolbar as toolbar
+
+    obj = context.active_object
+    found = toolbar.views(context.screen, "VIEW_3D") or toolbar.views(context.screen)
+    if obj is None or obj.type != "MESH" or not found:
+        raise RuntimeError("메시 오브젝트를 먼저 선택해 주세요")
+    with toolbar.area_override(context.window, found[0]):
+        if obj.mode != "TEXTURE_PAINT":
+            bpy.ops.object.mode_set(mode="TEXTURE_PAINT")
+        if action == "PICK":
+            bpy.ops.ams.painter_pick("INVOKE_DEFAULT")
+        else:
+            bpy.ops.ams.painter_tool(action=action)
 
 
 class _Painter(apl.Painter):
@@ -495,6 +539,13 @@ class AMS_OT_assets_event(bpy.types.Operator):
         widget = apl.hit(items, event.mouse_region_x, event.mouse_region_y)
         if widget is None:
             return {"CANCELLED"}
+        if widget.action[0] == "painter_tool":
+            try:
+                _run_tool(context, widget.action[1])
+            except RuntimeError as exc:
+                self.report({"WARNING"}, str(exc))
+            redraw(context.window)
+            return {"CANCELLED"}
         if widget.action[0] == "category":
             _state["category"], _state["scroll"] = widget.action[1], 0
             request_previews()
@@ -611,7 +662,7 @@ def add_panel(window, state):
     if not views:
         return True
     left = min(views, key=lambda a: (a.x, -a.width * a.height))
-    factor = min(0.35, max(0.12, 2 * TILE_W * scale * 1.05 / left.width))
+    factor = min(0.35, max(0.12, (2 * TILE_W * 1.05 + BAR_W) * scale / left.width))
     state["assets"] = {a.as_pointer() for a in apl._split(window, left, "VERTICAL", factor)}
     return False
 

@@ -109,8 +109,23 @@ def line(start, end, steps=4):
 
 
 def under_rect(start, end):
-    """Faces seen at a grid of points inside a rectangle of the 3D view."""
-    return {face_under((x, y)) for x, _ in line(start, end, 12) for _, y in line(start, end, 12)} - {-1}
+    """Faces seen at a grid of points inside a rectangle of the 3D view.
+
+    A face seen at one point only can be a sliver thinner than the fill's own sampling
+    step (which depends on the view size), so it is not required.
+    """
+    seen = [face_under((x, y)) for x, _ in line(start, end, 12) for _, y in line(start, end, 12)]
+    return {face for face in seen if face >= 0 and seen.count(face) > 1}
+
+
+def face_middle(index):
+    """Window point of a face's centre, away from the red wire lines."""
+    area = view_area()
+    region = region_of(area)
+    point = view3d_utils.location_3d_to_region_2d(
+        region, area.spaces.active.region_3d,
+        model().matrix_world @ model().data.polygons[index].center)
+    return region.x + point.x, region.y + point.y
 
 
 def facing_away(found):
@@ -193,7 +208,7 @@ def scenario():
     check(face in clicked, f"3D click fills the face under the pointer: {sorted(clicked)}")
     check(len(clicked) <= 2, f"only that face (and its UV twin) is filled: {len(clicked)}")
     single = white(inner)
-    shows_face = rgb_at(pixels("p2_click.png"), at)
+    shows_face = rgb_at(pixels("p2_click.png"), face_middle(face))
     check(shows_face[2] > shows_face[0] + 40, f"the model reveals the fill on that face: {shows_face}")
 
     yield from press("Z", ctrl=True)
@@ -365,7 +380,7 @@ def scenario():
     filled = white_faces(folder)
     check(crossed <= filled, f"drag fills the folder mask: missed {sorted(crossed - filled)}")
     check(white(inner) == len(mask_of(inner)), "the inner mask is not touched")
-    shows_face = rgb_at(pixels("p8_folder.png"), at)
+    shows_face = rgb_at(pixels("p8_folder.png"), face_middle(face))
     check(shows_face[2] > shows_face[0] + 40, f"the folder shows through: {shows_face}")
     yield from press("Z", view_point(), ctrl=True)
     check(white(folder) == 0, f"Ctrl+Z on the folder mask: {white(folder)}")

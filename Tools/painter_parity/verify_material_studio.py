@@ -317,9 +317,8 @@ def check_painter_layers(ams, common):
     # Tabs.
     click(("tab", "SETTINGS"))
     check(any(w.action == ("channel", 1) for w in widgets()), "texture set settings lists channels")
-    click(("tab", "SETS"))
-    check(any(w.action == ("set", 0) for w in widgets()), "texture set list shows material slots")
     click(("tab", "LAYERS"))
+    check(any(w.action == ("set", 0) for w in widgets()), "texture set list shows material slots")
 
     # Display thumbnails: transparent paint layers sit on a checker.
     blank = bpy.data.images.new("blank", 8, 8, alpha=True)

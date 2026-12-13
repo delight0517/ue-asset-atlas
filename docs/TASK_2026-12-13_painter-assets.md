@@ -19,27 +19,45 @@ blender.exe --factory-startup --no-window-focus --enable-event-simulate --window
 
 2026-12-13, Blender 5.3.0: 새 검사 43개 통과, 기존 `verify_material_studio.py` 182개 / `_gui.py` 16개 통과.
 
+## 화면 배치 (확인 완료)
+
+왼쪽 도구 모음(붓·지우개·투영·폴리곤 필·문지르기·복제·피커) + ASSETS, 가운데 3D | 2D, 오른쪽
+TEXTURE SET LIST · LAYERS/TEXTURE SET SETTINGS · PROPERTIES, 뷰 위에 옵션 바(크기·흐름·경도·간격·채널,
+대칭·Lazy·Stencil, 3D|2D 전환·Persp/Ortho·환경 회전·Export). 2D 뷰는 처음부터 UV 전체를 보여준다.
+아이콘과 재질 그림은 직접 만든 것이다. 구현: `atlas_painter_toolbar.py`.
+
 ## 조작 비교
 
-| Painter 조작 | 상태 |
+| Painter 조작 | 상태 (2026-12-14, Blender 5.3.0 화면 검사) |
 |---|---|
-| `1` 붓, `2` 지우개 | 이번에 연결 (블렌더 면 선택 토글과 충돌 해결). 확인됨 |
-| `4` 폴리곤 필 전환, `X` 흑백 반전, `[` `]` 크기 | 기존 기능, 이 화면에서 꺼져 있던 것을 켬. 확인됨 |
-| `C` 채널, `M` 머티리얼 보기 | 위와 같음. 확인됨 |
-| `5` 문지르기, `6` 복제, `Shift+C`, `B`, `Shift+B`, `F8`, `F9`, `Y/U/I` | 기존 키맵을 켬. 이 화면에서는 미확인 |
-| `Alt`+왼/가운데/오른쪽 드래그 카메라, `F` 맞추기 | 신규. 확인됨 (2D 뷰 쪽은 미확인) |
-| `Ctrl`+오른쪽 드래그 크기/경도 | 신규. 크기 확인, 경도 미확인 |
-| `Delete`, `Ctrl+D`, `Ctrl+G` (레이어 목록 위) | 신규. 확인됨 |
-| `Ctrl+Z`, `Ctrl+Y` | 확인됨 (`Ctrl+Y` 신규) |
-| 레이어 바의 효과·마스크·붓·필·스마트·폴더·삭제 버튼 | 기존 도크에 있음 |
-| `F1`~`F4` 화면 전환, `Tab` UI 숨김 | 없음 (화면 배치 단계) |
-| `Ctrl`+왼쪽 드래그 흐름/회전, `Shift`+오른쪽 환경 회전, `Alt+Shift` 스냅 회전 | 없음 |
-| `S` 스텐실, `L` 대칭, `3` 투영, `P` 재질 피커, `Ctrl+Shift+E` 내보내기 | 이 화면에는 없음 |
+| `1` `2` `4` `5` `6`, `3` 투영 | 확인됨. 왼쪽 도구 모음 버튼도 같음 |
+| `X`, `[` `]`, `Ctrl+Z`, `Ctrl+Y` | 확인됨 |
+| `C` / `Shift+C` / `M` | 확인됨 (레이어 채널 보기를 실제로 바꿈) |
+| `B` / `Shift+B` | 모드 값이 바뀌는 것만 확인. 구운 메시 맵이 보이는지는 미확인 |
+| `F8` 베이크 창, `F9`, `Y/U/I` | 확인됨 |
+| `F1`~`F4`, `F5`/`F6`/`F10`, `Tab` | 확인됨. `Tab` 은 마우스 아래 뷰 하나만 크게 보이고 그 뷰의 옵션 바는 남는다 |
+| `Alt`+드래그 카메라, `Alt+Shift` 90도 회전, `F` (3D·2D) | 확인됨. 2D 뷰는 회전이 없다 |
+| `Ctrl`+오른쪽 크기/경도, `Ctrl`+왼쪽 흐름/회전 | 확인됨. 흐름은 Blender 의 Strength 이고 Stroke opacity 칸은 없다 |
+| 환경 회전 | `Ctrl+Shift`+오른쪽. `Shift`+오른쪽은 기존 브러시 알파/간격을 그대로 둠 (충돌) |
+| `Shift`+클릭 직선, `Ctrl+Shift` 15도 | 직선 확인. 15도 간격은 미확인 |
+| `S` 스텐실 (회전·이동·크기, `Shift` 90도), `L`, `D`, `P`, `Ctrl+Shift+E` | 확인됨. `P` 는 색만 집는다 (재질 전체는 아님) |
+| `Delete`, `Ctrl+D`, `Ctrl+G` | 확인됨 |
+| `Q`/`W`/`E`/`R` 조작기, 파티클(`Ctrl+1..3`), `Ctrl+6`, DoF 지정 | 없음. Blender 텍스처 칠하기에 해당 기능이 없다 |
+| `F10` Iray | Blender 렌더 보기(EEVEE)로 대신 |
 
-## 남은 단계
+## 내보내기
 
-1. 화면 배치를 Painter 와 똑같이 (2D 뷰가 처음에 UV 전체를 보여주게 맞추기 포함. 지금은 2D 뷰 위에서 `F`)
-2. 빠진 단축키 (아래 표)
+`Export`/`Ctrl+Shift+E`: 폴더와 크기(512~4096)를 고르면 채널별 PNG(`재질_채널.png`)를 Cycles 로 굽는다.
+Ucupaint 3 에 채널 베이크 연산자가 없어서 직접 굽는다. 엔진별 프리셋과 채널 패킹(ORM)은 없다.
+
+## 남은 것
+
+- 계획한 단계는 끝. 위 표의 미확인·없음만 남음.
+- `Tab` 복귀에서 Blender 5.3 이 가끔 비정상 종료(`area_actionzone_refresh_xy`)했다. 화면 전환을
+  타이머로 옮긴 뒤 3회 반복에서는 없었지만, 원인이 Blender 쪽이라 없어졌다고 단정할 수 없다.
+- 화면 배율이 크거나 창이 좁으면 2D 뷰 옵션 바의 오른쪽이 잘린다 (가운데 버튼 드래그로 넘긴다).
+
+검사: `Tools/painter_parity/verify_painter_layout.py` 82개 (`verify_painter_assets.py` 와 같은 명령 형식).
 
 ## 마스크에 폴리곤 필 (확인 완료)
 
@@ -89,3 +107,7 @@ Painter 와 다른 점(그대로 둠): 한 레이어에 마스크를 여러 장 
 
 설치본 이전 상태: `atlas_material_studio.py`, `atlas_painter_layers.py` 는 259cb60 의 파일
 (`CATEGORY` 만 `"Painting"`). 새 파일 두 개는 지우면 된다.
+
+배치·단축키 단계 이전 상태: `atlas_painter_assets.py`, `atlas_painter_layers.py` 는 116ba46 의 파일,
+`atlas_painter_keys.py` 는 116ba46 에 `Shift`+오른쪽 드래그와 `atlas_procreate_brushes` 를 더한 것,
+`atlas_painter_toolbar.py` 는 지우면 된다.
