@@ -16,7 +16,9 @@ import addon_utils
 import bpy
 from mathutils import Vector
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "Integrations", "Blender"))
+# AMS_ROOT tests a staged install instead of the sources.
+ROOT = os.environ.get("AMS_ROOT") or os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "Integrations", "Blender"))
 
 
 def check(condition, message):
