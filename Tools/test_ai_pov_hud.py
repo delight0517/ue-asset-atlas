@@ -533,6 +533,129 @@ class AiPovHudTests(unittest.TestCase):
                     hud._cleanup_pid()
                     hud.root.destroy()
 
+    def test_hud_smooth_fade_in_out_and_mid_fade_cancel(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with _patched_paths(Path(tmp)):
+                hud = ai_pov_hud.AiPovHud(pinned=True, enable_tray=False)
+                try:
+                    # Starts at alpha 0.0 and smoothly fades in to 1.0
+                    self.assertEqual(hud._target_alpha, ai_pov_hud.HUD_ALPHA_MAX)
+                    self.assertLessEqual(hud._current_alpha, 0.2)
+                    deadline = time.monotonic() + 0.8
+                    while time.monotonic() < deadline and hud._current_alpha < 0.999:
+                        hud.root.update()
+                        time.sleep(0.015)
+                    self.assertAlmostEqual(hud._current_alpha, ai_pov_hud.HUD_ALPHA_MAX, places=2)
+                    self.assertTrue(hud.visible)
+
+                    # Start fade-out, cancel mid-flight by reopening -> must stay mapped and recover to 1.0
+                    hud._hide_to_tray()
+                    self.assertFalse(hud.visible)
+                    self.assertEqual(hud._target_alpha, 0.0)
+                    hud.root.update()
+                    time.sleep(0.03)
+                    hud.root.update()
+                    hud._reopen_from_tray()
+                    self.assertTrue(hud.visible)
+                    deadline = time.monotonic() + 0.8
+                    while time.monotonic() < deadline and hud._current_alpha < 0.999:
+                        hud.root.update()
+                        time.sleep(0.015)
+                    self.assertAlmostEqual(hud._current_alpha, ai_pov_hud.HUD_ALPHA_MAX, places=2)
+                    self.assertNotEqual(str(hud.root.state()), "withdrawn")
+
+                    # Complete fade-out -> ends withdrawn at alpha 0.0
+                    hud._hide_to_tray()
+                    deadline = time.monotonic() + 0.6
+                    while time.monotonic() < deadline and str(hud.root.state()) != "withdrawn":
+                        hud.root.update()
+                        time.sleep(0.015)
+                    self.assertEqual(str(hud.root.state()), "withdrawn")
+                    self.assertAlmostEqual(hud._current_alpha, 0.0, places=2)
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
+    def test_hud_8way_resize_dynamic_rescale_and_config_persistence(self) -> None:
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            with _patched_paths(tmp_dir):
+                hud = ai_pov_hud.AiPovHud(
+                    pinned=True,
+                    session_id="resize-demo",
+                    x=200,
+                    y=160,
+                    enable_tray=False,
+                )
+                try:
+                    hud.root.update()
+                    self.assertEqual(set(hud._resize_grips.keys()), {"n", "s", "e", "w", "nw", "ne", "sw", "se"})
+
+                    # Drag bottom-right ("se") corner +140x+110 in single mode
+                    hud._start_resize("se", SimpleNamespace(x_root=500, y_root=500))
+                    hud._on_resize(SimpleNamespace(x_root=640, y_root=610))
+                    hud._end_resize()
+                    hud.root.update_idletasks()
+
+                    expected_sw = ai_pov_hud.FULL_W + 140
+                    expected_sh = ai_pov_hud.FULL_H + 110
+                    self.assertEqual((hud.width, hud.height), (expected_sw, expected_sh))
+                    self.assertGreater(hud._pip_w, ai_pov_hud.PIP_W)
+                    self.assertGreater(hud._pip_h, ai_pov_hud.PIP_H)
+                    self.assertEqual(int(hud.pip_box.cget("width")), hud._pip_w + 2)
+                    self.assertEqual(int(hud.pip_box.cget("height")), hud._pip_h + 2)
+
+                    # Drag top-left ("nw") corner -40x-30 -> position shifts left/up, size grows +40x+30
+                    prev_x, prev_y = hud.pos_x, hud.pos_y
+                    hud._start_resize("nw", SimpleNamespace(x_root=300, y_root=300))
+                    hud._on_resize(SimpleNamespace(x_root=260, y_root=270))
+                    hud._end_resize()
+                    self.assertEqual((hud.width, hud.height), (expected_sw + 40, expected_sh + 30))
+                    self.assertEqual((hud.pos_x, hud.pos_y), (prev_x - 40, prev_y - 30))
+
+                    # Switch to multi mode and drag "se" +120x+100 -> tiles dynamically rescale
+                    hud._set_watch_mode("multi")
+                    hud.root.update_idletasks()
+                    hud._start_resize("se", SimpleNamespace(x_root=600, y_root=600))
+                    hud._on_resize(SimpleNamespace(x_root=720, y_root=700))
+                    hud._end_resize()
+                    hud.root.update_idletasks()
+
+                    expected_mw = ai_pov_hud.MULTI_W + 120
+                    expected_mh = ai_pov_hud.MULTI_H + 100
+                    self.assertEqual((hud.width, hud.height), (expected_mw, expected_mh))
+                    self.assertGreater(hud._tile_w, ai_pov_hud.MULTI_TILE_W)
+                    self.assertGreater(hud._tile_h, ai_pov_hud.MULTI_TILE_H)
+                    self.assertEqual(int(hud.multi_tiles[0]["img_box"].cget("width")), hud._tile_w)
+                    self.assertEqual(int(hud.multi_tiles[0]["img_box"].cget("height")), hud._tile_h)
+
+                    cfg = ai_pov_hud.load_window_config("resize-demo")
+                    self.assertEqual(cfg["custom_sizes"]["single"], {"width": expected_sw + 40, "height": expected_sh + 30})
+                    self.assertEqual(cfg["custom_sizes"]["multi"], {"width": expected_mw, "height": expected_mh})
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
+                # New HUD instance restores saved custom multi size from ai_pov_hud_config.json
+                hud2 = ai_pov_hud.AiPovHud(
+                    pinned=True,
+                    session_id="resize-demo",
+                    watch_mode="multi",
+                    enable_tray=False,
+                )
+                try:
+                    hud2.root.update_idletasks()
+                    self.assertEqual((hud2.width, hud2.height), (expected_mw, expected_mh))
+                    self.assertGreater(hud2._tile_w, ai_pov_hud.MULTI_TILE_W)
+                    hud2._reset_window_size()
+                    hud2.root.update_idletasks()
+                    self.assertEqual((hud2.width, hud2.height), (ai_pov_hud.MULTI_W, ai_pov_hud.MULTI_H))
+                finally:
+                    hud2._cleanup_pid()
+                    hud2.root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

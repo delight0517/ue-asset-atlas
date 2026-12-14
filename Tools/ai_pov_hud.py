@@ -42,7 +42,7 @@ STATE_FILE = STATE_DIR / "ai_pov_hud_state.json"
 LATEST_IMAGE_FILE = STATE_DIR / "ai_pov_hud_latest.png"
 PID_FILE = STATE_DIR / "ai_pov_hud.pid"
 
-HUD_VERSION = "2026-12-14-v3"
+HUD_VERSION = "2026-12-14-v4"
 ACTIVE_WINDOW_SEC = 20.0
 RECENT_CAPTURE_SEC = 600.0
 HISTORY_WINDOW_SEC = 3600.0
@@ -65,6 +65,18 @@ MULTI_H = 548
 COMPACT_W = 364
 COMPACT_H = 48
 HISTORY_DRAWER_H = 96
+MIN_SINGLE_W = 280
+MIN_SINGLE_H = 260
+MIN_MULTI_W = 420
+MIN_MULTI_H = 340
+MIN_COMPACT_W = 260
+RESIZE_EDGE_PX = 5
+RESIZE_CORNER_PX = 11
+FADE_STEP_MS = 16
+FADE_IN_DURATION_MS = 180
+FADE_OUT_DURATION_MS = 150
+FADE_TRANSITION_MS = 130
+HUD_ALPHA_MAX = 1.0
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 PLACEMENT_PRESETS = {"bottom-left", "bottom-right", "top-left", "top-right", "cascade", "custom"}
 WATCH_MODES = {"auto", "single", "multi"}
@@ -400,6 +412,58 @@ def clamp_to_virtual_screen(x: int, y: int, win_w: int, win_h: int, bounds: tupl
     cx = max(min_x, min(int(x), max_x))
     cy = max(min_y, min(int(y), max_y))
     return cx, cy
+
+
+def resolve_mode_window_size(
+    cfg: dict[str, Any],
+    watch_mode: str,
+    minimized: bool = False,
+    history_open: bool = False,
+    bounds: tuple[int, int, int, int] | None = None,
+) -> tuple[int, int]:
+    """Resolve persisted custom or default (width, height) for the given HUD mode."""
+    _vx, _vy, vw, vh = bounds or get_virtual_screen_bounds()
+    max_w = max(MIN_MULTI_W, vw - 24)
+    max_h = max(MIN_MULTI_H, vh - 40)
+    if minimized:
+        cw_raw = cfg.get("compact_width")
+        if isinstance(cw_raw, (int, float)) and int(cw_raw) > 0:
+            cw = max(MIN_COMPACT_W, min(int(cw_raw), max_w))
+            return cw, COMPACT_H
+        return COMPACT_W, COMPACT_H
+
+    is_multi = str(watch_mode or "").strip().lower() == "multi"
+    mode_key = "multi" if is_multi else "single"
+    def_w, def_h = (MULTI_W, MULTI_H) if is_multi else (FULL_W, FULL_H)
+    min_w, min_h = (MIN_MULTI_W, MIN_MULTI_H) if is_multi else (MIN_SINGLE_W, MIN_SINGLE_H)
+
+    base_w, base_h = def_w, def_h
+    custom_sizes = cfg.get("custom_sizes")
+    if isinstance(custom_sizes, dict):
+        entry = custom_sizes.get(mode_key)
+        if isinstance(entry, dict):
+            ew, eh = entry.get("width"), entry.get("height")
+            if isinstance(ew, (int, float)) and isinstance(eh, (int, float)):
+                base_w = max(min_w, min(int(ew), max_w))
+                base_h = max(min_h, min(int(eh), max_h))
+
+    extra_h = HISTORY_DRAWER_H if history_open else 0
+    return base_w, min(max_h, base_h + extra_h)
+
+
+def compute_dynamic_viewport_sizes(
+    win_w: int,
+    win_h: int,
+    watch_mode: str,
+    history_open: bool = False,
+) -> tuple[int, int, int, int]:
+    """Compute (pip_w, pip_h, tile_w, tile_h) from the current outer HUD window dimensions."""
+    extra_h = HISTORY_DRAWER_H if history_open else 0
+    pip_w = max(200, int(win_w) - 24)
+    pip_h = max(112, int(win_h) - 207 - extra_h)
+    tile_w = max(140, (int(win_w) - 68) // 2)
+    tile_h = max(84, (int(win_h) - 276 - extra_h) // 2)
+    return pip_w, pip_h, tile_w, tile_h
 
 
 def resolve_window_position(
@@ -1685,6 +1749,15 @@ def persist_snapshot(
     pos = wstate.get("position")
     if pos is None and isinstance(cfg.get("x"), (int, float)) and isinstance(cfg.get("y"), (int, float)):
         pos = {"x": int(cfg["x"]), "y": int(cfg["y"])}
+    size_obj = wstate.get("size")
+    if not isinstance(size_obj, dict):
+        sw_cfg, sh_cfg = resolve_mode_window_size(cfg, watch_mode, minimized=minimized)
+        size_obj = {"width": sw_cfg, "height": sh_cfg}
+    custom_size = bool(
+        wstate.get("custom_size")
+        if "custom_size" in wstate
+        else isinstance((cfg.get("custom_sizes") or {}).get("multi" if watch_mode == "multi" else "single"), dict)
+    )
 
     payload = {
         "ok": True,
@@ -1701,6 +1774,8 @@ def persist_snapshot(
         "pinned": pinned,
         "preset": preset,
         "position": pos,
+        "size": size_obj,
+        "custom_size": custom_size,
         "active": snapshot.active,
         "source": snapshot.source,
         "label": snapshot.label or snapshot.source,
@@ -2002,10 +2077,22 @@ class AiPovHud:
         self.root.attributes("-topmost", True)
         self.root.configure(bg="#181512")
 
-        base_w = MULTI_W if self.watch_mode == "multi" else FULL_W
-        base_h = MULTI_H if self.watch_mode == "multi" else FULL_H
-        self.width = COMPACT_W if self.minimized else base_w
-        self.height = COMPACT_H if self.minimized else base_h
+        raw_custom_sizes = cfg.get("custom_sizes") if isinstance(cfg.get("custom_sizes"), dict) else {}
+        self._custom_sizes: dict[str, dict[str, int]] = {}
+        for mk in ("single", "multi"):
+            ent = raw_custom_sizes.get(mk)
+            if isinstance(ent, dict) and isinstance(ent.get("width"), (int, float)) and isinstance(ent.get("height"), (int, float)):
+                self._custom_sizes[mk] = {"width": int(ent["width"]), "height": int(ent["height"])}
+        self._compact_width = (
+            max(MIN_COMPACT_W, int(cfg["compact_width"]))
+            if isinstance(cfg.get("compact_width"), (int, float)) and int(cfg["compact_width"]) > 0
+            else COMPACT_W
+        )
+
+        base_w, base_h = resolve_mode_window_size(cfg, self.watch_mode, minimized=False, history_open=False)
+        self.width, self.height = resolve_mode_window_size(
+            cfg, self.watch_mode, minimized=self.minimized, history_open=False
+        )
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         init_x, init_y, init_preset = resolve_window_position(
@@ -2018,6 +2105,13 @@ class AiPovHud:
 
         self.dismissed_mtime = 0.0
         self.visible = False
+        self._closing = False
+        self._current_alpha = 0.0
+        self._target_alpha = 0.0
+        self._fade_after_id: str | None = None
+        self._fade_on_complete: Any = None
+        self._poll_after_id: str | None = None
+        self._cmd_after_id: str | None = None
         self.last_image_id = ""
         self.last_rendered_id = ""
         self.photo_ref: Any = None
@@ -2036,8 +2130,18 @@ class AiPovHud:
         self._drag_x = 0
         self._drag_y = 0
         self._dragging = False
+        self._resizing = False
+        self._resize_dir = ""
+        self._resize_start = (0, 0, 0, 0, 0, 0)
+        self._resize_rerender_after_id: str | None = None
+        self._resize_grips: dict[str, Any] = {}
+        self._resize_se_lbl: Any = None
+        self._pip_w, self._pip_h, self._tile_w, self._tile_h = compute_dynamic_viewport_sizes(
+            base_w, base_h, self.watch_mode, history_open=False
+        )
         self._tray: _Win32TrayIcon | None = None
         self._latest_snapshot: PovSnapshot | None = None
+        self._latest_payload: dict[str, Any] = {}
         self._cached_sessions: list[PovSessionInfo] = []
 
         self.outer = tk.Frame(
@@ -2049,6 +2153,10 @@ class AiPovHud:
             pady=8,
         )
         self.outer.pack(fill="both", expand=True)
+        self.outer.bind("<Motion>", self._on_outer_motion)
+        self.outer.bind("<ButtonPress-1>", self._on_outer_press)
+        self.outer.bind("<B1-Motion>", self._on_resize)
+        self.outer.bind("<ButtonRelease-1>", self._end_resize)
 
         # Header bar (draggable, double-click to minimize/restore)
         self.top_row = tk.Frame(self.outer, bg="#181512")
@@ -2417,6 +2525,7 @@ class AiPovHud:
                     "live_dot": live_dot,
                     "lock_btn": lock_btn,
                     "name_lbl": name_lbl,
+                    "img_box": img_box,
                     "img_lbl": img_lbl,
                     "foot_lbl": foot_lbl,
                 }
@@ -2509,7 +2618,8 @@ class AiPovHud:
         )
         self.history_next_btn.pack(side="right", padx=(3, 0), fill="y")
 
-        self._apply_layout_mode(save_config=False)
+        self._setup_resize_grips()
+        self._apply_layout_mode(save_config=False, animate=False)
         self._write_pid()
         save_window_config(
             self.session_id,
@@ -2523,14 +2633,16 @@ class AiPovHud:
             target_session_id=self.target_session_id,
         )
 
+        self._set_alpha_raw(0.0)
         if self.hidden or not self.pinned:
             self.root.withdraw()
             self.visible = False
         else:
             self.visible = True
+            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_IN_DURATION_MS)
 
         self.poll()
-        self.root.after(CMD_POLL_MS, self._poll_commands)
+        self._cmd_after_id = self.root.after(CMD_POLL_MS, self._poll_commands)
 
     def dispatch_from_thread(self, fn: Any) -> None:
         try:
@@ -2539,6 +2651,7 @@ class AiPovHud:
             pass
 
     def _window_state_dict(self) -> dict[str, Any]:
+        mode_key = "multi" if self.watch_mode == "multi" else "single"
         return {
             "visible": self.visible,
             "minimized": self.minimized,
@@ -2548,7 +2661,417 @@ class AiPovHud:
             "target_session_id": self.target_session_id,
             "preset": self.preset,
             "position": {"x": self.pos_x, "y": self.pos_y},
+            "size": {"width": self.width, "height": self.height},
+            "custom_size": mode_key in self._custom_sizes,
         }
+
+    def _set_alpha_raw(self, alpha: float) -> None:
+        clamped = max(0.0, min(HUD_ALPHA_MAX, float(alpha)))
+        self._current_alpha = clamped
+        try:
+            self.root.attributes("-alpha", round(clamped, 3))
+        except Exception:
+            pass
+
+    def _cancel_fade(self) -> None:
+        if self._fade_after_id is not None:
+            try:
+                self.root.after_cancel(self._fade_after_id)
+            except Exception:
+                pass
+            self._fade_after_id = None
+        self._fade_on_complete = None
+
+    def _animate_alpha(
+        self,
+        target_alpha: float,
+        duration_ms: int = FADE_IN_DURATION_MS,
+        start_alpha: float | None = None,
+        on_complete: Any = None,
+    ) -> None:
+        self._cancel_fade()
+        target = max(0.0, min(HUD_ALPHA_MAX, float(target_alpha)))
+        self._target_alpha = target
+        if start_alpha is not None:
+            self._set_alpha_raw(start_alpha)
+        start_val = self._current_alpha
+        if duration_ms <= 0 or abs(target - start_val) < 0.015:
+            self._set_alpha_raw(target)
+            if on_complete is not None:
+                on_complete()
+            return
+
+        start_t = time.perf_counter()
+        dur_s = max(0.016, duration_ms / 1000.0)
+        self._fade_on_complete = on_complete
+
+        def _step() -> None:
+            self._fade_after_id = None
+            elapsed = time.perf_counter() - start_t
+            t = min(1.0, max(0.0, elapsed / dur_s))
+            eased = 1.0 - (1.0 - t) ** 3
+            self._set_alpha_raw(start_val + (target - start_val) * eased)
+            if t < 1.0:
+                try:
+                    self._fade_after_id = self.root.after(FADE_STEP_MS, _step)
+                except Exception:
+                    self._set_alpha_raw(target)
+                    cb = self._fade_on_complete
+                    self._fade_on_complete = None
+                    if cb is not None:
+                        cb()
+            else:
+                self._set_alpha_raw(target)
+                cb = self._fade_on_complete
+                self._fade_on_complete = None
+                if cb is not None:
+                    cb()
+
+        try:
+            self._fade_after_id = self.root.after(FADE_STEP_MS, _step)
+        except Exception:
+            self._set_alpha_raw(target)
+            self._fade_on_complete = None
+            if on_complete is not None:
+                on_complete()
+
+    def _show_window(self, immediate: bool = False) -> None:
+        if self._closing:
+            return
+        self._cancel_fade()
+        self.visible = True
+        try:
+            is_withdrawn = str(self.root.state()) == "withdrawn"
+        except Exception:
+            is_withdrawn = True
+        if is_withdrawn:
+            if not immediate:
+                self._set_alpha_raw(0.0)
+            self.root.deiconify()
+            self.root.attributes("-topmost", True)
+            self.root.lift()
+        else:
+            self.root.attributes("-topmost", True)
+        if immediate:
+            self._set_alpha_raw(HUD_ALPHA_MAX)
+        else:
+            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_IN_DURATION_MS)
+
+    def _hide_window(self, on_complete: Any = None, immediate: bool = False) -> None:
+        self._cancel_fade()
+        self.visible = False
+
+        def _finish_hide() -> None:
+            if not self.visible:
+                try:
+                    self.root.withdraw()
+                except Exception:
+                    pass
+            if on_complete is not None:
+                on_complete()
+
+        try:
+            is_withdrawn = str(self.root.state()) == "withdrawn"
+        except Exception:
+            is_withdrawn = False
+        if immediate or is_withdrawn or self._current_alpha <= 0.02:
+            self._set_alpha_raw(0.0)
+            _finish_hide()
+        else:
+            self._animate_alpha(0.0, duration_ms=FADE_OUT_DURATION_MS, on_complete=_finish_hide)
+
+    def _setup_resize_grips(self) -> None:
+        cursor_map = {
+            "n": "size_ns",
+            "s": "size_ns",
+            "w": "size_we",
+            "e": "size_we",
+            "nw": "size_nw_se",
+            "se": "size_nw_se",
+            "ne": "size_ne_sw",
+            "sw": "size_ne_sw",
+        }
+        for direction, cursor_name in cursor_map.items():
+            grip = self.tk.Frame(self.root, bg="#181512", cursor=cursor_name)
+            grip.bind("<ButtonPress-1>", lambda e, d=direction: self._start_resize(d, e))
+            grip.bind("<B1-Motion>", self._on_resize)
+            grip.bind("<ButtonRelease-1>", self._end_resize)
+            grip.bind("<Enter>", lambda _e, g=grip: g.config(bg="#4a392a"))
+            grip.bind("<Leave>", lambda _e, g=grip: g.config(bg="#181512"))
+            self._resize_grips[direction] = grip
+            if direction == "se":
+                se_lbl = self.tk.Label(
+                    grip,
+                    text="◢",
+                    fg="#8a745f",
+                    bg="#181512",
+                    font=("Segoe UI", 6),
+                    cursor=cursor_name,
+                    padx=0,
+                    pady=0,
+                )
+                se_lbl.pack(fill="both", expand=True)
+                se_lbl.bind("<ButtonPress-1>", lambda e: self._start_resize("se", e))
+                se_lbl.bind("<B1-Motion>", self._on_resize)
+                se_lbl.bind("<ButtonRelease-1>", self._end_resize)
+                se_lbl.bind("<Enter>", lambda _e: se_lbl.config(fg="#d4884e", bg="#2a2119"))
+                se_lbl.bind("<Leave>", lambda _e: se_lbl.config(fg="#8a745f", bg="#181512"))
+                self._resize_se_lbl = se_lbl
+        self._update_resize_grips_state()
+
+    def _outer_hit_direction(self, event: Any) -> str:
+        w = max(1, int(self.width))
+        h = max(1, int(self.height))
+        x, y = int(event.x), int(event.y)
+        edge = RESIZE_EDGE_PX + 2
+        corner = RESIZE_CORNER_PX + 2
+        if self.minimized:
+            if x <= edge:
+                return "w"
+            if x >= w - edge:
+                return "e"
+            return ""
+        on_l = x <= edge
+        on_r = x >= w - edge
+        on_t = y <= edge
+        on_b = y >= h - edge
+        if x <= corner and y <= corner and (on_l or on_t):
+            return "nw"
+        if x >= w - corner and y <= corner and (on_r or on_t):
+            return "ne"
+        if x <= corner and y >= h - corner and (on_l or on_b):
+            return "sw"
+        if x >= w - corner and y >= h - corner and (on_r or on_b):
+            return "se"
+        if on_t:
+            return "n"
+        if on_b:
+            return "s"
+        if on_l:
+            return "w"
+        if on_r:
+            return "e"
+        return ""
+
+    def _on_outer_motion(self, event: Any) -> None:
+        if self._resizing:
+            return
+        d = self._outer_hit_direction(event)
+        cmap = {
+            "n": "size_ns",
+            "s": "size_ns",
+            "w": "size_we",
+            "e": "size_we",
+            "nw": "size_nw_se",
+            "se": "size_nw_se",
+            "ne": "size_ne_sw",
+            "sw": "size_ne_sw",
+        }
+        try:
+            self.outer.config(cursor=cmap.get(d, ""))
+        except Exception:
+            pass
+
+    def _on_outer_press(self, event: Any) -> None:
+        d = self._outer_hit_direction(event)
+        if d:
+            self._start_resize(d, event)
+
+    def _update_resize_grips_state(self) -> None:
+        if not self._resize_grips:
+            return
+        if self.minimized:
+            for d in ("n", "s", "nw", "ne", "sw", "se"):
+                self._resize_grips[d].place_forget()
+            self._resize_grips["w"].place(x=1, y=1, width=RESIZE_EDGE_PX, relheight=1.0, height=-2)
+            self._resize_grips["e"].place(relx=1.0, x=-(RESIZE_EDGE_PX + 1), y=1, width=RESIZE_EDGE_PX, relheight=1.0, height=-2)
+            self._resize_grips["w"].lift()
+            self._resize_grips["e"].lift()
+            return
+
+        placements = {
+            "n": {"x": RESIZE_CORNER_PX, "y": 1, "relwidth": 1.0, "width": -2 * RESIZE_CORNER_PX, "height": RESIZE_EDGE_PX},
+            "s": {"x": RESIZE_CORNER_PX, "rely": 1.0, "y": -(RESIZE_EDGE_PX + 1), "relwidth": 1.0, "width": -2 * RESIZE_CORNER_PX, "height": RESIZE_EDGE_PX},
+            "w": {"x": 1, "y": RESIZE_CORNER_PX, "width": RESIZE_EDGE_PX, "relheight": 1.0, "height": -2 * RESIZE_CORNER_PX},
+            "e": {"relx": 1.0, "x": -(RESIZE_EDGE_PX + 1), "y": RESIZE_CORNER_PX, "width": RESIZE_EDGE_PX, "relheight": 1.0, "height": -2 * RESIZE_CORNER_PX},
+            "nw": {"x": 1, "y": 1, "width": RESIZE_CORNER_PX - 1, "height": RESIZE_CORNER_PX - 1},
+            "ne": {"relx": 1.0, "x": -RESIZE_CORNER_PX, "y": 1, "width": RESIZE_CORNER_PX - 1, "height": RESIZE_CORNER_PX - 1},
+            "sw": {"x": 1, "rely": 1.0, "y": -RESIZE_CORNER_PX, "width": RESIZE_CORNER_PX - 1, "height": RESIZE_CORNER_PX - 1},
+            "se": {"relx": 1.0, "x": -RESIZE_CORNER_PX, "rely": 1.0, "y": -RESIZE_CORNER_PX, "width": RESIZE_CORNER_PX - 1, "height": RESIZE_CORNER_PX - 1},
+        }
+        for d, kw in placements.items():
+            g = self._resize_grips[d]
+            g.place(**kw)
+            g.lift()
+
+    def _get_mode_base_size(self) -> tuple[int, int]:
+        return resolve_mode_window_size(
+            {"custom_sizes": self._custom_sizes, "compact_width": self._compact_width},
+            self.watch_mode,
+            minimized=False,
+            history_open=False,
+        )
+
+    def _sync_dynamic_viewport_sizes(self, rerender_images: bool = True) -> None:
+        if self.minimized:
+            return
+        pip_w, pip_h, tile_w, tile_h = compute_dynamic_viewport_sizes(
+            self.width, self.height, self.watch_mode, history_open=self.history_open
+        )
+        size_changed = (pip_w, pip_h, tile_w, tile_h) != (self._pip_w, self._pip_h, self._tile_w, self._tile_h)
+        self._pip_w, self._pip_h, self._tile_w, self._tile_h = pip_w, pip_h, tile_w, tile_h
+        self.pip_box.config(width=pip_w + 2, height=pip_h + 2)
+        self.detail_lbl.config(wraplength=max(200, pip_w))
+        for tile in self.multi_tiles:
+            if "img_box" in tile:
+                tile["img_box"].config(width=tile_w, height=tile_h)
+        if rerender_images or size_changed:
+            if rerender_images:
+                self._rerender_active_media()
+
+    def _rerender_active_media(self) -> None:
+        self.last_rendered_id = ""
+        self.multi_rendered_ids = ["", "", "", ""]
+        if self.history_selected_id:
+            img_path = get_history_image_path(self.history_selected_id)
+            if img_path and img_path.is_file():
+                try:
+                    from PIL import ImageTk
+
+                    with Image.open(img_path) as im:
+                        im.load()
+                        framed = render_pip_frame(im, self._pip_w, self._pip_h)
+                    self.photo_ref = ImageTk.PhotoImage(framed)
+                    self.image_lbl.config(image=self.photo_ref, text="")
+                except Exception:
+                    pass
+        elif self.watch_mode == "multi" and self._cached_sessions:
+            self._update_multi_tiles(self._cached_sessions)
+        elif self._latest_snapshot is not None:
+            self._update_pip_image(self._latest_snapshot, self._latest_payload)
+        if self.history_open:
+            self._render_history_drawer()
+
+    def _start_resize(self, direction: str, event: Any) -> None:
+        self._resizing = True
+        self._resize_dir = direction
+        self._resize_start = (
+            int(event.x_root),
+            int(event.y_root),
+            int(self.root.winfo_x()),
+            int(self.root.winfo_y()),
+            int(self.width),
+            int(self.height),
+        )
+
+    def _on_resize(self, event: Any) -> None:
+        if not self._resizing:
+            return
+        sx_mouse, sy_mouse, sx_win, sy_win, sw_win, sh_win = self._resize_start
+        dx = int(event.x_root) - sx_mouse
+        dy = int(event.y_root) - sy_mouse
+        _vx, _vy, scr_w, scr_h = get_virtual_screen_bounds()
+        max_w = max(MIN_MULTI_W, scr_w - 24)
+        max_h = max(MIN_MULTI_H, scr_h - 40)
+
+        if self.minimized:
+            min_w, min_h = MIN_COMPACT_W, COMPACT_H
+            max_h = COMPACT_H
+        elif self.watch_mode == "multi":
+            extra_h = HISTORY_DRAWER_H if self.history_open else 0
+            min_w, min_h = MIN_MULTI_W, MIN_MULTI_H + extra_h
+        else:
+            extra_h = HISTORY_DRAWER_H if self.history_open else 0
+            min_w, min_h = MIN_SINGLE_W, MIN_SINGLE_H + extra_h
+
+        nx, ny, nw, nh = sx_win, sy_win, sw_win, sh_win
+        d = self._resize_dir
+        if "e" in d:
+            nw = max(min_w, min(sw_win + dx, max_w))
+        if "s" in d:
+            nh = max(min_h, min(sh_win + dy, max_h))
+        if "w" in d:
+            nw = max(min_w, min(sw_win - dx, max_w))
+            nx = sx_win + (sw_win - nw)
+        if "n" in d:
+            nh = max(min_h, min(sh_win - dy, max_h))
+            ny = sy_win + (sh_win - nh)
+
+        self.pos_x = nx
+        self.pos_y = ny
+        self.width = nw
+        self.height = nh
+        self.root.geometry(f"{nw}x{nh}+{nx}+{ny}")
+        self._sync_dynamic_viewport_sizes(rerender_images=False)
+        if not self.minimized:
+            if self._resize_rerender_after_id is not None:
+                try:
+                    self.root.after_cancel(self._resize_rerender_after_id)
+                except Exception:
+                    pass
+            try:
+                self._resize_rerender_after_id = self.root.after(55, self._on_resize_rerender_tick)
+            except Exception:
+                self._resize_rerender_after_id = None
+
+    def _on_resize_rerender_tick(self) -> None:
+        self._resize_rerender_after_id = None
+        if self._resizing:
+            self._rerender_active_media()
+
+    def _end_resize(self, _event: Any = None) -> None:
+        if not self._resizing:
+            return
+        self._resizing = False
+        if self._resize_rerender_after_id is not None:
+            try:
+                self.root.after_cancel(self._resize_rerender_after_id)
+            except Exception:
+                pass
+            self._resize_rerender_after_id = None
+
+        cx, cy = clamp_to_virtual_screen(self.pos_x, self.pos_y, self.width, self.height)
+        self.pos_x = cx
+        self.pos_y = cy
+        self.preset = "custom"
+        self.root.geometry(f"{self.width}x{self.height}+{cx}+{cy}")
+
+        if self.minimized:
+            self._compact_width = self.width
+            save_window_config(self.session_id, x=cx, y=cy, preset="custom", compact_width=self._compact_width)
+        else:
+            mode_key = "multi" if self.watch_mode == "multi" else "single"
+            base_h = max(
+                MIN_MULTI_H if mode_key == "multi" else MIN_SINGLE_H,
+                self.height - (HISTORY_DRAWER_H if self.history_open else 0),
+            )
+            self._custom_sizes[mode_key] = {"width": int(self.width), "height": int(base_h)}
+            self._sync_dynamic_viewport_sizes(rerender_images=True)
+            save_window_config(
+                self.session_id,
+                x=cx,
+                y=cy,
+                preset="custom",
+                width=int(self.width),
+                height=int(base_h),
+                custom_sizes=self._custom_sizes,
+            )
+        self._persist_current_state()
+
+    def _reset_window_size(self) -> None:
+        mode_key = "multi" if self.watch_mode == "multi" else "single"
+        self._custom_sizes.pop(mode_key, None)
+        if self.minimized:
+            self._compact_width = COMPACT_W
+        self._apply_layout_mode(save_config=False, animate=True)
+        save_window_config(
+            self.session_id,
+            width=self.width,
+            height=self.height - (HISTORY_DRAWER_H if self.history_open else 0),
+            compact_width=self._compact_width,
+            custom_sizes=self._custom_sizes,
+        )
+        self._persist_current_state()
 
     def _update_mode_buttons(self) -> None:
         active_bg, active_fg = "#d4884e", "#181512"
@@ -2570,7 +3093,12 @@ class AiPovHud:
             fg=active_fg if self.history_open else "#e7c6a5",
         )
 
-    def _apply_layout_mode(self, save_config: bool = True) -> None:
+    def _apply_layout_mode(self, save_config: bool = True, animate: bool = True) -> None:
+        should_pulse = animate and self.visible and not self.hidden and not self._closing
+        if should_pulse:
+            self._cancel_fade()
+            self._set_alpha_raw(min(self._current_alpha, 0.28) if self._current_alpha > 0.35 else 0.28)
+
         self._update_mode_buttons()
         if self.minimized:
             self.mode_row.pack_forget()
@@ -2580,7 +3108,7 @@ class AiPovHud:
             self.history_drawer.pack_forget()
             self.source_lbl.pack_forget()
             self.compact_title_lbl.pack(side="left", fill="x", expand=True, padx=(5, 4))
-            self.width = COMPACT_W
+            self.width = self._compact_width
             self.height = COMPACT_H
             self.min_btn.config(text="▢ 복원")
         else:
@@ -2590,23 +3118,32 @@ class AiPovHud:
             self.mode_row.pack(fill="x", pady=(4, 3))
             self.identity_lbl.pack(fill="x", pady=(0, 3))
             extra_h = HISTORY_DRAWER_H if self.history_open else 0
+            base_w, base_h = self._get_mode_base_size()
             if self.watch_mode == "multi" and not self.history_selected_id:
                 self.single_frame.pack_forget()
                 self.multi_frame.pack(fill="both", expand=True)
-                self.width = MULTI_W
-                self.height = MULTI_H + extra_h
+                self.width = base_w
+                self.height = base_h + extra_h
             else:
                 self.multi_frame.pack_forget()
                 self.single_frame.pack(fill="both", expand=True)
-                self.width = MULTI_W if self.watch_mode == "multi" else FULL_W
-                self.height = (MULTI_H if self.watch_mode == "multi" else FULL_H) + extra_h
+                self.width = base_w
+                self.height = base_h + extra_h
             if self.history_open:
                 self.history_drawer.pack(fill="x", pady=(4, 0))
             else:
                 self.history_drawer.pack_forget()
             self.min_btn.config(text="—")
 
+        self._sync_dynamic_viewport_sizes(rerender_images=not self.minimized)
+        self._update_resize_grips_state()
         self.root.geometry(f"{self.width}x{self.height}+{self.pos_x}+{self.pos_y}")
+        if should_pulse:
+            try:
+                self.root.update_idletasks()
+            except Exception:
+                pass
+            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
         if save_config:
             save_window_config(
                 self.session_id,
@@ -2615,6 +3152,10 @@ class AiPovHud:
                 target_session_id=self.target_session_id,
                 x=self.pos_x,
                 y=self.pos_y,
+                width=self.width,
+                height=self.height - (HISTORY_DRAWER_H if (not self.minimized and self.history_open) else 0),
+                custom_sizes=self._custom_sizes,
+                compact_width=self._compact_width,
             )
             self._persist_current_state()
 
@@ -2634,6 +3175,16 @@ class AiPovHud:
         pid_path.write_text(str(os.getpid()), encoding="utf-8")
 
     def _cleanup_pid(self) -> None:
+        self._closing = True
+        self._cancel_fade()
+        for aid_attr in ("_poll_after_id", "_cmd_after_id", "_resize_rerender_after_id"):
+            aid = getattr(self, aid_attr, None)
+            if aid is not None:
+                try:
+                    self.root.after_cancel(aid)
+                except Exception:
+                    pass
+                setattr(self, aid_attr, None)
         if self._tray is not None:
             self._tray.stop()
             self._tray = None
@@ -2660,7 +3211,7 @@ class AiPovHud:
         if not self._dragging:
             return
         self._dragging = False
-        cx, cy = clamp_to_virtual_screen(self.root.winfo_x(), self.root.winfo_y(), self.width, self.height)
+        cx, cy = clamp_to_virtual_screen(self.pos_x, self.pos_y, self.width, self.height)
         self.pos_x = cx
         self.pos_y = cy
         self.preset = "custom"
@@ -2681,8 +3232,19 @@ class AiPovHud:
             self.pinned = True
             self.pin_btn.config(fg="#d4884e", bg="#2b231d")
         self.last_rendered_id = ""
-        self._apply_layout_mode(save_config=True)
+        self.multi_rendered_ids = ["", "", "", ""]
+        should_pulse = self.visible and not self.hidden and not self._closing
+        if should_pulse:
+            self._cancel_fade()
+            self._set_alpha_raw(min(self._current_alpha, 0.28) if self._current_alpha > 0.35 else 0.28)
+        self._apply_layout_mode(save_config=True, animate=False)
         self.poll_once()
+        if should_pulse:
+            try:
+                self.root.update_idletasks()
+            except Exception:
+                pass
+            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
 
     def _lock_current_or_single(self) -> None:
         cur_sid = self.target_session_id or (self._latest_snapshot.session_id if self._latest_snapshot else "")
@@ -2726,6 +3288,7 @@ class AiPovHud:
             label="▢ 전체 창 복원" if self.minimized else "— 컴팩트 바로 최소화",
             command=self._toggle_minimize,
         )
+        self.target_menu.add_command(label="📐 기본 크기로 복원", command=self._reset_window_size)
         self.target_menu.add_command(label="▽ 트레이로 숨기기", command=self._hide_to_tray)
 
     def _toggle_history_drawer(self) -> None:
@@ -2736,11 +3299,21 @@ class AiPovHud:
         else:
             self.history_page = 0
             self._refresh_history_state(force=True)
-        self._apply_layout_mode(save_config=False)
+        should_pulse = self.visible and not self.hidden and not self._closing
+        if should_pulse:
+            self._cancel_fade()
+            self._set_alpha_raw(min(self._current_alpha, 0.28) if self._current_alpha > 0.35 else 0.28)
+        self._apply_layout_mode(save_config=False, animate=False)
         if self.history_open:
             self._render_history_drawer()
         else:
             self.poll_once()
+        if should_pulse:
+            try:
+                self.root.update_idletasks()
+            except Exception:
+                pass
+            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
 
     def _shift_history_page(self, delta: int) -> None:
         max_page = max(0, (len(self._history_items) - 1) // 5)
@@ -2752,9 +3325,20 @@ class AiPovHud:
             return
         self.history_selected_id = ""
         self.last_rendered_id = ""
+        self.multi_rendered_ids = ["", "", "", ""]
         self.history_live_btn.pack_forget()
-        self._apply_layout_mode(save_config=False)
+        should_pulse = self.visible and not self.hidden and not self._closing
+        if should_pulse:
+            self._cancel_fade()
+            self._set_alpha_raw(min(self._current_alpha, 0.28) if self._current_alpha > 0.35 else 0.28)
+        self._apply_layout_mode(save_config=False, animate=False)
         self.poll_once()
+        if should_pulse:
+            try:
+                self.root.update_idletasks()
+            except Exception:
+                pass
+            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
 
     def _select_history_slot(self, slot_idx: int) -> None:
         if not (0 <= slot_idx < len(self._history_slot_ids)):
@@ -2768,16 +3352,22 @@ class AiPovHud:
             return
         self.history_selected_id = entry_id
         self.current_image_target = img_path
-        self._apply_layout_mode(save_config=False)
+        should_pulse = self.visible and not self.hidden and not self._closing
+        if should_pulse:
+            self._cancel_fade()
+            self._set_alpha_raw(min(self._current_alpha, 0.3) if self._current_alpha > 0.35 else 0.3)
+        self._apply_layout_mode(save_config=False, animate=False)
         try:
             from PIL import ImageTk
 
             with Image.open(img_path) as im:
                 im.load()
-                framed = render_pip_frame(im, PIP_W, PIP_H)
+                framed = render_pip_frame(im, self._pip_w, self._pip_h)
             self.photo_ref = ImageTk.PhotoImage(framed)
             self.image_lbl.config(image=self.photo_ref, text="")
         except Exception:
+            if should_pulse:
+                self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
             return
         self.caption_lbl.config(
             text=f"🕒 히스토리 [{entry.get('time_label', '')}] · {entry.get('relative_label', '')} · 클릭해 열기"
@@ -2786,6 +3376,12 @@ class AiPovHud:
         self.detail_lbl.config(text=f"저장 해상도 {entry.get('thumb_dimensions', '')} (원본 {entry.get('orig_dimensions', '')}) · 72시간 경과 시 자동 삭제")
         self.history_live_btn.pack(side="right")
         self._render_history_drawer()
+        if should_pulse:
+            try:
+                self.root.update_idletasks()
+            except Exception:
+                pass
+            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
 
     def _refresh_history_state(self, force: bool = False) -> None:
         now_ts = time.time()
@@ -2803,6 +3399,8 @@ class AiPovHud:
     def _render_history_drawer(self) -> None:
         from PIL import ImageTk
 
+        thumb_w = max(56, min(96, (self.width - 110) // 5))
+        thumb_h = max(32, min(46, int(thumb_w * 9 / 16)))
         start = self.history_page * 5
         page_items = self._history_items[start : start + 5]
         for idx, slot in enumerate(self.history_slots):
@@ -2821,10 +3419,10 @@ class AiPovHud:
                     try:
                         with Image.open(img_path) as im:
                             im.load()
-                            thumb = ImageOps.contain(im.convert("RGB"), (56, 32), method=Image.Resampling.BILINEAR)
+                            thumb = ImageOps.contain(im.convert("RGB"), (thumb_w, thumb_h), method=Image.Resampling.BILINEAR)
                         ref = ImageTk.PhotoImage(thumb)
                         self._history_thumb_refs[idx] = ref
-                        slot["thumb"].config(image=ref, text="", width=56, height=32)
+                        slot["thumb"].config(image=ref, text="", width=thumb_w, height=thumb_h)
                     except Exception:
                         self._history_thumb_refs[idx] = None
                         slot["thumb"].config(image="", text="IMG")
@@ -2854,9 +3452,7 @@ class AiPovHud:
             bg="#2b231d" if self.pinned else "#181512",
         )
         if self.pinned and not self.hidden and not self.visible:
-            self.root.deiconify()
-            self.root.attributes("-topmost", True)
-            self.visible = True
+            self._show_window()
         save_window_config(self.session_id, pinned=self.pinned)
         self._persist_current_state()
 
@@ -2865,8 +3461,7 @@ class AiPovHud:
 
     def _hide_to_tray(self) -> None:
         self.hidden = True
-        self.visible = False
-        self.root.withdraw()
+        self._hide_window()
         save_window_config(self.session_id, hidden=True)
         self._persist_current_state()
 
@@ -2875,10 +3470,7 @@ class AiPovHud:
         if not self.pinned:
             self.pinned = True
             self.pin_btn.config(fg="#d4884e", bg="#2b231d")
-        self.root.deiconify()
-        self.root.attributes("-topmost", True)
-        self.root.lift()
-        self.visible = True
+        self._show_window()
         save_window_config(self.session_id, hidden=False, pinned=self.pinned)
         self._persist_current_state()
 
@@ -2886,26 +3478,30 @@ class AiPovHud:
         self.pinned = False
         self.pin_btn.config(fg="#bfaea0", bg="#181512")
         self.dismissed_mtime = time.time()
-        self.root.withdraw()
-        self.visible = False
+        self._hide_window()
         save_window_config(self.session_id, pinned=False)
         self._persist_current_state()
 
     def _close_window(self) -> None:
-        self.visible = False
+        if self._closing:
+            return
+        self._closing = True
         self._persist_current_state()
-        self._cleanup_pid()
-        try:
-            self.root.quit()
-            self.root.destroy()
-        except Exception:
-            pass
+
+        def _destroy_now() -> None:
+            self._cleanup_pid()
+            try:
+                self.root.quit()
+                self.root.destroy()
+            except Exception:
+                pass
+
+        self._hide_window(on_complete=_destroy_now)
 
     def _move_window(self, x: int | None = None, y: int | None = None, preset: str | None = None) -> None:
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
-        target_w = MULTI_W if self.watch_mode == "multi" else FULL_W
-        target_h = MULTI_H if self.watch_mode == "multi" else FULL_H
+        target_w, target_h = self._get_mode_base_size()
         nx, ny, npreset = resolve_window_position(
             self.session_id, sw, sh, target_w, target_h, x=x, y=y, preset=preset
         )
@@ -2917,6 +3513,14 @@ class AiPovHud:
         self._persist_current_state()
 
     def _poll_commands(self) -> None:
+        if self._cmd_after_id is not None:
+            try:
+                self.root.after_cancel(self._cmd_after_id)
+            except Exception:
+                pass
+            self._cmd_after_id = None
+        if self._closing:
+            return
         cmd_path = _cmd_file(self.session_id)
         if cmd_path.is_file():
             cmd = _safe_read_json(cmd_path)
@@ -2972,10 +3576,13 @@ class AiPovHud:
                         y=int(cmd["y"]) if isinstance(cmd.get("y"), (int, float)) else None,
                         preset=str(cmd["preset"]) if cmd.get("preset") else None,
                     )
+            elif action == "reset_size":
+                self._reset_window_size()
             elif action == "stop":
                 self._close_window()
                 return
-        self.root.after(CMD_POLL_MS, self._poll_commands)
+        if not self._closing:
+            self._cmd_after_id = self.root.after(CMD_POLL_MS, self._poll_commands)
 
     def _open_current_image(self, _event: Any = None) -> None:
         cache_file = _image_file(self.session_id)
@@ -3020,7 +3627,7 @@ class AiPovHud:
             if pil_src is not None:
                 from PIL import ImageTk
 
-                framed = render_pip_frame(pil_src, PIP_W, PIP_H)
+                framed = render_pip_frame(pil_src, self._pip_w, self._pip_h)
                 self.photo_ref = ImageTk.PhotoImage(framed)
                 self.image_lbl.config(image=self.photo_ref, text="")
                 self.last_rendered_id = render_key
@@ -3057,7 +3664,7 @@ class AiPovHud:
                     if sess.image.image_id != self.multi_rendered_ids[idx]:
                         pil_src = load_pil_image(sess.image)
                         if pil_src is not None:
-                            framed = render_pip_frame(pil_src, MULTI_TILE_W, MULTI_TILE_H)
+                            framed = render_pip_frame(pil_src, self._tile_w, self._tile_h)
                             self.multi_photo_refs[idx] = ImageTk.PhotoImage(framed)
                             tile["img_lbl"].config(image=self.multi_photo_refs[idx], text="")
                             self.multi_rendered_ids[idx] = sess.image.image_id
@@ -3124,13 +3731,10 @@ class AiPovHud:
         )
         if should_show:
             if not self.visible:
-                self.root.deiconify()
-                self.root.attributes("-topmost", True)
-                self.visible = True
+                self._show_window()
         else:
             if self.visible:
-                self.root.withdraw()
-                self.visible = False
+                self._hide_window()
 
         payload, self.last_image_id = persist_snapshot(
             snapshot,
@@ -3138,6 +3742,7 @@ class AiPovHud:
             session_id=self.session_id,
             window_state=self._window_state_dict(),
         )
+        self._latest_payload = payload
         for sess in sessions[:4]:
             if sess.image is not None:
                 record_history_snapshot(
@@ -3155,8 +3760,17 @@ class AiPovHud:
             self._update_pip_image(snapshot, payload)
 
     def poll(self) -> None:
+        if self._poll_after_id is not None:
+            try:
+                self.root.after_cancel(self._poll_after_id)
+            except Exception:
+                pass
+            self._poll_after_id = None
+        if self._closing:
+            return
         self.poll_once()
-        self.root.after(POLL_MS, self.poll)
+        if not self._closing:
+            self._poll_after_id = self.root.after(POLL_MS, self.poll)
 
     def run(self) -> None:
         if self.enable_tray and os.name == "nt":
@@ -3620,8 +4234,9 @@ def cmd_control(
             upd["preset"] = preset or "custom"
         elif preset:
             sw, sh = get_virtual_screen_bounds()[2:4]
-            eff_mode = norm_mode or str(load_window_config(sid).get("watch_mode") or "auto")
-            pw, ph = (MULTI_W, MULTI_H) if eff_mode == "multi" else (FULL_W, FULL_H)
+            cfg_cur = load_window_config(sid)
+            eff_mode = norm_mode or str(cfg_cur.get("watch_mode") or "auto")
+            pw, ph = resolve_mode_window_size(cfg_cur, eff_mode)
             px, py = compute_preset_position(preset, sw, sh, pw, ph)
             upd["x"] = px
             upd["y"] = py

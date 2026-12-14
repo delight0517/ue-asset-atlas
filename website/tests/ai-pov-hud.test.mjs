@@ -20,6 +20,7 @@ test("Atlas Hub embeds AI POV Cam card and live control hooks", () => {
   assert.match(html, /id="pov-cam-mode-multi-btn"/);
   assert.match(html, /id="pov-cam-mode-single-btn"/);
   assert.match(html, /id="pov-cam-mode-auto-btn"/);
+  assert.match(html, /id="pov-cam-viewport-stack"/);
   assert.match(html, /id="pov-cam-cctv-grid"/);
   assert.match(html, /id="pov-cam-history-section"/);
   assert.match(html, /id="pov-cam-history-list"/);
@@ -46,10 +47,16 @@ test("Atlas Hub embeds AI POV Cam card and live control hooks", () => {
   assert.match(js, /\/__api\/ai_pov_hud\/history_preview/);
   assert.match(js, /\/__api\/ai_pov_hud\/history_cleanup/);
   assert.match(js, /\/__api\/ai_pov_hud\/history_clear/);
+  assert.match(js, /switchViewportPane/);
+  assert.match(js, /swapPreviewImage/);
+  assert.match(js, /ensureCctvTiles/);
   assert.match(css, /\.hub-pov-deck/);
   assert.match(css, /\.hub-pov-sessions/);
   assert.match(css, /\.hub-pov-session-row/);
   assert.match(css, /\.hub-pov-cctv-grid/);
+  assert.match(css, /\.hub-pov-viewport-stack/);
+  assert.match(css, /\.hub-pov-view-leaving/);
+  assert.match(css, /\.hub-pov-view-visible/);
   assert.match(css, /\.hub-pov-history/);
 });
 
