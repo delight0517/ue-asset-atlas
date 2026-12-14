@@ -45,6 +45,53 @@ fixed.scale = (1.0, 2.0, 1.0)
 
 floating = add_cube("Floating.001", (-3, 0, 2))
 falling = add_cube("낙하", (0, -4, 5))
+floor = add_cube("Floor", (0, -4, -0.5))  # static, under the falling cube
+floor.scale = (6.0, 4.0, 1.0)
+
+
+def image(name, color, data=False):
+    made = bpy.data.images.new(name, 64, 64, alpha=True)
+    if data:
+        made.colorspace_settings.name = "Non-Color"
+    made.pixels.foreach_set([*color, 1.0] * (64 * 64))
+    made.pack()
+    return made
+
+
+def material(obj, name):
+    made = bpy.data.materials.new(name)
+    made.use_nodes = True
+    obj.data.materials.append(made)
+    return made.node_tree, made.node_tree.nodes["Principled BSDF"]
+
+
+def texture(tree, source):
+    node = tree.nodes.new("ShaderNodeTexImage")
+    node.image = source
+    return node
+
+
+# 1) Every map as its own image: nothing needs baking.
+tree, shader = material(fixed, "Wall Paint")
+tree.links.new(texture(tree, image("base", (0.8, 0.1, 0.1))).outputs["Color"], shader.inputs["Base Color"])
+tree.links.new(texture(tree, image("rough", (0.3, 0.3, 0.3), True)).outputs["Color"], shader.inputs["Roughness"])
+bump = tree.nodes.new("ShaderNodeNormalMap")
+tree.links.new(texture(tree, image("nrm", (0.5, 0.5, 1.0), True)).outputs["Color"], bump.inputs["Color"])
+tree.links.new(bump.outputs["Normal"], shader.inputs["Normal"])
+split = tree.nodes.new("ShaderNodeSeparateColor")
+tree.links.new(texture(tree, image("packed", (0.0, 0.0, 0.9), True)).outputs["Color"], split.inputs[0])
+tree.links.new(split.outputs["Blue"], shader.inputs["Metallic"])
+# 2) Colour made by nodes: must arrive as a baked texture.
+tree, shader = material(falling, "Noisy")
+noise = tree.nodes.new("ShaderNodeTexNoise")
+tree.links.new(noise.outputs["Color"], shader.inputs["Base Color"])
+# 3) Flat values, two slots on one object.
+for index, color in enumerate(((0.1, 0.8, 0.1, 1), (0.1, 0.1, 0.8, 1))):
+    tree, shader = material(floating, f"Flat {index}")
+    shader.inputs["Base Color"].default_value = color
+floating.data.polygons[0].material_index = 1
+materials_before = sorted(m.name for m in bpy.data.materials)
+images_before = sorted(i.name for i in bpy.data.images)
 expected = {}
 bpy.context.view_layer.update()
 for obj in (fixed, floating, falling):
@@ -69,8 +116,21 @@ before = sorted(o.name for o in bpy.data.objects)
 bpy.context.scene.atlas_ue_project = project
 reports = []
 send = exporter.send_to_unreal
+# A blank, non-partitioned level: the Play check needs every actor loaded and no other floor.
+send(
+    "import unreal\n"
+    "levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)\n"
+    "path = '/Game/AtlasQA/Play'\n"
+    "levels.load_level(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else levels.new_level(path)\n"
+    "print('ATLAS_EXPORT_OK:[]')",
+    bpy.context.scene.atlas_ue_engine, project,
+)
 exporter.send_to_unreal = lambda *args: reports.append(send(*args)) or reports[-1]
-select(fixed, floating, falling)
+bpy.context.scene.atlas_ue_bake_size = "512"
+select(floor)
+bpy.ops.atlas.add_collision_box()
+before = sorted(o.name for o in bpy.data.objects)
+select(fixed, floating, falling, floor)
 assert bpy.ops.atlas.export_unreal() == {"FINISHED"}
 assert sorted(o.name for o in bpy.data.objects) == before, "export left or renamed objects"
 assert bpy.ops.atlas.export_unreal() == {"FINISHED"}, "re-export failed"
@@ -80,5 +140,14 @@ for report in reports:
     assert not rows[fixed.name]["simulate"] and "STATIC" in rows[fixed.name]["mobility"], rows
     assert rows[floating.name]["simulate"] and not rows[floating.name]["gravity"], rows
     assert rows[falling.name]["simulate"] and rows[falling.name]["gravity"], rows
+    wall = rows[fixed.name]["materials"]["AtlasSlot_" + exporter.safe_name("Wall Paint")]
+    assert sorted(wall) == ["basecolor", "metallic", "normal", "roughness"], wall
+    assert all(v.startswith("T_") for v in wall.values()), wall
+    noisy = next(iter(rows[falling.name]["materials"].values()))
+    assert noisy["basecolor"].startswith("T_"), noisy
+    assert len(rows[floating.name]["materials"]) == 2, rows
+assert sorted(m.name for m in bpy.data.materials) == materials_before, "export left materials"
+assert sorted(i.name for i in bpy.data.images) == images_before, "export left images"
+print("ATLAS_MATERIALS:" + json.dumps({r["actor"]: r["materials"] for r in reports[-1]}, ensure_ascii=True))
 print("ATLAS_EXPECTED:" + json.dumps(expected))
 print("VERIFY_UNREAL_EXPORT: BLENDER SIDE PASSED")

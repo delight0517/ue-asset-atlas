@@ -258,11 +258,15 @@ if ('substance_painter_export' -in $Selected) {
         if ([string]::IsNullOrWhiteSpace($docsDir)) {
             $docsDir = Join-Path $env:USERPROFILE 'Documents'
         }
-        $spDir = Join-Path $docsDir 'Adobe\Adobe Substance 3D Painter\python\plugins'
+        # python\startup is loaded on every Painter launch; python\plugins waits for a manual enable.
+        $spPython = Join-Path $docsDir 'Adobe\Adobe Substance 3D Painter\python'
+        $spDir = Join-Path $spPython 'startup'
         New-Item -ItemType Directory -Force -Path $spDir | Out-Null
         $spSrc = Join-Path $PainterSrc 'blender_live_link.py'
         if (Test-Path $spSrc) {
             Copy-Item -Force $spSrc (Join-Path $spDir 'blender_live_link.py')
+            # An older copy would be a second plug-in asking for the same port.
+            Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $spPython 'plugins\blender_live_link.py')
         }
     } catch {
         Write-Warning "Substance Painter Live Link copy skipped: $_"

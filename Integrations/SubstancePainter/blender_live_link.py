@@ -241,7 +241,20 @@ def _detect_project_metadata() -> dict:
     return meta
 
 
-def _export_active_project_textures(export_dir: str) -> dict:
+def _export_project_mesh(export_dir: str) -> str:
+    """The project's own mesh, for when the file it was made from is gone. "" if Painter cannot."""
+    path = os.path.join(export_dir, "atlas_painter_mesh.fbx")
+    try:
+        result = sp_export.export_mesh(path, sp_export.MeshExportOption.BaseMesh)
+        if result.status == sp_export.ExportStatus.Success and os.path.isfile(path):
+            return path
+        sp_log.warning(f"Blender Live Link: mesh export failed: {result.message}")
+    except Exception as exc:
+        sp_log.warning(f"Blender Live Link: mesh export failed: {exc}")
+    return ""
+
+
+def _export_active_project_textures(export_dir: str, include_mesh: bool = False) -> dict:
     if not sp_project.is_open():
         return {"ok": False, "error": "No Substance Painter project is currently open"}
 
@@ -285,6 +298,8 @@ def _export_active_project_textures(export_dir: str) -> dict:
         "export_dir": export_dir,
         "texture_sets": texture_sets_manifest,
     }
+    if include_mesh:
+        manifest["exported_mesh_path"] = _export_project_mesh(export_dir)
     manifest_path = os.path.join(export_dir, "sp_roundtrip_manifest.json")
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
@@ -463,7 +478,9 @@ def _process_queue():
                         })
                         done_event.set()
                         continue
-                result_box.update(_export_active_project_textures(export_dir))
+                result_box.update(
+                    _export_active_project_textures(export_dir, bool(data.get("include_mesh")))
+                )
             elif action == "open_spp":
                 spp_path = data.get("spp_path", "")
                 if not spp_path or not os.path.isfile(spp_path):

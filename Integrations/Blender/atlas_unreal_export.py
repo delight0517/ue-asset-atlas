@@ -89,6 +89,215 @@ def make_box(context, target):
     return box
 
 
+# Blender socket -> manifest channel. Unreal builds its material from these.
+CHANNELS = (("basecolor", "Base Color"), ("metallic", "Metallic"), ("roughness", "Roughness"), ("normal", "Normal"))
+
+
+def _principled(material):
+    """The Principled BSDF that feeds the active material output, or None."""
+    if material is None or material.node_tree is None:
+        return None
+    output = material.node_tree.get_output_node("ALL") or material.node_tree.get_output_node("CYCLES")
+    stack = [output] if output else []
+    seen = set()
+    while stack:
+        node = stack.pop(0)
+        if node.type == "BSDF_PRINCIPLED":
+            return node
+        if node.name in seen:
+            continue
+        seen.add(node.name)
+        stack += [link.from_node for socket in node.inputs for link in socket.links]
+    return None
+
+
+def _image_source(socket, channel: str):
+    """(image, "RGB"|"R"|"G"|"B", directx) when a plain image texture feeds the socket, else None."""
+    directx = through_normal_map = False
+    picked = ""
+    link = socket.links[0]
+    node, out = link.from_node, link.from_socket
+    while True:
+        if node.type == "REROUTE" and node.inputs[0].is_linked:
+            link = node.inputs[0].links[0]
+        elif channel == "normal" and node.type == "NORMAL_MAP" and node.inputs["Color"].is_linked:
+            strength = node.inputs["Strength"]
+            if node.space != "TANGENT" or strength.is_linked or abs(strength.default_value - 1.0) > 1e-3:
+                return None
+            through_normal_map = True
+            directx = getattr(node, "convention", "OPENGL") == "DIRECTX"
+            link = node.inputs["Color"].links[0]
+        elif node.type == "SEPARATE_COLOR" and node.mode == "RGB" and node.inputs[0].is_linked and not picked:
+            picked = {"Red": "R", "Green": "G", "Blue": "B"}[out.name]
+            link = node.inputs[0].links[0]
+        else:
+            break
+        node, out = link.from_node, link.from_socket
+    if node.type != "TEX_IMAGE" or out.name != "Color" or node.image is None:
+        return None
+    vector = node.inputs["Vector"]
+    plain_uv = not vector.is_linked or (
+        vector.links[0].from_node.type == "UVMAP"
+        or (vector.links[0].from_node.type == "TEX_COORD" and vector.links[0].from_socket.name == "UV")
+    )
+    # A Mapping node (tiling), an odd projection or UDIM tiles would be lost, so those get baked.
+    if not plain_uv or node.projection != "FLAT" or node.image.source == "TILED":
+        return None
+    if channel == "normal" and not through_normal_map:
+        return None
+    return node.image, picked or ("RGB" if channel in ("basecolor", "normal") else "R"), directx
+
+
+def _save_png(image, path: Path) -> str:
+    """Write the image's current pixels (also packed, generated or unsaved paint) to a PNG."""
+    import numpy as np
+
+    width, height = image.size
+    if not width or not height:
+        raise RuntimeError(f"Texture '{image.name}' has no pixels (missing file?)")
+    pixels = np.empty(width * height * image.channels, dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(-1, image.channels)
+    rgba = np.ones((width * height, 4), dtype=np.float32)
+    rgba[:, : min(image.channels, 4)] = pixels[:, :4]
+    if image.channels == 1:
+        rgba[:, 1:3] = pixels
+    data = image.colorspace_settings.name == "Non-Color"
+    if image.is_float and not data:  # float colour is linear, the PNG is sRGB
+        rgb = rgba[:, :3]
+        rgba[:, :3] = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.maximum(rgb, 0) ** (1 / 2.4) - 0.055)
+    copy = bpy.data.images.new("__atlas_png", width, height, alpha=True)
+    try:
+        if data:
+            copy.colorspace_settings.name = "Non-Color"
+        copy.pixels.foreach_set(rgba.ravel())
+        copy.filepath_raw = path.as_posix()
+        copy.file_format = "PNG"
+        copy.save()
+    finally:
+        bpy.data.images.remove(copy)
+    return path.resolve().as_posix()
+
+
+def _bake_channel(context, obj, wanted: dict, channel: str, socket_name: str, size: int, textures: Path) -> dict:
+    """Bake one channel of obj into an image per material. wanted: slot index -> file stem."""
+    copy = obj.copy()
+    context.scene.collection.objects.link(copy)
+    materials, images, result = [], {}, {}
+    engine = context.scene.render.engine
+    samples = None
+    selected, active = list(context.selected_objects), context.view_layer.objects.active
+    try:
+        for index, slot in enumerate(copy.material_slots):
+            source = slot.material
+            material = source.copy() if source else bpy.data.materials.new("__atlas_bake")
+            material.use_nodes = True
+            materials.append(material)
+            slot.link = "OBJECT"
+            slot.material = material
+            tree = material.node_tree
+            image = bpy.data.images.new("__atlas_bake", size, size, alpha=True)
+            if channel != "basecolor":
+                image.colorspace_settings.name = "Non-Color"
+            images[index] = image
+            target = tree.nodes.new("ShaderNodeTexImage")
+            target.image = image
+            for node in tree.nodes:
+                node.select = False
+            target.select = True
+            tree.nodes.active = target
+            shader = _principled(material)
+            if channel != "normal" and index in wanted and shader is not None:
+                socket = shader.inputs[socket_name]
+                emission = tree.nodes.new("ShaderNodeEmission")
+                if socket.is_linked:
+                    tree.links.new(socket.links[0].from_socket, emission.inputs["Color"])
+                output = tree.get_output_node("ALL") or tree.get_output_node("CYCLES")
+                tree.links.new(emission.outputs[0], output.inputs["Surface"])
+        context.scene.render.engine = "CYCLES"
+        samples = context.scene.cycles.samples
+        context.scene.cycles.samples = 1
+        bpy.ops.object.select_all(action="DESELECT")
+        copy.hide_viewport = copy.hide_render = copy.hide_select = False
+        copy.hide_set(False)
+        copy.select_set(True)
+        context.view_layer.objects.active = copy
+        kind = "NORMAL" if channel == "normal" else "EMIT"
+        bpy.ops.object.bake(type=kind, margin=8, use_clear=True, target="IMAGE_TEXTURES")
+        for index, stem in wanted.items():
+            result[index] = _save_png(images[index], textures / f"{stem}_{channel}.png")
+    finally:
+        if samples is not None:
+            context.scene.cycles.samples = samples
+        context.scene.render.engine = engine
+        bpy.data.objects.remove(copy, do_unlink=True)
+        for material in materials:
+            bpy.data.materials.remove(material)
+        for image in images.values():
+            bpy.data.images.remove(image)
+        bpy.ops.object.select_all(action="DESELECT")
+        for other in selected:
+            other.select_set(True)
+        context.view_layer.objects.active = active
+    return result
+
+
+def collect_materials(context, obj, out_dir: Path, warnings: list, bake_size: int) -> dict:
+    """slot index -> material description; textures are written under out_dir/textures."""
+    textures = out_dir / "textures"
+    textures.mkdir(parents=True, exist_ok=True)
+    result, to_bake = {}, {}
+    for index, slot in enumerate(obj.material_slots):
+        material = slot.material
+        if material is None:
+            continue
+        shader = _principled(material)
+        name = safe_name(material.name)
+        entry = {"slot": f"AtlasSlot_{name}", "asset": f"M_{name}", "channels": {}}
+        result[index] = entry
+        if shader is None:
+            warnings.append(f"{material.name}: no Principled BSDF, sent as a flat colour")
+            entry["channels"]["basecolor"] = {"value": list(material.diffuse_color)[:3]}
+            continue
+        for channel, socket_name in CHANNELS:
+            socket = shader.inputs[socket_name]
+            if not socket.is_linked:
+                if channel == "basecolor":
+                    entry["channels"][channel] = {"value": list(socket.default_value)[:3]}
+                elif channel != "normal":
+                    entry["channels"][channel] = {"value": float(socket.default_value)}
+                continue
+            found = _image_source(socket, channel)
+            if found:
+                image, component, directx = found
+                entry["channels"][channel] = {
+                    "texture": _save_png(image, textures / f"{name}_{channel}.png"),
+                    "component": component,
+                    "flip_green": channel == "normal" and not directx,
+                }
+            else:
+                to_bake.setdefault((channel, socket_name), []).append(index)
+    if to_bake and not obj.data.uv_layers:
+        warnings.append(f"{obj.name}: no UV map, so its node-made textures were not sent")
+        return result
+    for indices in to_bake.values():
+        # A bake follows this object's UVs, so it gets a material of its own.
+        for index in indices:
+            if not result[index].get("baked"):
+                result[index]["baked"] = True
+                result[index]["asset"] += "_" + safe_name(obj.name)
+    for (channel, socket_name), indices in to_bake.items():
+        stems = {index: result[index]["asset"][2:] for index in indices}
+        paths = _bake_channel(context, obj, stems, channel, socket_name, bake_size, textures)
+        for index, path in paths.items():
+            result[index]["channels"][channel] = {
+                "texture": path,
+                "component": "RGB" if channel in ("basecolor", "normal") else "R",
+                "flip_green": channel == "normal",
+            }
+    return result
+
+
 def _fbx_copy(context, obj, name: str, matrix):
     copy = obj.copy()
     copy.parent = None
@@ -103,22 +312,41 @@ def _fbx_copy(context, obj, name: str, matrix):
     return copy
 
 
-def export_objects(context, objects: list, out_dir: Path) -> list[dict]:
+def _assign_slots(copy, materials: dict) -> list:
+    """Give the export copy stand-in materials whose names Unreal keeps as slot names."""
+    stand_ins = []
+    for index, slot in enumerate(copy.material_slots):
+        entry = materials.get(index)
+        if entry is None:
+            continue
+        stand_in = bpy.data.materials.get(entry["slot"])
+        if stand_in is None:
+            stand_in = bpy.data.materials.new(entry["slot"])
+            stand_ins.append(stand_in)
+        slot.link = "OBJECT"
+        slot.material = stand_in
+    return stand_ins
+
+
+def export_objects(context, objects: list, out_dir: Path, warnings: list | None = None,
+                   bake_size: int = 1024) -> list[dict]:
     """One FBX per object with its pivot at the origin; the placement goes in the manifest."""
     out_dir.mkdir(parents=True, exist_ok=True)
     context.view_layer.update()
     selected, active = list(context.selected_objects), context.view_layer.objects.active
     items = []
+    warnings = [] if warnings is None else warnings
     try:
         for obj in objects:
             name = safe_name(obj.name)
+            materials = collect_materials(context, obj, out_dir, warnings, bake_size)
             colliders = colliders_of(obj)
             inverse = obj.matrix_world.inverted()
             plan = [(obj, name, Matrix.Identity(4))]
             plan += [(c, f"UCX_{name}_{i:02d}", inverse @ c.matrix_world) for i, c in enumerate(colliders, 1)]
             location, rotation, scale = obj.matrix_world.decompose()
             fbx = out_dir / f"{name}.fbx"
-            renamed, copies = [], []
+            renamed, copies, stand_ins = [], [], []
             try:
                 # Unreal matches collision by node name, so free the exact names first.
                 for _, wanted, _ in plan:
@@ -128,6 +356,7 @@ def export_objects(context, objects: list, out_dir: Path) -> list[dict]:
                         holder.name = f"__atlas_tmp_{len(renamed)}"
                 for source, wanted, matrix in plan:
                     copies.append(_fbx_copy(context, source, wanted, matrix))
+                stand_ins = _assign_slots(copies[0], materials)
                 bpy.ops.object.select_all(action="DESELECT")
                 for copy in copies:
                     copy.select_set(True)
@@ -135,11 +364,13 @@ def export_objects(context, objects: list, out_dir: Path) -> list[dict]:
                 bpy.ops.export_scene.fbx(
                     filepath=str(fbx), use_selection=True, object_types={"MESH"},
                     use_mesh_modifiers=True, mesh_smooth_type="FACE",
-                    bake_anim=False, path_mode="COPY", embed_textures=True,
+                    bake_anim=False,
                 )
             finally:
                 for copy in copies:
                     bpy.data.objects.remove(copy, do_unlink=True)
+                for stand_in in stand_ins:
+                    bpy.data.materials.remove(stand_in)
                 for holder, original in reversed(renamed):
                     holder.name = original
             items.append({
@@ -151,6 +382,7 @@ def export_objects(context, objects: list, out_dir: Path) -> list[dict]:
                 "location": list(location),
                 "rotation_wxyz": list(rotation),
                 "scale": list(scale),
+                "materials": list({m["slot"]: m for m in materials.values()}.values()),
             })
     finally:
         bpy.ops.object.select_all(action="DESELECT")
@@ -172,6 +404,102 @@ tools = unreal.AssetToolsHelpers.get_asset_tools()
 actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 meshes = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
 report = []
+editing = unreal.MaterialEditingLibrary
+PROPERTIES = {
+    "basecolor": unreal.MaterialProperty.MP_BASE_COLOR,
+    "metallic": unreal.MaterialProperty.MP_METALLIC,
+    "roughness": unreal.MaterialProperty.MP_ROUGHNESS,
+    "normal": unreal.MaterialProperty.MP_NORMAL,
+}
+
+
+def ours(path, key):
+    """The existing asset at path if this exporter made it; None when there is none."""
+    if not assets.does_asset_exist(path):
+        return None
+    old = assets.load_asset(path)
+    if assets.get_metadata_tag(old, "AtlasExport") != key:
+        raise RuntimeError("Refusing to replace an asset this exporter did not create: " + path)
+    return old
+
+
+def import_texture(data, channel, folder, name, key):
+    path = folder + "/" + name
+    ours(path, key)
+    task = unreal.AssetImportTask()
+    task.filename = data["texture"]
+    task.destination_path = folder
+    task.destination_name = name
+    task.replace_existing = True
+    task.automated = True
+    task.save = False
+    tools.import_asset_tasks([task])
+    texture = assets.load_asset(path)
+    if not isinstance(texture, unreal.Texture2D):
+        raise RuntimeError("Texture import failed: " + data["texture"])
+    color = channel == "basecolor"
+    compression = unreal.TextureCompressionSettings.TC_DEFAULT
+    if channel == "normal":
+        compression = unreal.TextureCompressionSettings.TC_NORMALMAP
+    elif not color:
+        compression = unreal.TextureCompressionSettings.TC_MASKS
+    texture.set_editor_property("srgb", color)
+    texture.set_editor_property("compression_settings", compression)
+    texture.set_editor_property("flip_green_channel", bool(data.get("flip_green")))
+    assets.set_metadata_tag(texture, "AtlasExport", key)
+    assets.save_loaded_asset(texture, False)
+    return texture
+
+
+def build_material(entry, folder):
+    name = entry["asset"]
+    path = folder + "/Materials/" + name
+    key = "AtlasExport:" + manifest["source"] + "/" + name
+    material = ours(path, key)
+    if material is None:
+        material = tools.create_asset(name, folder + "/Materials", unreal.Material, unreal.MaterialFactoryNew())
+        assets.set_metadata_tag(material, "AtlasExport", key)
+    else:
+        editing.delete_all_material_expressions(material)
+    for row, (channel, data) in enumerate(entry["channels"].items()):
+        y = row * 280 - 300
+        output = ""
+        if "texture" in data:
+            texture = import_texture(data, channel, folder + "/Textures", "T_" + name[2:] + "_" + channel, key)
+            node = editing.create_material_expression(material, unreal.MaterialExpressionTextureSample, -450, y)
+            node.set_editor_property("texture", texture)
+            sampler = unreal.MaterialSamplerType.SAMPLERTYPE_COLOR
+            if channel == "normal":
+                sampler = unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL
+            elif channel != "basecolor":
+                sampler = unreal.MaterialSamplerType.SAMPLERTYPE_MASKS
+            node.set_editor_property("sampler_type", sampler)
+            output = data["component"]
+        elif channel == "basecolor":
+            node = editing.create_material_expression(material, unreal.MaterialExpressionConstant3Vector, -450, y)
+            node.set_editor_property("constant", unreal.LinearColor(*data["value"], 1.0))
+        else:
+            node = editing.create_material_expression(material, unreal.MaterialExpressionConstant, -450, y)
+            node.set_editor_property("r", data["value"])
+        if not editing.connect_material_property(node, output, PROPERTIES[channel]):
+            raise RuntimeError("Could not connect " + channel + " in " + path)
+    editing.recompile_material(material)
+    assets.save_loaded_asset(material, False)
+    return material
+
+
+def connected(material):
+    result = {}
+    for channel, prop in PROPERTIES.items():
+        node = editing.get_material_property_input_node(material, prop)
+        if node is None:
+            continue
+        texture = None
+        if isinstance(node, unreal.MaterialExpressionTextureSample):
+            texture = node.get_editor_property("texture").get_name()
+        result[channel] = texture or "value"
+    return result
+
 
 for item in manifest["items"]:
     folder = manifest["folder"]
@@ -186,8 +514,8 @@ for item in manifest["items"]:
     options = unreal.FbxImportUI()
     options.import_mesh = True
     options.import_as_skeletal = False
-    options.import_materials = True
-    options.import_textures = True
+    options.import_materials = False
+    options.import_textures = False
     options.static_mesh_import_data.combine_meshes = True
     # Off would also drop the UCX boxes (Interchange); custom collision wins over generated.
     options.static_mesh_import_data.auto_generate_collision = True
@@ -205,6 +533,16 @@ for item in manifest["items"]:
     if not isinstance(mesh, unreal.StaticMesh):
         raise RuntimeError("Import did not produce a StaticMesh: " + asset_path)
     assets.set_metadata_tag(mesh, "AtlasExport", key)
+    made = {}
+    slots = [str(s.material_slot_name) for s in mesh.get_editor_property("static_materials")]
+    for entry in item.get("materials", []):
+        if entry["slot"] not in slots:
+            continue  # no face uses that slot
+        material = build_material(entry, folder)
+        mesh.set_material(slots.index(entry["slot"]), material)
+        made[entry["slot"]] = connected(material)
+    if item.get("materials") and not made:
+        raise RuntimeError("No material slot matched on " + asset_path + ": " + str(slots))
     assets.save_loaded_asset(mesh, False)
 
     # Blender is right-handed, Unreal left-handed: the FBX route mirrors Y.
@@ -239,6 +577,7 @@ for item in manifest["items"]:
         "mobility": str(component.get_editor_property("mobility")),
         "simulate": instance.get_editor_property("simulate_physics"),
         "gravity": instance.get_editor_property("enable_gravity"),
+        "materials": made,
     })
 
 print("ATLAS_EXPORT_OK:" + json.dumps(report, ensure_ascii=True))
@@ -358,7 +697,13 @@ class ATLAS_OT_export_unreal(bpy.types.Operator):
             self.report({"ERROR"}, "Unreal folder must start with /Game/")
             return {"CANCELLED"}
         out_dir = Path.home() / "Documents" / "BlenderGameExports" / "AtlasUnreal" / source
-        items = export_objects(context, targets, out_dir)
+        warnings = []
+        try:
+            items = export_objects(context, targets, out_dir, warnings, int(scene.atlas_ue_bake_size))
+        except Exception as exc:
+            print(exc)
+            self.report({"ERROR"}, f"Export failed: {str(exc)[:300]}")
+            return {"CANCELLED"}
         manifest = out_dir / "atlas_export.json"
         manifest.write_text(
             json.dumps({"source": source, "folder": f"{folder}/{source}", "items": items}, ensure_ascii=False, indent=2),
@@ -371,6 +716,8 @@ class ATLAS_OT_export_unreal(bpy.types.Operator):
             self.report({"ERROR"}, f"FBX saved in {out_dir}, but Unreal was not updated: {str(exc)[:300]}")
             return {"CANCELLED"}
         print("ATLAS_UNREAL_REPORT:" + json.dumps(report))
+        for warning in warnings:
+            self.report({"WARNING"}, warning)
         self.report({"INFO"}, f"Sent {len(report)} object(s) to Unreal")
         return {"FINISHED"}
 
@@ -400,6 +747,7 @@ class VIEW3D_PT_atlas_unreal_export(bpy.types.Panel):
 
         col = layout.column(align=True)
         col.prop(context.scene, "atlas_ue_folder")
+        col.prop(context.scene, "atlas_ue_bake_size")
         col.prop(context.scene, "atlas_ue_project")
         col.prop(context.scene, "atlas_ue_engine")
         layout.operator("atlas.export_unreal", icon="EXPORT")
@@ -419,6 +767,10 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Object.atlas_body_type = bpy.props.EnumProperty(name="Unreal Physics", items=BODY_ITEMS)
     bpy.types.Scene.atlas_ue_folder = bpy.props.StringProperty(name="Folder", default="/Game/AtlasExport")
+    bpy.types.Scene.atlas_ue_bake_size = bpy.props.EnumProperty(
+        name="Bake Size", default="1024", description="Used when a texture is made by nodes, not a single image",
+        items=[(v, v, "") for v in ("512", "1024", "2048", "4096")],
+    )
     bpy.types.Scene.atlas_ue_project = bpy.props.StringProperty(
         name="Project", description="Only needed when several Unreal Editors are open"
     )
@@ -431,6 +783,7 @@ def unregister():
     for owner, name in (
         (bpy.types.Object, "atlas_body_type"),
         (bpy.types.Scene, "atlas_ue_folder"),
+        (bpy.types.Scene, "atlas_ue_bake_size"),
         (bpy.types.Scene, "atlas_ue_project"),
         (bpy.types.Scene, "atlas_ue_engine"),
     ):

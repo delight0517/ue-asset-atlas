@@ -38,8 +38,10 @@ if ($RemoveAddons) {
             }
         }
     }
-    $spPlugin = Join-Path $env:USERPROFILE 'Documents\Adobe\Adobe Substance 3D Painter\python\plugins\blender_live_link.py'
-    if (Test-Path $spPlugin) { Remove-Item -Force $spPlugin -ErrorAction SilentlyContinue }
+    foreach ($spFolder in @('startup', 'plugins')) {
+        $spPlugin = Join-Path $env:USERPROFILE "Documents\Adobe\Adobe Substance 3D Painter\python\$spFolder\blender_live_link.py"
+        if (Test-Path $spPlugin) { Remove-Item -Force $spPlugin -ErrorAction SilentlyContinue }
+    }
 }
 
 if (Test-Path $InstallDir) {

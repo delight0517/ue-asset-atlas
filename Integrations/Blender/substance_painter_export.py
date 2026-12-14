@@ -1557,6 +1557,10 @@ def _import_spp_manifest_to_scene(spp_path: str, manifest_path: str, texture_dir
         return False, "Painter export did not identify the dropped .spp project; refusing to import an ambiguous export."
 
     mesh_path = manifest.get("mesh_path", "") or ""
+    exported = manifest.get("exported_mesh_path", "") or ""
+    # The source mesh wins; Painter's own export stands in when that file is gone or unknown.
+    if (not mesh_path or not os.path.isfile(bpy.path.abspath(mesh_path))) and os.path.isfile(exported):
+        mesh_path = exported
     if not mesh_path:
         return False, "The dropped .spp has no linked source mesh path; its FBX cannot be summoned."
     mesh_path = os.path.normpath(bpy.path.abspath(mesh_path))
@@ -1575,7 +1579,7 @@ def _export_spp_worker(spp_path: str, export_dir: str, cancel_event: threading.E
     # Keep the network wait off Blender's UI thread and retry only known not-ready states.
     deadline = time.monotonic() + 180.0
     last_error = "Substance Painter Live Link did not become ready."
-    payload = {"action": "export_to_blender", "spp_path": spp_path, "export_dir": export_dir}
+    payload = {"action": "export_to_blender", "spp_path": spp_path, "export_dir": export_dir, "include_mesh": True}
     while time.monotonic() < deadline and not cancel_event.is_set():
         ok, data = _send_live_link_request(payload, timeout=120.0)
         if ok:
