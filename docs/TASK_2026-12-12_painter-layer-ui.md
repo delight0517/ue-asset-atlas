@@ -33,6 +33,14 @@
 - Allowed verification: focused Blender 5.0 and 5.3 checks plus the existing simulated-GUI harness. No physical desktop input or production .blend file. Record which real paint interactions remain unverified.
 - Acceptance: conversion and per-slot masks, layer/effect add-edit-remove, blend/opacity, missing-stack guidance, focused checks, source/install distinction, a BBS-audited commit and safe push to the feature branch. No work in the separate commit-queue repository unless that sibling objective is independently selected by the user.
 
+## 2026-12-14 검증 후 수정 (아래 영문 기록보다 우선)
+- 렌더 값을 베이크해 보니 259cb60은 위 슬롯의 메탈·러프니스를 잃었고, 색 효과와 불투명도가 렌더에 반영되지 않았다.
+- 원인: Ucupaint는 불투명도·값을 레이어 노드 입력에 둔다. `intensity_value`·`override_value`에 직접 쓰면 숫자만 바뀐다 → `ams.value_target / set_value` 사용. 효과는 레이어가 아니라 채널 modifier에 넣고 노드를 다시 연결한다.
+- 슬롯 마스크는 정점 색 대신 2048 이미지 마스크(칠해서 위 레이어를 넓힐 수 있음). UV가 겹치거나 0~1 밖이면 `AMS_Mask` UV를 추가하고 원래 UV는 그대로 둔다.
+- 편집 모드에서도 변환되고, `원래 머티리얼 슬롯으로 되돌리기`로 슬롯과 면 배정을 되살린다.
+- 검증: 헤드리스 5.0·5.2.5·5.3 통과(베이크 값 비교 포함), GUI 5.3(섭페 애드온 있음)·5.0(`AMS_NO_PAINTER=1`, "Painter" 화면) 통과.
+- 남은 것: 실제 마우스·태블릿 칠하기, 사용자 파일 변환은 미확인. 방출·알파는 변환 때 옮기지 않음. 5.0에 설치된 섭페 애드온 화면에서는 2D 뷰가 생기지 않음(변환과 별개).
+
 ## Slot conversion continuation — implementation and verification
 - In Material Studio, select the mesh and choose **슬롯을 겹치는 레이어로 변환** (or the Painter dock's same action). The operator asks for confirmation, requires Object Mode, folds the face-assigned source materials into one stack, and adds one editable vertex-color face mask per source material. It preserves source materials (including unused ones) and copies shared mesh data before changing it. Undo is available.
 - Select a converted layer to edit channel blend and opacity. Use **레이어 색 효과** to add Hue/Saturation, Brightness/Contrast, Color Ramp, RGB Curve, or Invert; the Ucupaint modifier controls remain editable in the properties panel.
