@@ -1712,10 +1712,10 @@ def draw_properties(layout, context):
     if yp is None or not yp.layers:
         obj = context.active_object
         layout.label(text="활성 Ucupaint 레이어가 없습니다", icon="INFO")
-        layout.label(text="재질 슬롯은 면을 나눠 지정하며 서로 겹치지 않습니다")
+        layout.label(text="슬롯은 서로 겹치지 않습니다")
         if obj is not None and obj.type == "MESH" and len(obj.material_slots) > 1:
-            layout.label(text="슬롯별 면 마스크가 있는 한 레이어 스택으로 바꿉니다")
-            layout.label(text="변환은 Ctrl+Z로 되돌릴 수 있습니다", icon="LOOP_BACK")
+            layout.label(text="레이어로 바꾸면 겹칠 수 있어요")
+            layout.label(text="원래 슬롯으로 되돌릴 수 있습니다", icon="LOOP_BACK")
             layout.operator(
                 "ams.convert_material_slots", text="슬롯을 겹치는 레이어로 변환",
                 icon="NODE_MATERIAL")
@@ -1736,12 +1736,13 @@ def draw_properties(layout, context):
         return
     title = {"IMAGE": "PAINT", "COLOR": "FILL", "GROUP": "FOLDER"}.get(layer.type, layer.type)
     layout.label(text=f"PROPERTIES - {title}   ·   {layer.name}")
+    _draw_opacity(layout.box(), yp, layer)
+    _draw_effects(layout, context, yp, layer)
     box = layout.box()
     box.label(text="MATERIAL")
     flow = box.grid_flow(row_major=True, columns=4, even_columns=True, align=True)
     for i, root in enumerate(yp.channels):
         flow.prop(layer.channels[i], "enable", text=_short(root.name), toggle=True)
-    _draw_opacity(layout.box(), yp, layer)
     if layer.type == "COLOR":
         source = common.get_layer_source(layer)
         if source is not None:
@@ -1761,7 +1762,6 @@ def draw_properties(layout, context):
             _draw_brush(box, brush, color=True)
         else:
             ams.AMS_PT_layers._mapping(layout, layer)
-    _draw_effects(layout, context, yp, layer)
 
 
 def _draw_opacity(layout, yp, layer):

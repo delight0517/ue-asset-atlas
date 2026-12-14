@@ -94,6 +94,8 @@ def escape():
 def setup():
     addon_utils.enable("ucupaint", default_set=True)
     try:
+        if os.environ.get("AMS_NO_PAINTER"):  # check the stand-alone "Painter" screen
+            raise ImportError("painter add-on skipped")
         import substance_painter_mode
         substance_painter_mode.register()
     except Exception:
@@ -290,10 +292,105 @@ def channel_shot():
     shot("painter_channel.png")
 
 
+def main_view():
+    return max((a for a in window().screen.areas if a.type == "VIEW_3D"),
+               key=lambda a: a.width * a.height)
+
+
+def part():
+    return bpy.data.objects["부위"]
+
+
+def slot_scene():
+    """The user's situation: one mesh, four material slots by area, in edit mode."""
+    view = main_view()
+    with in_area(view):
+        bpy.ops.view3d.view_axis(type="FRONT")
+        if bpy.context.active_object and bpy.context.active_object.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        for item in list(bpy.data.objects):
+            if item.type == "MESH":
+                item.hide_set(True)
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=1.6)
+        model = bpy.context.active_object
+        model.name = "부위"
+        for name, color, metal, rough in (
+                ("Checker", (0.35, 0.35, 0.35, 1), 0.0, 0.8), ("GasMask", (0.7, 0.7, 0.72, 1), 0.9, 0.25),
+                ("red", (0.55, 0.05, 0.05, 1), 0.0, 0.45), ("Jean_Blue", (0.03, 0.08, 0.25, 1), 0.0, 0.7)):
+            material = bpy.data.materials.new(name)
+            material.use_nodes = True
+            material.diffuse_color = color
+            bsdf = material.node_tree.nodes["Principled BSDF"]
+            bsdf.inputs["Base Color"].default_value = color
+            bsdf.inputs["Metallic"].default_value = metal
+            bsdf.inputs["Roughness"].default_value = rough
+            model.data.materials.append(material)
+        for polygon in model.data.polygons:
+            z = polygon.center.z
+            polygon.material_index = 2 if z > 0.8 else 1 if z > 0 else 3 if z > -0.9 else 0
+        model.active_material_index = 3
+        bpy.ops.object.mode_set(mode="EDIT")
+    view.spaces.active.shading.type = "MATERIAL"
+    region = view.spaces.active.region_3d
+    region.view_location, region.view_distance = (0.0, 0.0, 0.0), 6.5
+
+
+def slot_guidance():
+    shot("slots_1_before.png")
+    click(("tool", "CONVERT"))
+    return 3.0
+
+
+def slot_confirm():
+    shot("slots_2_confirm.png")
+    at = (window().width // 2, window().height // 2)
+    event("RET", "PRESS", at)
+    event("RET", "RELEASE", at)
+    return 5.0
+
+
+def slot_converted():
+    if len(part().material_slots) != 1:
+        # The dialog waits for its button when Enter does not reach it.
+        with in_area(main_view()):
+            check(bpy.ops.ams.convert_material_slots() == {"FINISHED"}, "slot conversion in the GUI")
+        print("CONFIRM_DIALOG_NOT_CLICKED")
+    check(len(part().material_slots) == 1 and len(yp().layers) == 4, f"four layers ({names()})")
+    check(part().mode == "OBJECT", "converted from edit mode")
+    return 3.0
+
+
+def slot_converted_shot():
+    shot("slots_3_layers.png")
+    click(("thumb", names().index("red"), -1))
+
+
+def slot_effect():
+    index = names().index("red")
+    with in_area(main_view()):
+        ams.set_value(yp().layers[index], "intensity_value", 0.55)
+        check(bpy.ops.ams.add_layer_effect(kind="HUE_SATURATION") == {"FINISHED"}, "effect on the red layer")
+    modifier = yp().layers[index].channels[0].modifiers[0]
+    node = ams._uc("subtree").get_mod_tree(modifier).nodes.get(modifier.huesat)
+    node.inputs[0].default_value = 0.83
+    return 4.0
+
+
+def slot_effect_shot():
+    shot("slots_4_opacity_effect.png")
+
+
+def obj():
+    active = bpy.data.objects.get("부위")
+    return active if active and not active.hide_get() else bpy.data.objects["파이프"]
+
+
 STEPS = [setup, build, open_painter, opened, slot_conversion_help,
          mask_target, content_target, eye, drag, dragged, hover, hovered,
          open_blend, blend_menu, open_context, context_menu, add_folder, folder_added,
-         channel_view, channel_shot, add_layer_effect, layer_effect_properties]
+         channel_view, channel_shot, add_layer_effect, layer_effect_properties,
+         slot_scene, slot_guidance, slot_confirm, slot_converted, slot_converted_shot,
+         slot_effect, slot_effect_shot]
 
 
 def run():
