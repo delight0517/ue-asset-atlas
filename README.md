@@ -72,7 +72,14 @@ Then enable it in Blender Preferences and select either the Painter Texture Pain
 
 ## UE Asset Atlas desktop app & 3D previews
 
-Run `Launch_UE_Asset_Atlas.pyw` to open the local desktop app. Its homepage has an interactive Unreal-style 3D viewport with orbit, pan, quality controls, and object transforms. The top navigation opens the 3D portfolio viewer and Portfolio Studio. Use `docs/WEB_PORTFOLIO.md` and `Tools/export_web_portfolio.py` to prepare approved GLB assets for the portfolio.
+Run `Launch_UE_Asset_Atlas.pyw` (or `ue_asset_atlas.exe`) to open the local desktop app. Its homepage has an interactive Unreal-style 3D viewport with orbit, pan, quality controls, and object transforms. The top navigation opens the 3D portfolio viewer, Portfolio Studio, and **Windows Side Panel & YASB Focus MCP**. Use `docs/WEB_PORTFOLIO.md` and `Tools/export_web_portfolio.py` to prepare approved GLB assets for the portfolio.
+
+## Windows Side Panel & YASB Focus Bar / MCP
+
+Atlas bundles a Windows 11 Side Panel toolkit under `Tools/WindowsSidePanel/`:
+- **`stardesk_taskbar_guard`** (Rust native Win32 daemon, ~125 KB, 0.00% idle CPU): manages right/left/top/bottom taskbar visibility without `SHAppBarMessage(ABM_SETSTATE)` infinite retry loops on Windows 11 side taskbars (`Settings[12]=2`) or forced registry overwrite conflicts.
+- **`yasb-focus-mcp`** (`Tools/WindowsSidePanel/yasb-focus-mcp/server.py`): zero-dependency MCP server that installs/controls YASB and safely updates `StuckRects3` after closing `explorer.exe` and syncing `StarDeskTaskbarGuard\policy.json`.
+- Build or package the standalone bundle with `.\Tools\WindowsSidePanel\build_side_panel_bundle.ps1`, or download and 1-click install directly from the `#side-panel` section in the Atlas app (`/__api/side_panel/download`, `/__api/side_panel/install`, `/__api/side_panel/configure`).
 
 In the app's tutorial section, click **Blender 추가 기능 원클릭 설치** once to install or update the bundled Blender Navigation Profiles, ZIP Drop Importer, Diamond Warp, Painter export/import bridge, Seam Auto-Bake, and Texture Group Colored Outlines. If Blender is closed, the installer enables the add-ons and saves Blender preferences. If Blender is already open, it installs the files and asks for a restart to load them without touching an open scene or preferences. The legacy Blender 2.80 UvSquares source is intentionally excluded from installation. Substance Painter's Live Link plugin still needs one enable under **Python > Plugins**.
 

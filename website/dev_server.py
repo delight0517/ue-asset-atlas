@@ -195,7 +195,41 @@ class Handler(SimpleHTTPRequestHandler):
             return "application/wasm"
         if ext == ".tga":
             return "image/x-tga"
+        if ext == ".zip":
+            return "application/zip"
         return mimetypes.guess_type(path)[0] or super().guess_type(path)
+
+    def _run_side_panel_ctl(self, args: list[str]) -> dict:
+        if os.name != "nt":
+            return {"ok": False, "message": "Windows Side Panel은 Windows 전용입니다."}
+        script = REPO_ROOT / "Tools" / "WindowsSidePanel" / "side_panel_ctl.ps1"
+        if not script.is_file():
+            return {"ok": False, "message": f"제어 스크립트를 찾지 못했습니다: {script}"}
+        ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        try:
+            proc = subprocess.run(
+                [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *args],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=120,
+                creationflags=creation_flags,
+            )
+            txt = proc.stdout.strip()
+            if txt.startswith("{"):
+                return json.loads(txt)
+            detail = proc.stderr.strip() or txt or f"exit code {proc.returncode}"
+            return {"ok": False, "message": detail}
+        except Exception as exc:
+            return {"ok": False, "message": f"실행 실패: {exc}"}
+
+    def _ensure_side_panel_zip(self, rebuild: bool = False) -> Path | None:
+        zip_path = ROOT / "downloads" / "UE-Asset-Atlas-SidePanel-Windows.zip"
+        if zip_path.is_file() and not rebuild:
+            return zip_path
+        self._run_side_panel_ctl(["-Action", "build_zip"])
+        return zip_path if zip_path.is_file() else None
 
     def _send_json(self, payload: dict | list, status: int = 200, no_store: bool = True) -> None:
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -280,6 +314,27 @@ class Handler(SimpleHTTPRequestHandler):
             self._handle_sync_addons()
             return
 
+        if path_only == "/__api/side_panel/status":
+            self._send_json(self._run_side_panel_ctl(["-Action", "status"]))
+            return
+
+        if path_only == "/__api/side_panel/download":
+            params = parse_qs(parsed.query)
+            rebuild = (params.get("rebuild") or [""])[0].lower() in {"1", "true"}
+            zip_path = self._ensure_side_panel_zip(rebuild=rebuild)
+            if not zip_path or not zip_path.is_file():
+                self._send_json({"ok": False, "message": "Windows Side Panel 패키지 생성 실패"}, status=500)
+                return
+            data = zip_path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="UE-Asset-Atlas-SidePanel-Windows.zip"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         super().do_GET()
 
     def _handle_sync_addons(self) -> None:
@@ -304,6 +359,46 @@ class Handler(SimpleHTTPRequestHandler):
 
         if path_only == "/__api/blender_bridge/sync_addons":
             self._handle_sync_addons()
+            return
+
+        if path_only in {"/__api/side_panel/install", "/__api/side_panel/configure", "/__api/side_panel/uninstall"}:
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except Exception:
+                self._send_json({"ok": False, "message": "유효하지 않은 JSON 요청입니다."}, status=400)
+                return
+            if not isinstance(payload, dict):
+                payload = {}
+            if path_only.endswith("/uninstall"):
+                self._send_json(self._run_side_panel_ctl(["-Action", "uninstall"]))
+                return
+            action = "install" if path_only.endswith("/install") else "configure"
+            args = ["-Action", action]
+            mode = str(payload.get("mode") or "")
+            if mode in {"always_visible", "dock_autohide", "stardesk_guard"}:
+                args.extend(["-Mode", mode])
+            edge = str(payload.get("edge") or "")
+            if edge in {"left", "right", "top", "bottom"}:
+                args.extend(["-Edge", edge])
+            if "side_autohide" in payload and payload["side_autohide"] is not None:
+                args.extend(["-SideAutoHide", "true" if payload["side_autohide"] else "false"])
+            if action == "install":
+                if payload.get("install_yasb"):
+                    args.append("-InstallYasb")
+                if payload.get("start_yasb"):
+                    args.append("-StartYasb")
+                if payload.get("start_daemon", True):
+                    args.append("-StartDaemon")
+            else:
+                if "taskbar_autohide" in payload and payload["taskbar_autohide"] is not None:
+                    args.extend(["-TaskbarAutoHide", "true" if payload["taskbar_autohide"] else "false"])
+                yasb_act = str(payload.get("yasb_action") or "")
+                if yasb_act in {"install", "start", "stop", "reload", "enable-autostart", "disable-autostart"}:
+                    args.extend(["-YasbAction", yasb_act])
+                daemon_act = str(payload.get("daemon_action") or "")
+                if daemon_act in {"start", "stop", "restart"}:
+                    args.extend(["-DaemonAction", daemon_act])
+            self._send_json(self._run_side_panel_ctl(args))
             return
 
         if path_only == "/__api/blender_bridge/exec":

@@ -31,17 +31,29 @@ test("dev server serves the actual static build and a non-cached content hash ma
       "manifest-copy",
       "substance-painter-mode",
       "pipeline-studio",
+      "windows-side-panel",
     ]);
     assert.deepEqual(manifest.styles.map(style => style.id), [
       "site-theme",
       "asset-preview",
       "substance-painter-mode",
       "pipeline-studio",
+      "windows-side-panel",
     ]);
     const sourceResponse = await fetch(`http://127.0.0.1:${port}/modules/manifest-copy.js`);
     const source = await sourceResponse.text();
     const hash = createHash("sha256").update(source).digest("hex").slice(0, 20);
     assert.equal(manifest.modules.find(module => module.id === "manifest-copy").hash, hash);
+    const sidePanelStatusResp = await fetch(`http://127.0.0.1:${port}/__api/side_panel/status`);
+    assert.equal(sidePanelStatusResp.status, 200);
+    const sidePanelStatus = await sidePanelStatusResp.json();
+    assert.equal(sidePanelStatus.ok, true);
+    const sidePanelZipResp = await fetch(`http://127.0.0.1:${port}/__api/side_panel/download`);
+    assert.equal(sidePanelZipResp.status, 200);
+    assert.equal(sidePanelZipResp.headers.get("content-type"), "application/zip");
+    const zipBytes = new Uint8Array(await sidePanelZipResp.arrayBuffer());
+    assert.equal(zipBytes[0], 0x50);
+    assert.equal(zipBytes[1], 0x4b);
     const page = await fetch(`http://127.0.0.1:${port}/?dev=1`);
     assert.equal(page.status, 200);
     assert.match(await page.text(), /type="module"/);

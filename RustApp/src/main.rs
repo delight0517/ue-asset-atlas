@@ -87,8 +87,41 @@ fn mime_type(path: &Path) -> &'static str {
         "tga" => "image/x-tga",
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
+        "zip" => "application/zip",
+        "ps1" => "text/plain; charset=utf-8",
+        "py" => "text/x-python; charset=utf-8",
         _ => "application/octet-stream",
     }
+}
+
+fn extract_json_bool_field(json_text: &str, key: &str) -> Option<bool> {
+    let bytes = json_text.as_bytes();
+    let needle = format!("\"{key}\"");
+    let mut idx = 0;
+    while idx < bytes.len() {
+        let rel = json_text[idx..].find(&needle)?;
+        let pos = idx + rel;
+        let mut cursor = pos + needle.len();
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] != b':' {
+            idx = pos + needle.len();
+            continue;
+        }
+        cursor += 1;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if json_text[cursor..].starts_with("true") {
+            return Some(true);
+        }
+        if json_text[cursor..].starts_with("false") {
+            return Some(false);
+        }
+        idx = pos + needle.len();
+    }
+    None
 }
 
 fn json_escape(s: &str) -> String {
@@ -348,6 +381,63 @@ fn write_http(stream: &mut TcpStream, status: &str, content_type: &str, body: &[
     );
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body);
+}
+
+fn write_http_download(stream: &mut TcpStream, filename: &str, content_type: &str, body: &[u8]) {
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Disposition: attachment; filename=\"{filename}\"\r\nCache-Control: no-store\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(body);
+}
+
+fn run_side_panel_ctl(repo_root: &Path, args: &[&str]) -> String {
+    let script = repo_root.join("Tools").join("WindowsSidePanel").join("side_panel_ctl.ps1");
+    if !script.is_file() {
+        return "{\"ok\":false,\"message\":\"side_panel_ctl.ps1 파일을 찾지 못했습니다.\"}".to_string();
+    }
+    let ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    let mut cmd = Command::new(ps_exe);
+    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .args(args);
+    match cmd
+        .current_dir(repo_root)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+    {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if stdout.starts_with('{') {
+                stdout
+            } else {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let detail = if !stderr.is_empty() { stderr } else { stdout };
+                format!("{{\"ok\":false,\"message\":\"{}\"}}", json_escape(&detail))
+            }
+        }
+        Err(e) => format!("{{\"ok\":false,\"message\":\"실행 실패: {}\"}}", json_escape(&e.to_string())),
+    }
+}
+
+fn ensure_side_panel_zip(repo_root: &Path, rebuild: bool) -> Result<PathBuf, String> {
+    let zip_path = repo_root
+        .join("website")
+        .join("dist")
+        .join("downloads")
+        .join("UE-Asset-Atlas-SidePanel-Windows.zip");
+    if zip_path.is_file() && !rebuild {
+        return Ok(zip_path);
+    }
+    let ctl_out = run_side_panel_ctl(repo_root, &["-Action", "build_zip"]);
+    if zip_path.is_file() {
+        Ok(zip_path)
+    } else {
+        Err(ctl_out)
+    }
 }
 
 fn spawn_unreal_ocean(state: &Arc<Mutex<AppState>>, quality: &str) -> (bool, String) {
@@ -1334,6 +1424,134 @@ fn run_python_sync_addons(repo_root: &Path) -> (bool, String) {
             },
             None => "{\"ok\":false,\"message\":\"설치된 Blender를 찾지 못했습니다.\"}".to_string(),
         };
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/side_panel/status" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let body = run_side_panel_ctl(&root, &["-Action", "status"]);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/side_panel/download" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let rebuild = query.contains("rebuild=1") || query.contains("rebuild=true");
+        match ensure_side_panel_zip(&root, rebuild) {
+            Ok(zip_path) => match fs::read(&zip_path) {
+                Ok(bytes) => {
+                    write_http_download(
+                        &mut stream,
+                        "UE-Asset-Atlas-SidePanel-Windows.zip",
+                        "application/zip",
+                        &bytes,
+                    );
+                    return;
+                }
+                Err(e) => {
+                    let msg = format!("{{\"ok\":false,\"message\":\"{}\"}}", json_escape(&e.to_string()));
+                    write_http(&mut stream, "500 Internal Server Error", "application/json; charset=utf-8", msg.as_bytes());
+                    return;
+                }
+            },
+            Err(err_json) => {
+                write_http(&mut stream, "500 Internal Server Error", "application/json; charset=utf-8", err_json.as_bytes());
+                return;
+            }
+        }
+    }
+
+    if path_only == "/__api/side_panel/install" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body_str = String::from_utf8_lossy(&req_body).into_owned();
+        let mode = extract_json_string_field(&body_str, "mode").unwrap_or_default();
+        let edge = extract_json_string_field(&body_str, "edge").unwrap_or_default();
+        let side_ah = extract_json_bool_field(&body_str, "side_autohide");
+        let install_yasb = extract_json_bool_field(&body_str, "install_yasb").unwrap_or(false);
+        let start_yasb = extract_json_bool_field(&body_str, "start_yasb").unwrap_or(false);
+        let start_daemon = extract_json_bool_field(&body_str, "start_daemon").unwrap_or(true);
+        let mut args: Vec<&str> = vec!["-Action", "install"];
+        if matches!(mode.as_str(), "always_visible" | "dock_autohide" | "stardesk_guard") {
+            args.push("-Mode");
+            args.push(mode.as_str());
+        }
+        if matches!(edge.as_str(), "left" | "right" | "top" | "bottom") {
+            args.push("-Edge");
+            args.push(edge.as_str());
+        }
+        if let Some(sa) = side_ah {
+            args.push("-SideAutoHide");
+            args.push(if sa { "true" } else { "false" });
+        }
+        if install_yasb {
+            args.push("-InstallYasb");
+        }
+        if start_yasb {
+            args.push("-StartYasb");
+        }
+        if start_daemon {
+            args.push("-StartDaemon");
+        }
+        let body = run_side_panel_ctl(&root, &args);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/side_panel/configure" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body_str = String::from_utf8_lossy(&req_body).into_owned();
+        let mode = extract_json_string_field(&body_str, "mode").unwrap_or_default();
+        let edge = extract_json_string_field(&body_str, "edge").unwrap_or_default();
+        let yasb_action = extract_json_string_field(&body_str, "yasb_action").unwrap_or_default();
+        let daemon_action = extract_json_string_field(&body_str, "daemon_action").unwrap_or_default();
+        let side_ah = extract_json_bool_field(&body_str, "side_autohide");
+        let tb_ah = extract_json_bool_field(&body_str, "taskbar_autohide");
+        let mut args: Vec<&str> = vec!["-Action", "configure"];
+        if matches!(mode.as_str(), "always_visible" | "dock_autohide" | "stardesk_guard") {
+            args.push("-Mode");
+            args.push(mode.as_str());
+        }
+        if matches!(edge.as_str(), "left" | "right" | "top" | "bottom") {
+            args.push("-Edge");
+            args.push(edge.as_str());
+        }
+        if let Some(sa) = side_ah {
+            args.push("-SideAutoHide");
+            args.push(if sa { "true" } else { "false" });
+        }
+        if let Some(ta) = tb_ah {
+            args.push("-TaskbarAutoHide");
+            args.push(if ta { "true" } else { "false" });
+        }
+        if matches!(yasb_action.as_str(), "install" | "start" | "stop" | "reload" | "enable-autostart" | "disable-autostart") {
+            args.push("-YasbAction");
+            args.push(yasb_action.as_str());
+        }
+        if matches!(daemon_action.as_str(), "start" | "stop" | "restart") {
+            args.push("-DaemonAction");
+            args.push(daemon_action.as_str());
+        }
+        let body = run_side_panel_ctl(&root, &args);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/side_panel/uninstall" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body = run_side_panel_ctl(&root, &["-Action", "uninstall"]);
         write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
         return;
     }

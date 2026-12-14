@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "yasb-focus-mcp": {
+      "command": "python",
+      "args": [
+        "%LOCALAPPDATA%\\UEAssetAtlas\\SidePanel\\yasb-focus-mcp\\server.py"
+      ]
+    }
+  }
+}
