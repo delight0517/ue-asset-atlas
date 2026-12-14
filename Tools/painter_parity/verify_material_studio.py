@@ -260,7 +260,7 @@ def check_painter_layers(ams, common):
     yp().active_channel_index = 0
     apl.select_layer(context, 1)
     bpy.ops.ams.set_blend(blend="MULTIPLY")
-    yp().layers[1].channels[0].intensity_value = 0.4
+    ams.set_value(yp().layers[1].channels[0], "intensity_value", 0.4)
     check((column("blend", 1), column("opacity", 1)) == ("Mul", "40"), "blend and opacity column")
     yp().active_channel_index = [c.name for c in yp().channels].index("Roughness")
     check((column("blend", 1), column("opacity", 1)) == ("Norm", "100"), "other channel has its own")
@@ -339,6 +339,44 @@ def check_painter_layers(ams, common):
           "plain material stays untouched")
 
 
+def bake_faces(ams, obj, mat, channel, slots):
+    """Bake one channel of the layered material; return the color per original slot."""
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 1
+    scene.cycles.device = "CPU"
+    select(obj)
+    tree = mat.node_tree
+    node = ams.yp_node_of(mat)
+    output = next(n for n in tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output)
+    shader = output.inputs["Surface"].links[0].from_socket
+    emit = tree.nodes.new("ShaderNodeEmission")
+    tree.links.new(node.outputs[channel], emit.inputs["Color"])
+    tree.links.new(emit.outputs[0], output.inputs["Surface"])
+    image = bpy.data.images.new("bake_check", 256, 256, float_buffer=True)
+    target = tree.nodes.new("ShaderNodeTexImage")
+    target.image = image
+    tree.nodes.active = target
+    bpy.ops.object.bake(type="EMIT", margin=0)
+    pixels = [0.0] * len(image.pixels)
+    image.pixels.foreach_get(pixels)
+    uv = obj.data.uv_layers.active.uv
+    found = {}
+    for polygon in obj.data.polygons:
+        u = sum(uv[i].vector.x for i in polygon.loop_indices) / polygon.loop_total
+        v = sum(uv[i].vector.y for i in polygon.loop_indices) / polygon.loop_total
+        at = (int(v * 256) * 256 + int(u * 256)) * 4
+        color = tuple(round(c, 3) for c in pixels[at:at + 3])
+        # Every face of a slot must agree; keep the worst one visible.
+        if slots[polygon.index] not in found or polygon.index % 2:
+            found[slots[polygon.index]] = color
+    tree.links.new(shader, output.inputs["Surface"])
+    tree.nodes.remove(emit)
+    tree.nodes.remove(target)
+    bpy.data.images.remove(image)
+    return found
+
+
 def check_slot_conversion_and_effects(ams, common):
     """Convert slot materials to one masked stack and edit layer effects."""
     apl = sys.modules["atlas_painter_layers"]
@@ -352,7 +390,10 @@ def check_slot_conversion_and_effects(ams, common):
         material = bpy.data.materials.new(name)
         material.diffuse_color = color
         material.use_nodes = True
-        material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = color
+        bsdf = material.node_tree.nodes["Principled BSDF"]
+        bsdf.inputs["Base Color"].default_value = color
+        bsdf.inputs["Metallic"].default_value = {"slot_red": 0.0, "slot_blue": 1.0, "slot_green": 0.25}[name]
+        bsdf.inputs["Roughness"].default_value = {"slot_red": 0.9, "slot_blue": 0.2, "slot_green": 0.6}[name]
         obj.data.materials.append(material)
         sources.append(material)
     source_indices = []
@@ -382,36 +423,71 @@ def check_slot_conversion_and_effects(ams, common):
           "peer still references every original source material")
     yp = ams.yp_node_of(mix).node_tree.yp
     check(len(yp.layers) == 3, f"one layer per source material ({[l.name for l in yp.layers]})")
-    for source_index, source in enumerate(sources[1:], 1):
+    for source in sources[1:]:
         layer = next((item for item in yp.layers if item.name == source.name), None)
         check(layer is not None, f"{source.name} becomes a layer")
-        mask = next((item for item in layer.masks if item.type == "VCOL"), None)
-        check(mask is not None and not mask.active_edit, f"{source.name} has an editable face mask")
-        attribute = obj.data.color_attributes.get(mask.name)
-        check(attribute is not None, f"{source.name} mask has a color attribute")
-        for polygon, old_index in zip(obj.data.polygons, source_indices):
-            for loop_index in polygon.loop_indices:
-                red = attribute.data[loop_index].color[0]
-                check(abs(red - (1.0 if old_index == source_index else 0.0)) < 0.01,
-                      f"{source.name} mask follows original material assignments")
-                break
+        check([m.type for m in layer.masks] == ["IMAGE"] and not layer.masks[0].active_edit,
+              f"{source.name} has one paintable area mask")
 
-    blue = next(item for item in yp.layers if item.name == "slot_blue")
-    yp.active_layer_index = next(i for i, item in enumerate(yp.layers) if item == blue)
+    def baked(channel):
+        """What the material renders at the middle of each face, per original slot."""
+        return bake_faces(ams, obj, mix, channel, source_indices)
+
+    def close(found, expected):
+        return all(abs(a - b) < 0.02 for slot, color in expected.items()
+                   for a, b in zip(found[slot], color))
+
+    red, blue_color, green = (0.8, 0.05, 0.03), (0.02, 0.08, 0.85), (0.02, 0.75, 0.12)
+    check(close(baked("Color"), {0: red, 1: blue_color, 2: green}), "every slot keeps its color on its faces")
+    check(close(baked("Metallic"), {0: (0.0,) * 3, 1: (1.0,) * 3, 2: (0.25,) * 3}),
+          f"every slot keeps its metallic ({baked('Metallic')})")
+    check(close(baked("Roughness"), {0: (0.9,) * 3, 1: (0.2,) * 3, 2: (0.6,) * 3}),
+          f"every slot keeps its roughness ({baked('Roughness')})")
+
+    def top_index():
+        return next(i for i, item in enumerate(yp.layers) if item.name == "slot_blue")
+
+    def blue():
+        return yp.layers[top_index()]
+
+    yp.active_layer_index = top_index()
     yp.active_channel_index = 0
-    channel = blue.channels[0]
-    channel.intensity_value = 0.37
-    blend_name = apl.blend_prop(yp, 0)
-    setattr(channel, blend_name, "MULTIPLY")
-    check(abs(channel.intensity_value - 0.37) < 1e-5
-          and getattr(channel, blend_name) == "MULTIPLY",
-          "converted overlay exposes editable channel opacity and blend")
+    mixed = tuple((a + b) / 2 for a, b in zip(red, blue_color))
+    ams.set_value(blue().channels[0], "intensity_value", 0.5)
+    check(close(baked("Color"), {0: red, 1: mixed}), "channel opacity shows the layer below")
+    ams.set_value(blue().channels[0], "intensity_value", 1.0)
+    ams.set_value(blue(), "intensity_value", 0.5)
+    check(close(baked("Color"), {0: red, 1: mixed}), "whole layer opacity shows the layer below")
+    widget = next(w for w in apl.build(bpy.context, 420, 900, 1.0)
+                  if w.action == ("opacity", top_index()))
+    check(widget.data["text"] == "50", "the stack shows the layer opacity")
+    ams.set_value(blue(), "intensity_value", 1.0)
+
+    # The upper layer can be painted over the layer below.
+    bpy.ops.ams.paint(layer_index=top_index(), mask_index=0)
+    check(obj.mode == "TEXTURE_PAINT", "the area mask can be painted")
+    bpy.ops.ams.fill(value=1.0)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    check(close(baked("Color"), {0: blue_color, 1: blue_color}), "painting the mask covers the layers below")
+    bpy.ops.ed.undo_push(message="filled")
+    mask = common.get_mask_source(blue().masks[0]).image
+    mask.pixels.foreach_set([0.0, 0.0, 0.0, 1.0] * (mask.size[0] * mask.size[1]))
+    ams.fill_faces(obj.data, mask, blue().masks[0].uv_name, (1.0,) * 4,
+                   {i for i, slot in enumerate(source_indices) if slot == 1})
+
+    check(bpy.ops.ams.add_layer_effect(kind="INVERT") == {"FINISHED"}, "add an invert effect")
+    inverted = baked("Color")
+    check(close(inverted, {0: red}) and not close(inverted, {1: blue_color}),
+          f"the effect changes only that layer in the render ({inverted})")
+    check(bpy.ops.ams.remove_layer_effect(index=0) == {"FINISHED"}
+          and close(baked("Color"), {1: blue_color}), "removing the effect restores the color")
 
     check(bpy.ops.ams.add_layer_effect(kind="HUE_SATURATION") == {"FINISHED"},
           "add hue and saturation effect")
-    check(len(blue.modifiers) == 1 and blue.modifiers[0].type == "HUE_SATURATION",
+    channel = blue().channels[0]
+    check(len(channel.modifiers) == 1 and channel.modifiers[0].type == "HUE_SATURATION",
           "effect is stored on the selected layer")
-    hue = blue.modifiers[0]
+    hue = channel.modifiers[0]
     tree = ams._uc("subtree").get_mod_tree(hue)
     node = tree.nodes.get(hue.huesat)
     if node is not None:
@@ -425,7 +501,7 @@ def check_slot_conversion_and_effects(ams, common):
 
     check(bpy.ops.ams.add_layer_effect(kind="BRIGHT_CONTRAST") == {"FINISHED"},
           "add brightness and contrast effect")
-    bright = blue.modifiers[0]
+    bright = blue().channels[0].modifiers[0]
     check(bright.type == "BRIGHT_CONTRAST", "brightness and contrast effect is ordered on the layer")
     bright_tree = ams._uc("subtree").get_mod_tree(bright)
     bright_node = bright_tree.nodes.get(bright.brightcon)
@@ -441,11 +517,43 @@ def check_slot_conversion_and_effects(ams, common):
               "brightness control is editable")
     check(bpy.ops.ams.remove_layer_effect(index=0) == {"FINISHED"},
           "remove selected layer effect")
-    check(len(blue.modifiers) == 1 and blue.modifiers[0].type == "HUE_SATURATION",
+    check([m.type for m in blue().channels[0].modifiers] == ["HUE_SATURATION"],
           "removing one effect preserves the others")
     check(bpy.ops.ams.remove_layer_effect(index=0) == {"FINISHED"}
-          and len(blue.modifiers) == 0,
+          and len(blue().channels[0].modifiers) == 0,
           "remove the remaining effect")
+
+    # Back to the original slots.
+    check(bpy.ops.ams.restore_material_slots() == {"FINISHED"}, "restore the original slots")
+    check([slot.material for slot in obj.material_slots] == sources, "original materials are back")
+    check([p.material_index for p in obj.data.polygons] == source_indices, "face assignments are back")
+
+    # Edit mode (like the user's scene) and UVs that overlap between slots.
+    stacked = cube("SlotOverlap", 48)
+    for material in sources:
+        stacked.data.materials.append(material)
+    for index, polygon in enumerate(stacked.data.polygons):
+        polygon.material_index = index % len(sources)
+    uv = stacked.data.uv_layers.active
+    square = ((0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9))
+    for index, loop in enumerate(uv.uv):
+        loop.vector = square[index % 4]  # every face lies on the same UV square
+    before_uv = [tuple(loop.vector) for loop in uv.uv]
+    main_uv = uv.name
+    select(stacked)
+    bpy.ops.object.mode_set(mode="EDIT")
+    check(bpy.ops.ams.convert_material_slots() == {"FINISHED"} and stacked.mode == "OBJECT",
+          "conversion works from edit mode")
+    check([tuple(loop.vector) for loop in stacked.data.uv_layers[main_uv].uv] == before_uv,
+          "the original UVs are not moved")
+    stack_yp = ams.yp_node_of(stacked.active_material).node_tree.yp
+    check({m.uv_name for l in stack_yp.layers for m in l.masks} == {ams.MASK_UV},
+          "overlapping UVs get their own mask UV")
+    stacked_slots = [index % len(sources) for index in range(len(stacked.data.polygons))]
+    stacked.data.uv_layers.active = stacked.data.uv_layers[ams.MASK_UV]
+    found = bake_faces(ams, stacked, stacked.active_material, "Color", stacked_slots)
+    check(close(found, {0: red, 1: blue_color, 2: green}), f"colors stay apart on the mask UV ({found})")
+    bpy.data.objects.remove(stacked, do_unlink=True)
 
     invalid = cube("SlotConversionMissingMaterial", 44)
     valid = bpy.data.materials.new("slot_valid")

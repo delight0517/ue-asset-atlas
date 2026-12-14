@@ -104,6 +104,100 @@ def _unique(base, items):
     return name
 
 
+# ---------------------------------------------------------------- layer values
+#
+# Ucupaint keeps opacities and constant channel values on the layer's node
+# inputs. Writing only the property changes the number on screen, not the render.
+
+def value_target(entity, prop):
+    """(owner, attribute) that really drives the render; pass to layout.prop."""
+    socket = _uc("common").get_entity_prop_input(entity, prop)
+    return (socket, "default_value") if socket else (entity, prop)
+
+
+def get_value(entity, prop):
+    return getattr(*value_target(entity, prop))
+
+
+def set_value(entity, prop, value):
+    socket = _uc("common").get_entity_prop_input(entity, prop)
+    if isinstance(value, (tuple, list)):
+        setattr(entity, prop, tuple(value[:3]))
+        if socket:
+            socket.default_value = (*value[:3], 1.0)
+    else:
+        setattr(entity, prop, value)
+        if socket:
+            socket.default_value = value
+
+
+def override_channel(yp, layer_name, channel_name, value):
+    """Give a layer a constant value on one channel."""
+    for index, root in enumerate(yp.channels):
+        if root.name != channel_name:
+            continue
+        def channel():  # enabling rebuilds the layer, so look it up again
+            return next(l for l in yp.layers if l.name == layer_name).channels[index]
+        channel().enable = True
+        channel().override = True
+        set_value(channel(), "override_color" if isinstance(value, tuple) else "override_value", value)
+
+
+# ---------------------------------------------------------------- UV masks for faces
+
+MASK_UV = "AMS_Mask"
+
+
+def uv_problem(mesh, uv_name, face_groups, size=512):
+    """Why one painted mask per face group cannot use this UV map, or "" when it can."""
+    import numpy
+
+    uvs = mesh.uv_layers[uv_name].uv
+    owner = numpy.full((size, size), -1, dtype=numpy.int32)
+    mesh.calc_loop_triangles()
+    clashes = 0
+    for tri in mesh.loop_triangles:
+        corners = [tuple(uvs[i].vector) for i in tri.loops]
+        if any(v < -1e-4 or v > 1.0001 for corner in corners for v in corner):
+            return "UV가 0~1 밖에 있습니다"
+        hit = _raster(corners, size, size, -0.01)
+        if hit is None:
+            continue
+        rows, columns, inside = hit
+        group = face_groups[tri.polygon_index]
+        region = owner[rows, columns]
+        clashes += int(((region >= 0) & (region != group) & inside).sum())
+        region[inside] = group
+    return "부위끼리 UV가 겹칩니다" if clashes > 4 else ""
+
+
+def mask_uv(context, obj, face_groups):
+    """(UV map to paint the masks on, why a new one was needed). Existing maps are kept."""
+    layers = obj.data.uv_layers
+    active = layers.active.name
+    problem = uv_problem(obj.data, active, face_groups)
+    if not problem:
+        return active, ""
+    if MASK_UV in layers and not uv_problem(obj.data, MASK_UV, face_groups):
+        return MASK_UV, problem
+    render = next((layer.name for layer in layers if layer.active_render), active)
+    new = layers.new(name=MASK_UV, do_init=True)
+    if new is None:
+        raise RuntimeError("UV 맵이 8개라 마스크용 UV를 더 만들 수 없습니다")
+    name = new.name
+    layers.active = layers[name]
+    _activate(context, obj)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.reveal()
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(island_margin=0.005)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    layers = obj.data.uv_layers
+    layers.active = layers[active]
+    layers[render].active_render = True
+    return name, problem
+
+
 # ---------------------------------------------------------------- textures -> layer
 
 def _words(filenames):
@@ -1084,6 +1178,29 @@ def _paint_target(context):
     return None, ""
 
 
+def _raster(corners, width, height, bleed):
+    """(row slice, column slice, inside mask) of one UV triangle, or None.
+
+    `bleed` is in pixels: positive grows the triangle, negative shrinks it.
+    """
+    import numpy
+
+    size = numpy.array((width, height), dtype=numpy.float64)
+    a, b, c = (numpy.array(corner, dtype=numpy.float64) * size for corner in corners)
+    low = numpy.clip(numpy.floor(numpy.minimum(numpy.minimum(a, b), c)) - 1, 0, size).astype(int)
+    high = numpy.clip(numpy.ceil(numpy.maximum(numpy.maximum(a, b), c)) + 1, 0, size).astype(int)
+    area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    if abs(area) < 1e-9 or (high <= low).any():
+        return None
+    ys, xs = numpy.mgrid[low[1]:high[1], low[0]:high[0]] + 0.5
+    inside = numpy.ones(xs.shape, dtype=bool)
+    for p, q in ((a, b), (b, c), (c, a)):
+        edge = q - p
+        distance = (edge[0] * (ys - p[1]) - edge[1] * (xs - p[0])) * numpy.sign(area)
+        inside &= distance >= -bleed * numpy.hypot(*edge)
+    return slice(low[1], high[1]), slice(low[0], high[0]), inside
+
+
 def fill_faces(mesh, image, uv_name, color, face_indices=None):
     """Fill the UV area of the given faces (all faces when None)."""
     import numpy
@@ -1097,23 +1214,14 @@ def fill_faces(mesh, image, uv_name, color, face_indices=None):
     else:
         uvs = (mesh.uv_layers.get(uv_name) or mesh.uv_layers.active).uv
         mesh.calc_loop_triangles()
-        size = numpy.array((width, height), dtype=numpy.float64)
         for tri in mesh.loop_triangles:
             if tri.polygon_index not in face_indices:
                 continue
-            a, b, c = (numpy.array(uvs[i].vector) * size for i in tri.loops)
-            low = numpy.clip(numpy.floor(numpy.minimum(numpy.minimum(a, b), c)) - 1, 0, size).astype(int)
-            high = numpy.clip(numpy.ceil(numpy.maximum(numpy.maximum(a, b), c)) + 1, 0, size).astype(int)
-            area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-            if abs(area) < 1e-9 or (high <= low).any():
-                continue
-            ys, xs = numpy.mgrid[low[1]:high[1], low[0]:high[0]] + 0.5
-            inside = numpy.ones(xs.shape, dtype=bool)
-            for p, q in ((a, b), (b, c), (c, a)):
-                edge = q - p
-                distance = (edge[0] * (ys - p[1]) - edge[1] * (xs - p[0])) * numpy.sign(area)
-                inside &= distance >= -numpy.hypot(*edge)  # one pixel of bleed
-            canvas[low[1]:high[1], low[0]:high[0]][inside] = color
+            corners = [tuple(uvs[i].vector) for i in tri.loops]
+            hit = _raster(corners, width, height, 1.0)  # one pixel of bleed
+            if hit is not None:
+                rows, columns, inside = hit
+                canvas[rows, columns][inside] = color
     image.pixels.foreach_set(pixels)
     image.update()
     image.pack()
@@ -1191,6 +1299,8 @@ class AMS_PT_root(_Panel, bpy.types.Panel):
                 layout.operator(
                     "ams.convert_material_slots", text="슬롯을 겹치는 레이어로 변환",
                     icon="NODE_MATERIAL")
+            if "restore_material_slots" in dir(bpy.ops.ams) and bpy.ops.ams.restore_material_slots.poll():
+                layout.operator("ams.restore_material_slots", icon="LOOP_BACK")
         if "painter_screen" in dir(bpy.ops.ams):
             row = layout.row()
             row.scale_y = 1.4
