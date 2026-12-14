@@ -175,8 +175,20 @@ def build(context, width, height, scale=1.0):
     elif _state["tab"] == "SETTINGS":
         _build_settings(items, yp, width, body_top, s)
     else:
+        if _side_by_side(context.active_object):
+            # Only this slot has layers; the other slots still sit beside it.
+            body_top -= 30 * s
+            items.append(Widget(4 * s, body_top + 2 * s, width - 8 * s, 26 * s, "button",
+                                ("tool", "CONVERT"), text="다른 슬롯까지 레이어로 합치기"))
         _build_layers(items, context, yp, width, body_top, s)
     return items
+
+
+def _side_by_side(obj):
+    """True when faces of the mesh show two or more different materials."""
+    if obj is None or obj.type != "MESH" or can_restore(obj):
+        return False
+    return len({slot.material for slot in obj.material_slots if slot.material}) > 1
 
 
 def _build_sets(items, context, width, top, s):
@@ -194,6 +206,10 @@ def _build_sets(items, context, width, top, s):
         items.append(Widget(4 * s, y + s, width - 8 * s, 22 * s, "row", ("set", index), on=on))
         items.append(Widget(12 * s, y + 4 * s, width - 24 * s, 16 * s, "text",
                             text=slot.material.name if slot.material else "(빈 슬롯)"))
+    if can_restore(obj):
+        y -= 36 * s
+        items.append(Widget(8 * s, y, width - 16 * s, 28 * s, "button",
+                            ("tool", "RESTORE"), text="원래 슬롯으로 되돌리기"))
     return y
 
 
@@ -272,7 +288,9 @@ def _build_layers(items, context, yp, width, top, s):
             data = layer.channels[channel]
             if data.enable:
                 blend = BLEND_SHORT.get(getattr(data, blend_prop(yp, channel)), "…")
-                opacity = str(round(data.intensity_value * 100))
+                # What is really seen: channel opacity times the whole layer's opacity.
+                opacity = str(round(ams.get_value(data, "intensity_value")
+                                    * ams.get_value(layer, "intensity_value") * 100))
             else:
                 blend, opacity = "—", "—"
             items.append(Widget(right, y + 24 * s, 50 * s, 18 * s, "drop", ("blend", index),
@@ -642,36 +660,90 @@ def _copy_source_layers(context, source, uv):
     return added
 
 
-def _fill_slot_mask(obj, attribute_name, slot_indices):
-    attribute = obj.data.color_attributes.get(attribute_name)
-    if attribute is None:
-        raise RuntimeError(f"색상 속성을 만들지 못했습니다: {attribute_name}")
-    slots = set(slot_indices)
-    for polygon in obj.data.polygons:
-        color = (1.0, 1.0, 1.0, 1.0) if polygon.material_index in slots else (0.0, 0.0, 0.0, 1.0)
-        for loop_index in polygon.loop_indices:
-            attribute.data[loop_index].color = color
-    obj.data.update()
+MASK_SIZE = 2048
+SLOT_STORE = "ams_slots"  # mesh property: the slot materials from before the conversion
+SLOT_ATTR = "ams_slot"    # face attribute: the slot every face had
 
 
-def _add_slot_mask(context, layer_index, slot_indices, label, uv, made_attributes):
+def _add_slot_mask(context, layer_index, slot_indices, label, uv):
+    """A paintable image mask that is white on the faces of the given slots."""
+    obj = context.active_object
     yp = yp_of(context)
-    layer = yp.layers[layer_index]
-    stem = f"AMS {label} layer {layer_index + 1}"
-    attribute_name = ams._unique(stem, context.active_object.data.color_attributes)
+    name = ams._unique(f"{label} 영역", yp.layers[layer_index].masks)
     _point_ucupaint(context, yp, layer_index)
     result = bpy.ops.wm.y_new_layer_mask(
-        type="VCOL", name=attribute_name, color_option="BLACK",
-        uv_map=uv, vcol_domain="CORNER")
+        type="IMAGE", name=name, color_option="BLACK", uv_map=uv,
+        width=MASK_SIZE, height=MASK_SIZE, use_image_atlas=False, use_udim=False)
     if "FINISHED" not in result:
         raise RuntimeError(f"{label} 마스크를 만들지 못했습니다")
-    made_attributes.append(attribute_name)
-    _fill_slot_mask(context.active_object, attribute_name, slot_indices)
-    layer = yp_of(context).layers[layer_index]
-    mask = next((item for item in layer.masks if item.name == attribute_name), None)
-    if mask is None or mask.type != "VCOL":
-        raise RuntimeError(f"{label} 색상 속성 마스크가 연결되지 않았습니다")
+    mask = next(m for m in yp_of(context).layers[layer_index].masks if m.name == name)
+    slots = set(slot_indices)
+    faces = {p.index for p in obj.data.polygons if p.material_index in slots}
+    ams.fill_faces(obj.data, ams._uc("common").get_mask_source(mask).image,
+                   uv, (1.0, 1.0, 1.0, 1.0), faces)
     mask.active_edit = False
+
+
+def _apply_source_values(context, source, layer_names):
+    """A plain material's metallic and roughness become the values of its layer."""
+    if ams.yp_node_of(source) is not None:
+        return  # its own layers already carry them
+    bsdf = next((n for n in source.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None) \
+        if source.node_tree else None
+    for channel_name in ("Metallic", "Roughness"):
+        socket = bsdf.inputs[channel_name] if bsdf else None
+        if socket is not None and socket.is_linked:
+            continue  # driven by a texture, opened with the layer
+        value = socket.default_value if socket else getattr(source, channel_name.lower())
+        for name in layer_names:
+            ams.override_channel(yp_of(context), name, channel_name, value)
+
+
+def can_restore(obj):
+    return bool(obj is not None and obj.type == "MESH" and SLOT_STORE in obj.data)
+
+
+def _remember_slots(mesh, materials):
+    mesh[SLOT_STORE] = {str(i): m for i, m in enumerate(materials) if m is not None}
+    mesh[SLOT_STORE + "_count"] = len(materials)
+    attribute = mesh.attributes.get(SLOT_ATTR) or mesh.attributes.new(SLOT_ATTR, "INT", "FACE")
+    attribute.data.foreach_set("value", [p.material_index for p in mesh.polygons])
+    for material in materials:
+        if material is not None:
+            material.use_fake_user = True  # the originals stay in the file
+
+
+class AMS_OT_restore_material_slots(bpy.types.Operator):
+    """변환 전의 머티리얼 슬롯과 면 배정으로 되돌립니다. 레이어 머티리얼은 파일에 남습니다"""
+    bl_idname = "ams.restore_material_slots"
+    bl_label = "원래 머티리얼 슬롯으로 되돌리기"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return can_restore(context.active_object)
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        mesh = obj.data
+        store = mesh[SLOT_STORE]
+        attribute = mesh.attributes.get(SLOT_ATTR)
+        values = [0] * len(mesh.polygons)
+        if attribute is not None:
+            attribute.data.foreach_get("value", values)
+        mesh.materials.clear()
+        for index in range(mesh[SLOT_STORE + "_count"]):
+            mesh.materials.append(store.get(str(index)))
+        mesh.polygons.foreach_set("material_index", values)
+        if attribute is not None:
+            mesh.attributes.remove(mesh.attributes.get(SLOT_ATTR))
+        del mesh[SLOT_STORE], mesh[SLOT_STORE + "_count"]
+        mesh.update()
+        obj.active_material_index = 0
+        redraw_docks()
+        return {"FINISHED"}
 
 
 class AMS_OT_convert_material_slots(bpy.types.Operator):
@@ -699,7 +771,9 @@ class AMS_OT_convert_material_slots(bpy.types.Operator):
             self.report({"ERROR"}, "메시 오브젝트를 선택해주세요")
             return {"CANCELLED"}
         if obj.mode != "OBJECT":
-            self.report({"ERROR"}, "변환 전에 오브젝트 모드로 바꿔주세요")
+            bpy.ops.object.mode_set(mode="OBJECT")
+        if can_restore(obj):
+            self.report({"ERROR"}, "먼저 '원래 머티리얼 슬롯으로 되돌리기'를 해주세요")
             return {"CANCELLED"}
         try:
             groups = _slot_groups(obj)
@@ -714,7 +788,6 @@ class AMS_OT_convert_material_slots(bpy.types.Operator):
         working_mesh = original_mesh.copy() if original_mesh.users > 1 else original_mesh
         if working_mesh is not original_mesh:
             obj.data = working_mesh
-        made_attributes = []
         mix = None
         base = groups[0][0]
         try:
@@ -740,28 +813,38 @@ class AMS_OT_convert_material_slots(bpy.types.Operator):
             if yp is None:
                 raise RuntimeError("Ucupaint 레이어 스택을 만들지 못했습니다")
 
+            face_slot = [p.material_index for p in obj.data.polygons]
+            group_of = {slot: g for g, (_, indices) in enumerate(groups) for slot in indices}
+            paint_uv, uv_reason = ams.mask_uv(context, obj, [group_of[slot] for slot in face_slot])
+
+            _apply_source_values(context, base, [layer.name for layer in yp_of(context).layers])
             converted = []
             for source, slot_indices in groups[1:]:
                 layer_names = _copy_source_layers(context, source, uv)
+                _apply_source_values(context, source, layer_names)
                 for layer_name in layer_names:
                     yp = yp_of(context)
                     index = next(i for i, layer in enumerate(yp.layers) if layer.name == layer_name)
-                    _add_slot_mask(context, index, slot_indices, source.name, uv, made_attributes)
+                    _add_slot_mask(context, index, slot_indices, source.name, paint_uv)
                     converted.append(layer_name)
 
             if not converted:
                 raise RuntimeError("겹칠 다른 재질 레이어가 없습니다")
+            _remember_slots(obj.data, original_slots)
             obj.data.materials.clear()
             obj.data.materials.append(mix)
             for polygon in obj.data.polygons:
                 polygon.material_index = 0
             obj.active_material_index = 0
-            mix["ams_material_slot_conversion_v1"] = "VCOL masks from original face material indices"
+            mix["ams_material_slot_conversion_v1"] = "image masks from original face material indices"
             mix.use_fake_user = True
-            for source, _slot_indices in groups:
-                if source is not mix and source.users == 0:
-                    source.use_fake_user = True
-            self.report({"INFO"}, f"{len(groups)}개 재질을 한 스택으로 변환했습니다. 원본 재질은 보관했습니다.")
+            yp_of(context).active_layer_index = 0
+            ams._clear_thumbs()
+            ams._show_shading(context)
+            note = f"{len(groups)}개 재질을 한 스택으로 변환했습니다. 원본 재질은 보관했습니다."
+            if uv_reason:
+                note += f" · {uv_reason} → 마스크용 UV '{paint_uv}'를 새로 만들었습니다"
+            self.report({"WARNING" if uv_reason else "INFO"}, note)
             redraw_docks()
             return {"FINISHED"}
         except Exception as exc:
@@ -771,10 +854,6 @@ class AMS_OT_convert_material_slots(bpy.types.Operator):
                 for index, source in enumerate(original_slots):
                     if index < len(obj.material_slots):
                         obj.material_slots[index].material = source
-            for name in made_attributes:
-                attribute = obj.data.color_attributes.get(name)
-                if attribute is not None:
-                    obj.data.color_attributes.remove(attribute)
             if mix is not None and mix not in original_slots:
                 mix.use_fake_user = False
                 if mix.users == 0:
@@ -796,8 +875,16 @@ def _activate_if_needed(context, obj):
         bpy.ops.object.mode_set(mode="OBJECT")
 
 
+VALUE_EFFECTS = {"INVERT", "BRIGHT_CONTRAST", "COLOR_RAMP"}
+
+
+def _rewire_layer(layer):
+    ams._uc("node_connections").reconnect_layer_nodes(layer)
+    ams._uc("node_arrangements").rearrange_layer_nodes(layer)
+
+
 class AMS_OT_add_layer_effect(bpy.types.Operator):
-    """Add an editable Ucupaint color modifier to the selected layer."""
+    """선택 레이어의 표시 중인 채널에 효과를 더합니다"""
     bl_idname = "ams.add_layer_effect"
     bl_label = "레이어 색 효과 추가"
     bl_options = {"REGISTER", "UNDO"}
@@ -820,9 +907,20 @@ class AMS_OT_add_layer_effect(bpy.types.Operator):
         if yp is None or not yp.layers:
             self.report({"ERROR"}, "먼저 레이어를 선택해주세요")
             return {"CANCELLED"}
-        layer = yp.layers[yp.active_layer_index]
+        index, channel_index = yp.active_layer_index, active_channel(yp)
+        root = yp.channels[channel_index]
+        if root.type == "NORMAL":
+            self.report({"ERROR"}, "Normal 채널에는 색 효과를 넣을 수 없습니다. 채널을 Base color로 바꿔주세요")
+            return {"CANCELLED"}
+        if root.type == "VALUE" and self.kind not in VALUE_EFFECTS:
+            self.report({"ERROR"}, f"{root.name} 채널에는 반전·밝기·램프만 넣을 수 있습니다")
+            return {"CANCELLED"}
         try:
-            ams._uc("modifier_common").add_new_modifier(layer, self.kind)
+            # On the channel: a modifier on the layer itself does not reach a color layer.
+            yp.layers[index].channels[channel_index].enable = True
+            ams._uc("modifier_common").add_new_modifier(
+                yp.layers[index].channels[channel_index], self.kind)
+            _rewire_layer(yp_of(context).layers[index])
         except Exception as exc:
             self.report({"ERROR"}, f"효과를 만들지 못했습니다: {exc}")
             return {"CANCELLED"}
@@ -841,28 +939,28 @@ class AMS_OT_remove_layer_effect(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         yp = yp_of(context)
-        return bool(yp and yp.layers and len(yp.layers[yp.active_layer_index].modifiers) > 0)
+        return bool(yp and yp.layers and len(
+            yp.layers[yp.active_layer_index].channels[active_channel(yp)].modifiers) > 0)
 
     def execute(self, context):
         yp = yp_of(context)
         if yp is None or not yp.layers:
             return {"CANCELLED"}
         layer = yp.layers[yp.active_layer_index]
-        if self.index >= len(layer.modifiers):
+        channel = layer.channels[active_channel(yp)]
+        if self.index >= len(channel.modifiers):
             return {"CANCELLED"}
-        modifier = layer.modifiers[self.index]
+        modifier = channel.modifiers[self.index]
         try:
             common = ams._uc("common")
             modifier_common = ams._uc("modifier_common")
-            subtree = ams._uc("subtree")
-            tree = subtree.get_mod_tree(layer)
+            tree = ams._uc("subtree").get_mod_tree(channel)
             common.remove_entity_fcurves(modifier)
-            common.shift_modifier_fcurves_up(layer, self.index)
+            common.shift_modifier_fcurves_up(channel, self.index)
             modifier_common.delete_modifier_nodes(tree, modifier)
-            layer.modifiers.remove(self.index)
-            modifier_common.check_modifiers_trees(layer)
-            ams._uc("node_connections").reconnect_layer_nodes(layer)
-            ams._uc("node_arrangements").rearrange_layer_nodes(layer)
+            channel.modifiers.remove(self.index)
+            modifier_common.check_modifiers_trees(channel)
+            _rewire_layer(layer)
             context.window_manager.ypui.need_update = True
         except Exception as exc:
             self.report({"ERROR"}, f"효과를 삭제하지 못했습니다: {exc}")
@@ -913,13 +1011,8 @@ def new_layer(context, kind):
     select_layer(context, index)
     layer = yp.layers[index]
     if kind == "FILL":
-        for i, root in enumerate(yp.channels):
-            value = {"Metallic": 0.0, "Roughness": 0.5}.get(root.name)
-            if value is not None:
-                channel = layer.channels[i]
-                channel.enable = True
-                channel.override = True
-                channel.override_value = value
+        for channel_name, value in (("Metallic", 0.0), ("Roughness", 0.5)):
+            ams.override_channel(yp, name, channel_name, value)
     elif kind == "PAINT":
         bpy.ops.ams.paint(layer_index=index, mask_index=-1)
         ams._brush_color(context, tuple(context.scene.ams_color))
@@ -1178,6 +1271,9 @@ def _tool(context, key):
         bpy.ops.wm.call_menu(name="AMS_MT_effects")
     elif key == "CONVERT":
         bpy.ops.ams.convert_material_slots("INVOKE_DEFAULT")
+    elif key == "RESTORE":
+        bpy.ops.ams.restore_material_slots()
+        return True
     elif key == "MASK":
         bpy.ops.wm.call_menu(name="AMS_MT_add_mask")
     elif key == "SMART":
@@ -1529,8 +1625,7 @@ class AMS_PT_opacity(bpy.types.Panel):
 
     def draw(self, context):
         yp = yp_of(context)
-        data = yp.layers[yp.active_layer_index].channels[active_channel(yp)]
-        self.layout.prop(data, "intensity_value", text="불투명도", slider=True)
+        _draw_opacity(self.layout, yp, yp.layers[yp.active_layer_index])
 
 
 class AMS_MT_add_mask(bpy.types.Menu):
@@ -1646,13 +1741,7 @@ def draw_properties(layout, context):
     flow = box.grid_flow(row_major=True, columns=4, even_columns=True, align=True)
     for i, root in enumerate(yp.channels):
         flow.prop(layer.channels[i], "enable", text=_short(root.name), toggle=True)
-    channel_index = active_channel(yp)
-    if channel_index < len(layer.channels):
-        channel_data = layer.channels[channel_index]
-        row = box.row(align=True)
-        row.prop(channel_data, blend_prop(yp, channel_index), text="블렌드")
-        row = box.row(align=True)
-        row.prop(channel_data, "intensity_value", text="불투명도", slider=True)
+    _draw_opacity(layout.box(), yp, layer)
     if layer.type == "COLOR":
         source = common.get_layer_source(layer)
         if source is not None:
@@ -1663,7 +1752,7 @@ def draw_properties(layout, context):
             if root.name not in {"Metallic", "Roughness"} or not data.enable:
                 continue
             if data.override:
-                box.prop(data, "override_value", text=root.name, slider=True)
+                box.prop(*ams.value_target(data, "override_value"), text=root.name, slider=True)
             else:
                 box.prop(data, "override", text=f"{root.name} 값 따로 지정", toggle=True)
     elif layer.type == "IMAGE":
@@ -1672,20 +1761,42 @@ def draw_properties(layout, context):
             _draw_brush(box, brush, color=True)
         else:
             ams.AMS_PT_layers._mapping(layout, layer)
-    if layer.modifiers:
-        effect_box = layout.box()
-        effect_box.label(text="레이어 색 효과")
-        subtree = ams._uc("subtree")
-        modifier_ui = ams._uc("Modifier")
-        for index, modifier in enumerate(layer.modifiers):
-            row = effect_box.row(align=True)
-            row.prop(modifier, "enable", text=modifier.name, toggle=True)
-            remove = row.operator("ams.remove_layer_effect", text="", icon="X")
-            remove.index = index
-            tree = subtree.get_mod_tree(modifier)
-            if tree is not None:
-                modifier_ui.draw_modifier_properties(
-                    context, "RGB", tree.nodes, modifier, layer, effect_box)
+    _draw_effects(layout, context, yp, layer)
+
+
+def _draw_opacity(layout, yp, layer):
+    """Whole layer opacity, then opacity and blend of the channel shown in the stack."""
+    channel = active_channel(yp)
+    name = CHANNEL_LABELS.get(yp.channels[channel].name, yp.channels[channel].name)
+    layout.prop(*ams.value_target(layer, "intensity_value"), text="불투명도 (레이어 전체)", slider=True)
+    data = layer.channels[channel]
+    if not data.enable:
+        layout.label(text=f"이 레이어는 {name}를 바꾸지 않습니다")
+        return
+    layout.prop(*ams.value_target(data, "intensity_value"), text=f"불투명도 ({name}만)", slider=True)
+    layout.prop(data, blend_prop(yp, channel), text="블렌드")
+
+
+def _draw_effects(layout, context, yp, layer):
+    """Color adjustments of the shown channel, each with its values, on/off and delete."""
+    root = yp.channels[active_channel(yp)]
+    if root.type == "NORMAL":
+        return
+    channel = layer.channels[active_channel(yp)]
+    box = layout.box()
+    box.label(text=f"효과 · {CHANNEL_LABELS.get(root.name, root.name)}")
+    box.operator_menu_enum("ams.add_layer_effect", "kind", text="+ 효과 추가", icon="ADD")
+    for index, modifier in enumerate(channel.modifiers):
+        item = box.box()
+        row = item.row(align=True)
+        row.prop(modifier, "enable", text=modifier.name, toggle=True)
+        row.operator("ams.remove_layer_effect", text="", icon="X").index = index
+        tree = ams._uc("subtree").get_mod_tree(modifier)
+        if tree is not None:
+            body = item.column()
+            body.active = modifier.enable
+            ams._uc("Modifier").draw_modifier_properties(
+                context, root.type, tree.nodes, modifier, channel, body)
 
 
 def _draw_polygon_fill(layout, scene):
@@ -1723,7 +1834,7 @@ def _draw_mask(layout, context, layer, mask_index, brush):
     row.prop(mask, "enable", text="마스크 켜기", toggle=True)
     button = row.operator("ams.invert_mask", text="반전")
     button.layer_index, button.mask_index = yp_of(context).active_layer_index, mask_index
-    box.prop(mask, "intensity_value", text="Mask opacity", slider=True)
+    box.prop(*ams.value_target(mask, "intensity_value"), text="마스크 불투명도", slider=True)
     if mask.type != "IMAGE":
         box.label(text="자동 모양 마스크 (칠할 수 없음)", icon="INFO")
         return
@@ -1961,7 +2072,8 @@ CLASSES = (
     AMS_MT_channels, AMS_MT_view_channel, AMS_MT_blend, AMS_MT_add_mask, AMS_MT_effects,
     AMS_MT_smart, AMS_MT_layer, AMS_PT_opacity, AMS_PT_properties_material,
     AMS_PT_properties_dock, AMS_OT_convert_material_slots,
-    AMS_OT_add_layer_effect, AMS_OT_remove_layer_effect, AMS_OT_leave_mask_view,
+    AMS_OT_add_layer_effect, AMS_OT_remove_layer_effect, AMS_OT_restore_material_slots,
+    AMS_OT_leave_mask_view,
 )
 
 EVENTS = (
