@@ -10,6 +10,7 @@
   <link rel="stylesheet" data-module-style="asset-preview" href="./modules/asset-preview.css">
   <link rel="stylesheet" data-module-style="pipeline-studio" href="./modules/pipeline-studio.css">
   <link rel="stylesheet" data-module-style="windows-side-panel" href="./modules/windows-side-panel.css">
+  <link rel="stylesheet" data-module-style="presentation-hub" href="./modules/presentation-hub.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -20,13 +21,209 @@
       <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
       <span>ASSET<span class="brand-light">ATLAS</span></span>
     </a>
+    <div class="workspace-switcher" role="tablist" aria-label="Atlas workspace mode">
+      <button id="ws-tab-3d" class="ws-tab is-active" type="button" role="tab" aria-selected="true" data-ws="3d-game">🎮 Game Section <small>UE 5.8 · Blender · SP</small></button>
+      <button id="ws-tab-hub" class="ws-tab" type="button" role="tab" aria-selected="false" data-ws="hub">🤖 AI Hub Section <small>3D 발표 · AI 관점캠 CCTV</small></button>
+    </div>
     <nav class="main-nav" aria-label="Main navigation">
-      <a href="#pipeline-studio">Pipeline Studio</a><a href="#tutorial">사용법 튜토리얼</a><a href="#side-panel">사이드 패널 · YASB</a><a href="/portfolio/">3D 포트폴리오</a><a href="/portfolio-studio/">Portfolio Studio</a><a href="#how">How it works</a><a href="#ai">AI workflow</a><a href="#setup">Setup</a><a href="#limits">Compatibility</a>
+      <div id="nav-game" class="main-nav-group">
+        <a href="#pipeline-studio">Pipeline Studio</a><a href="#tutorial">사용법 튜토리얼</a><a href="#side-panel">사이드 패널 · YASB</a><a href="/portfolio/">3D 포트폴리오</a><a href="/portfolio-studio/">Portfolio Studio</a><a href="#how">How it works</a><a href="#ai">AI workflow</a><a href="#setup">Setup</a><a href="#limits">Compatibility</a>
+      </div>
+      <div id="nav-hub" class="main-nav-group" hidden>
+        <a href="#ai-hub-presentation">3D 발표자료 (PDF·PPTX)</a><a href="#ai-hub-vision">AI 관점캠 · HUD</a><a href="#hub-vision-tools">시야 공유 도구</a>
+      </div>
     </nav>
     <a class="nav-cta" href="https://github.com/delight0517/ue-asset-atlas" target="_blank" rel="noreferrer">View open source <span aria-hidden="true">↗</span></a>
   </header>
 
   <main id="top">
+    <section id="atlas-hub" class="section shell atlas-hub-section" hidden aria-label="AI Hub Section — 3D Presentation & 일상의 사무 AI">
+      <div class="section-heading">
+        <div>
+          <div class="eyebrow"><span class="status-dot"></span> AI HUB SECTION · 일상의 사무 AI &amp; 3D 발표 자동화</div>
+          <h2>최소 프롬프트 3D 발표 &amp; AI 관점캠.<br><span>말 길게 할 필요 없이, 원클릭으로.</span></h2>
+        </div>
+        <p>블렌더·언리얼(Game Section)과 깔끔하게 분리된 AI Hub 섹션입니다. 한 줄 메모나 프리셋 클릭만으로 3D 발표자료(PDF + 편집용 PPTX)를 뽑고, AI 관점캠으로 에이전트 시야를 확인하세요.</p>
+      </div>
+
+      <section id="ai-hub-presentation" aria-label="Low-Prompt 3D Presentation Studio">
+        <div id="presentation-hub-root"></div>
+      </section>
+
+      <div id="ai-hub-vision" class="hub-subhead">
+        <div>
+          <div class="eyebrow"><span class="status-dot"></span> LIVE VISION &amp; DESKTOP OVERLAYS</div>
+          <h3>AI 관점캠 &amp; 실시간 시야 공유</h3>
+        </div>
+        <p>Claude·Antigravity가 작업 중 보는 화면과 변경 내역을 플로팅 HUD·실시간 뷰어로 바로 확인하세요.</p>
+      </div>
+
+      <article id="ai-pov-cam-card" class="hub-pov-deck">
+        <div class="hub-pov-info">
+          <div class="hub-card-top">
+            <span class="hub-badge">BUILTIN · AI 관점캠 CCTV · 1h 타임라인</span>
+            <span id="pov-cam-status-pill" class="hub-tag">● 상태 확인 중</span>
+          </div>
+          <h3>🎥 AI 관점캠 (AI POV Cam · CCTV 멀티뷰 &amp; HUD)</h3>
+          <p class="hub-desc">
+            Claude(<code>~/.claude/projects/**/*.jsonl</code>)와 Antigravity가 작업 중 보게 되는 스크린샷을 실시간으로 <strong>CCTV 2x2 멀티뷰</strong> 또는 <strong>게임 PiP HUD</strong>로 보고, 최근 1시간 스샷을 저용량(<code>WebP 640×360</code>)으로 자동 저장합니다(72시간 후 자동 전체 삭제).
+          </p>
+          <div class="hub-pov-meta">
+            <div class="hub-pov-identity-row">
+              <span id="pov-cam-mode-badge" class="hub-pov-source">🔄 자동</span>
+              <code id="pov-cam-file-badge" class="hub-pov-file-badge">📄 대상 파일 탐색 중...</code>
+            </div>
+            <strong id="pov-cam-title">감지 대기 중...</strong>
+            <small id="pov-cam-detail">Claude 또는 Antigravity가 작업을 시작하면 자동으로 표시됩니다.</small>
+          </div>
+          <div class="hub-pov-mode-bar" role="group" aria-label="CCTV 보기 모드 전환">
+            <button id="pov-cam-mode-multi-btn" class="button button-quiet hub-pov-mode-btn" type="button" data-pov-mode="multi">🎬 CCTV 2x2 멀티뷰</button>
+            <button id="pov-cam-mode-single-btn" class="button button-quiet hub-pov-mode-btn" type="button" data-pov-mode="single">🔒 1개 고정</button>
+            <button id="pov-cam-mode-auto-btn" class="button button-quiet hub-pov-mode-btn" type="button" data-pov-mode="auto">🔄 최신 자동</button>
+            <select id="pov-cam-mode-select" class="hub-pov-select" aria-label="관점캠 감시 모드">
+              <option value="single">🔒 선택한 1개만 고정</option>
+              <option value="multi">🎬 멀티 라이브 (한 창 2x2)</option>
+              <option value="auto">🔄 최신 활성 자동 전환</option>
+            </select>
+          </div>
+          <div class="hub-actions hub-pov-window-bar" aria-label="HUD 창 제어 및 배치">
+            <button id="pov-cam-launch-btn" class="button button-primary" type="button">🎥 관점캠 HUD 실행</button>
+            <button id="pov-cam-launch-multi-btn" class="button button-quiet" type="button">🪟 활성 전체 독립 창</button>
+            <button id="pov-cam-minimize-btn" class="button button-quiet" type="button">— 최소화 / 복원</button>
+            <button id="pov-cam-hide-btn" class="button button-quiet" type="button">▽ 트레이로 숨김</button>
+            <button id="pov-cam-pin-btn" class="button button-quiet" type="button">📌 고정 띄우기</button>
+            <button id="pov-cam-stop-btn" class="button button-quiet" type="button">⏹️ HUD 끄기</button>
+            <button id="pov-cam-refresh-btn" class="button button-quiet" type="button">🔄 새로고침</button>
+            <label class="hub-pov-preset-wrap" for="pov-cam-preset-select">
+              <span>배치</span>
+              <select id="pov-cam-preset-select" class="hub-pov-select" aria-label="기본 HUD 창 배치 위치">
+                <option value="bottom-left">↙ 왼쪽 하단 (기본)</option>
+                <option value="bottom-right">↘ 오른쪽 하단</option>
+                <option value="top-left">↖ 왼쪽 상단</option>
+                <option value="top-right">↗ 오른쪽 상단</option>
+                <option value="cascade">🪟 나란히/계단</option>
+              </select>
+            </label>
+            <button class="button button-quiet hub-copy-btn" type="button" data-copy="pythonw Tools/ai_pov_hud.py --pin --mode multi">실행 명령어 복사</button>
+          </div>
+          <small id="pov-cam-feedback" class="hub-pov-feedback" role="status" aria-live="polite"></small>
+          <section id="pov-cam-sessions-section" class="hub-pov-sessions" aria-label="활성 AI 세션별 독립 관점캠">
+            <div class="hub-pov-sessions-head">
+              <strong>📡 활성 AI 세션 (Claude · Antigravity)</strong>
+              <span id="pov-cam-window-count" class="hub-tag">감지 대기 중</span>
+            </div>
+            <div id="pov-cam-sessions-list" class="hub-pov-sessions-list">
+              <small class="hub-pov-empty">활성 세션을 탐색하는 중...</small>
+            </div>
+          </section>
+        </div>
+        <div class="hub-pov-viewport" aria-label="AI 관점캠 실시간 썸네일 미리보기">
+          <div class="hub-pov-viewport-top">
+            <span id="pov-cam-viewport-label">POV PREVIEW</span>
+            <div class="hub-pov-viewport-top-right">
+              <button id="pov-cam-history-live-btn" class="button button-primary hub-pov-mini-btn" type="button" hidden>🔴 라이브 복귀</button>
+              <span id="pov-cam-source-badge">IDLE</span>
+            </div>
+          </div>
+          <div id="pov-cam-single-stage" class="hub-pov-stage">
+            <img id="pov-cam-preview-img" alt="AI가 최근에 본 스크린샷 미리보기" hidden>
+            <div id="pov-cam-placeholder" class="hub-pov-placeholder">
+              <span>👁️ 시각 입력 대기 중</span>
+              <small>Claude/Antigravity 스크린샷이 감지되면 여기에 썸네일이 표시됩니다.</small>
+            </div>
+          </div>
+          <div id="pov-cam-cctv-grid" class="hub-pov-cctv-grid" hidden aria-label="CCTV 2x2 멀티뷰 실시간 화면">
+            <small class="hub-pov-empty">CCTV 카메라 연결 중...</small>
+          </div>
+          <small id="pov-cam-caption" class="hub-pov-caption">캡처 소스: 없음</small>
+        </div>
+        <section id="pov-cam-history-section" class="hub-pov-history" aria-label="지난 1시간 스샷 히스토리 타임라인">
+          <div class="hub-pov-history-head">
+            <div>
+              <strong>🕒 지난 1시간 스샷 타임라인</strong>
+              <span id="pov-cam-history-meta" class="hub-tag">저장 확인 중... · 72시간 경과 시 자동 전체 삭제</span>
+            </div>
+            <div class="hub-pov-history-actions">
+              <button id="pov-cam-history-scope-btn" class="button button-quiet hub-pov-mini-btn" type="button">📅 전체 보관(72h) 보기</button>
+              <button id="pov-cam-history-cleanup-btn" class="button button-quiet hub-pov-mini-btn" type="button">🧹 72h 만료 정리</button>
+              <button id="pov-cam-history-clear-btn" class="button button-quiet hub-pov-mini-btn" type="button">🗑️ 전체 삭제</button>
+            </div>
+          </div>
+          <div id="pov-cam-history-list" class="hub-pov-history-list">
+            <small class="hub-pov-empty">최근 1시간 동안 AI가 본 스크린샷이 자동으로 이곳에 가볍게 저장됩니다.</small>
+          </div>
+        </section>
+      </article>
+
+      <div id="hub-vision-tools" class="hub-grid">
+        <article class="hub-card">
+          <div class="hub-card-top">
+            <span class="hub-badge">Always-on-Top HUD</span>
+            <span class="hub-tag">Windows</span>
+          </div>
+          <h3>Claude Overlay</h3>
+          <p class="hub-desc">단축키(<code>Ctrl+Alt+Space</code>)로 화면 위에 띄우는 프레임리스 Always-on-Top 플로팅 채팅창. 현재 모니터 화면을 인식해 바로 질문·작업합니다.</p>
+          <div class="hub-actions">
+            <a class="button button-primary" href="https://github.com/shengyanlin/claude-overlay" target="_blank" rel="noreferrer">GitHub 열기 ↗</a>
+            <button class="button button-quiet hub-copy-btn" type="button" data-copy="git clone https://github.com/shengyanlin/claude-overlay.git">명령어 복사</button>
+          </div>
+        </article>
+
+        <article class="hub-card">
+          <div class="hub-card-top">
+            <span class="hub-badge">Live Companion</span>
+            <span class="hub-tag">Zero-Install</span>
+          </div>
+          <h3>Claude Code Live View</h3>
+          <p class="hub-desc">Claude Code CLI 옆에 띄워두는 로컬 브라우저 컴패니언 창. 에이전트가 보고 수정하는 코드·마크다운·HTML과 대화를 실시간 미러링합니다.</p>
+          <div class="hub-actions">
+            <a class="button button-primary" href="https://github.com/Narayan-Shanku/claude-code-live-view" target="_blank" rel="noreferrer">GitHub 열기 ↗</a>
+            <button class="button button-quiet hub-copy-btn" type="button" data-copy="git clone https://github.com/Narayan-Shanku/claude-code-live-view.git">명령어 복사</button>
+          </div>
+        </article>
+
+        <article class="hub-card">
+          <div class="hub-card-top">
+            <span class="hub-badge">Web Monitor</span>
+            <span class="hub-tag">Session Viewer</span>
+          </div>
+          <h3>Claude Code Viewer</h3>
+          <p class="hub-desc">실행 중인 Claude Code 작업, 대화 내역, 파일 트리 및 변경 사항을 깔끔한 웹 UI로 실시간 모니터링합니다.</p>
+          <div class="hub-actions">
+            <a class="button button-primary" href="https://github.com/d-kimuson/claude-code-viewer" target="_blank" rel="noreferrer">GitHub 열기 ↗</a>
+            <button class="button button-quiet hub-copy-btn" type="button" data-copy="npx @d-kimuson/claude-code-viewer">실행 명령어 복사</button>
+          </div>
+        </article>
+
+        <article class="hub-card">
+          <div class="hub-card-top">
+            <span class="hub-badge">MCP Vision</span>
+            <span class="hub-tag">Screen OCR</span>
+          </div>
+          <h3>Screen Vision MCP</h3>
+          <p class="hub-desc">Claude Code가 현재 화면을 직접 캡처하고 OCR 및 활성 창 컨텍스트를 읽을 수 있게 해주는 오픈소스 MCP 서버입니다.</p>
+          <div class="hub-actions">
+            <a class="button button-primary" href="https://github.com/avicuna/screen-vision" target="_blank" rel="noreferrer">GitHub 열기 ↗</a>
+            <button class="button button-quiet hub-copy-btn" type="button" data-copy="git clone https://github.com/avicuna/screen-vision.git">명령어 복사</button>
+          </div>
+        </article>
+
+        <article class="hub-card">
+          <div class="hub-card-top">
+            <span class="hub-badge">Context Saver</span>
+            <span class="hub-tag">Plugin</span>
+          </div>
+          <h3>Screenshot Reader</h3>
+          <p class="hub-desc">무거운 스크린샷 이미지를 메인 컨텍스트에 직접 넣지 않고 서브에이전트로 처리해 UI 상태와 에러 코드를 가볍게 추출합니다.</p>
+          <div class="hub-actions">
+            <a class="button button-primary" href="https://github.com/lelandg/screenshot-reader" target="_blank" rel="noreferrer">GitHub 열기 ↗</a>
+            <button class="button button-quiet hub-copy-btn" type="button" data-copy="git clone https://github.com/lelandg/screenshot-reader.git">명령어 복사</button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <div id="atlas-game-section" class="atlas-workspace-section" data-section="game">
     <section id="pipeline-studio" class="section shell pipeline-studio-section" aria-label="Atlas Pipeline Studio">
       <div id="pipeline-studio-root"></div>
     </section>
@@ -248,6 +445,7 @@
     <section id="limits" class="section limits-section"><div class="shell"><div class="section-heading compact-heading"><div><div class="eyebrow">CURRENT SUPPORT, CLEARLY STATED</div><h2>Small and deliberate.</h2></div><p>Know exactly what this version handles before wiring it into a production pipeline.</p></div><div class="limits-grid"><div><span class="limit-icon supported">✓</span><b>Supported now</b><p>UE 5.8 source build; Windows junction helper; project-scoped JSON; explicit refresh; mesh/texture/material links; TODO panels; new FBX preview intake.</p></div><div><span class="limit-icon careful">↗</span><b>Needs team setup</b><p>AI agent local access, allowed source paths, shared plugin folder access, Unreal Python commandlet enablement, and project-specific archive-map placement.</p></div><div><span class="limit-icon later">…</span><b>Not verified yet</b><p>Other engine versions, macOS/Linux installation, runtime UI visual polish, shipped-game packaging, automatic migration of /Game assets, and cloud sync.</p></div></div></div></section>
 
     <section class="final-cta shell"><div class="cta-orbit" aria-hidden="true"><span></span><i></i><b></b></div><div class="eyebrow">OPEN SOURCE · MIT</div><h2>Make the next handoff<br><span>easy to pick up.</span></h2><p>Use the sample manifest, adapt the AI team contract, and keep every asset tied to its real project and source.</p><div class="hero-actions centered"><a class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas" target="_blank" rel="noreferrer">Get the source <span aria-hidden="true">↗</span></a><a class="button button-quiet" href="https://github.com/delight0517/ue-asset-atlas/blob/main/LICENSE" target="_blank" rel="noreferrer">Read the MIT license</a></div></section>
+    </div>
   </main>
   <footer class="footer shell"><a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>ASSET<span class="brand-light">ATLAS</span></span></a><span>Unreal Engine 5.8 · Open source under MIT</span><a href="https://github.com/delight0517/ue-asset-atlas" target="_blank" rel="noreferrer">GitHub ↗</a></footer>
   <script>
@@ -700,6 +898,10 @@
         if (!selector) return;
         const targetEl = document.querySelector(selector);
         if (!targetEl) return;
+        if (typeof window.__atlasSetWorkspace === "function") {
+          const inHub = Boolean(targetEl.closest("#atlas-hub"));
+          window.__atlasSetWorkspace(inHub ? "hub" : "3d-game");
+        }
         targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
         targetEl.classList.remove("atlas-ui-highlight");
         void targetEl.offsetWidth;

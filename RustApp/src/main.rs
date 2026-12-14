@@ -94,6 +94,43 @@ fn mime_type(path: &Path) -> &'static str {
     }
 }
 
+fn extract_json_i32_field(json_text: &str, key: &str) -> Option<i32> {
+    let bytes = json_text.as_bytes();
+    let needle = format!("\"{key}\"");
+    let mut idx = 0;
+    while idx < bytes.len() {
+        let rel = json_text[idx..].find(&needle)?;
+        let pos = idx + rel;
+        let mut cursor = pos + needle.len();
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] != b':' {
+            idx = pos + needle.len();
+            continue;
+        }
+        cursor += 1;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        let start = cursor;
+        if cursor < bytes.len() && bytes[cursor] == b'-' {
+            cursor += 1;
+        }
+        let digits_start = cursor;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+            cursor += 1;
+        }
+        if cursor > digits_start {
+            if let Ok(val) = json_text[start..cursor].parse::<i32>() {
+                return Some(val);
+            }
+        }
+        idx = pos + needle.len();
+    }
+    None
+}
+
 fn extract_json_bool_field(json_text: &str, key: &str) -> Option<bool> {
     let bytes = json_text.as_bytes();
     let needle = format!("\"{key}\"");
@@ -390,6 +427,147 @@ fn write_http_download(stream: &mut TcpStream, filename: &str, content_type: &st
     );
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body);
+}
+
+fn resolve_pov_history_image(entry_id: &str) -> Option<PathBuf> {
+    let clean: String = entry_id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        .take(128)
+        .collect();
+    if clean.is_empty() || clean.contains("..") {
+        return None;
+    }
+    let local_app = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    let hist_dir = PathBuf::from(local_app).join("UEAssetAtlas").join("history");
+    let canon_root = hist_dir.canonicalize().ok()?;
+    let idx_file = hist_dir.join("history_index.json");
+    if let Ok(idx_text) = fs::read_to_string(&idx_file) {
+        let id_needle = format!("\"id\":\"{clean}\"");
+        let id_needle_sp = format!("\"id\": \"{clean}\"");
+        let pos = idx_text.find(&id_needle).or_else(|| idx_text.find(&id_needle_sp));
+        if let Some(p) = pos {
+            let slice_end = (p + 600).min(idx_text.len());
+            let start = p.saturating_sub(250);
+            if let Some(fname) = extract_json_string_field(&idx_text[start..slice_end], "filename") {
+                if let Ok(canon) = hist_dir.join(&fname).canonicalize() {
+                    if canon.is_file() && canon.starts_with(&canon_root) {
+                        return Some(canon);
+                    }
+                }
+            }
+        }
+    }
+    for ext in ["", ".webp", ".jpg", ".jpeg", ".png"] {
+        let candidate_name = if ext.is_empty() || clean.to_ascii_lowercase().ends_with(ext) {
+            clean.clone()
+        } else {
+            format!("{clean}{ext}")
+        };
+        if let Ok(canon) = hist_dir.join(candidate_name).canonicalize() {
+            if canon.is_file() && canon.starts_with(&canon_root) {
+                let low = canon.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                if matches!(low.as_str(), "webp" | "jpg" | "jpeg" | "png") {
+                    return Some(canon);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn run_ai_pov_hud(repo_root: &Path, args: &[&str]) -> String {
+    let script = repo_root.join("Tools").join("ai_pov_hud.py");
+    if !script.is_file() {
+        return "{\"ok\":false,\"message\":\"Tools/ai_pov_hud.py 파일을 찾지 못했습니다.\"}".to_string();
+    }
+    let mut cmd = Command::new("python");
+    cmd.arg(&script).args(args);
+    match cmd
+        .current_dir(repo_root)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+    {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if stdout.starts_with('{') {
+                stdout
+            } else {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let detail = if !stderr.is_empty() { stderr } else { stdout };
+                format!("{{\"ok\":false,\"message\":\"{}\"}}", json_escape(&detail))
+            }
+        }
+        Err(e) => format!("{{\"ok\":false,\"message\":\"Python 실행 실패: {}\"}}", json_escape(&e.to_string())),
+    }
+}
+
+fn run_presentation_hub(repo_root: &Path, args: &[&str]) -> String {
+    let script = repo_root.join("Tools").join("presentation_hub.py");
+    if !script.is_file() {
+        return "{\"ok\":false,\"message\":\"Tools/presentation_hub.py 파일을 찾지 못했습니다.\"}".to_string();
+    }
+    let mut cmd = Command::new("python");
+    cmd.arg(&script).args(args);
+    match cmd
+        .current_dir(repo_root)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+    {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if stdout.starts_with('{') {
+                stdout
+            } else {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let detail = if !stderr.is_empty() { stderr } else { stdout };
+                format!("{{\"ok\":false,\"message\":\"{}\"}}", json_escape(&detail))
+            }
+        }
+        Err(e) => format!("{{\"ok\":false,\"message\":\"Python 실행 실패: {}\"}}", json_escape(&e.to_string())),
+    }
+}
+
+fn validate_presentation_preview_path(raw_path: &str) -> Option<PathBuf> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = PathBuf::from(trimmed);
+    let ext = candidate
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+        return None;
+    }
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(r"C:\Users\delig"));
+    let allowed_roots = [
+        home.join("Documents").join("Unreal Projects").join("AtlasThirdPerson").join("Presentation"),
+        home.join("Documents").join("Codex"),
+        home.join("Documents").join("AtlasPresentations"),
+    ];
+    let canon_file = candidate.canonicalize().ok()?;
+    if !canon_file.is_file() {
+        return None;
+    }
+    for root in &allowed_roots {
+        if let Ok(canon_root) = root.canonicalize() {
+            if canon_file.starts_with(&canon_root) {
+                return Some(canon_file);
+            }
+        }
+    }
+    None
 }
 
 fn run_side_panel_ctl(repo_root: &Path, args: &[&str]) -> String {
@@ -1424,6 +1602,336 @@ fn run_python_sync_addons(repo_root: &Path) -> (bool, String) {
             },
             None => "{\"ok\":false,\"message\":\"설치된 Blender를 찾지 못했습니다.\"}".to_string(),
         };
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/status" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let sid_raw = query_param(query, "session_id");
+        let sid: String = sid_raw
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(72)
+            .collect();
+        let body = if !sid.is_empty() && !sid.eq_ignore_ascii_case("auto") {
+            run_ai_pov_hud(&root, &["--status", "--session-id", &sid])
+        } else {
+            run_ai_pov_hud(&root, &["--status"])
+        };
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/history" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let include_all = query.contains("all=1") || query.contains("all=true");
+        let body = if include_all {
+            run_ai_pov_hud(&root, &["--history", "--history-all"])
+        } else {
+            run_ai_pov_hud(&root, &["--history"])
+        };
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/history_preview" {
+        let raw_id = query_param(query, "id");
+        let entry_id = if raw_id.is_empty() { query_param(query, "file") } else { raw_id };
+        if let Some(img_path) = resolve_pov_history_image(&entry_id) {
+            if let Ok(bytes) = fs::read(&img_path) {
+                write_http(&mut stream, "200 OK", mime_type(&img_path), &bytes);
+                return;
+            }
+        }
+        write_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"AI POV history image not found");
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/preview" {
+        let local_app = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        let sid_raw = query_param(query, "session_id");
+        let sid: String = sid_raw
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(72)
+            .collect();
+        let base_dir = PathBuf::from(local_app).join("UEAssetAtlas");
+        let img_path = if !sid.is_empty() && !sid.eq_ignore_ascii_case("auto") {
+            let p = base_dir.join("sessions").join(format!("{sid}.latest.png"));
+            if !p.is_file() {
+                let root = state.lock().unwrap().repo_root.clone();
+                let _ = run_ai_pov_hud(&root, &["--status", "--session-id", &sid]);
+            }
+            p
+        } else {
+            base_dir.join("ai_pov_hud_latest.png")
+        };
+        if img_path.is_file() {
+            if let Ok(bytes) = fs::read(&img_path) {
+                write_http(&mut stream, "200 OK", "image/png", &bytes);
+                return;
+            }
+        }
+        write_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"No AI POV preview image yet");
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/launch" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body_str = String::from_utf8_lossy(&req_body).into_owned();
+        let pin = extract_json_bool_field(&body_str, "pin").unwrap_or(false) || query.contains("pin=1");
+        let minimized = extract_json_bool_field(&body_str, "minimized").unwrap_or(false);
+        let sid: String = extract_json_string_field(&body_str, "session_id")
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(72)
+            .collect();
+        let target_sid: String = extract_json_string_field(&body_str, "target_session_id")
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(72)
+            .collect();
+        let watch_mode = extract_json_string_field(&body_str, "watch_mode").unwrap_or_default();
+        let preset = extract_json_string_field(&body_str, "preset").unwrap_or_default();
+        let x_opt = extract_json_i32_field(&body_str, "x").map(|v| v.to_string());
+        let y_opt = extract_json_i32_field(&body_str, "y").map(|v| v.to_string());
+
+        let mut args: Vec<&str> = vec!["--launch"];
+        if !sid.is_empty() && !sid.eq_ignore_ascii_case("auto") {
+            args.push("--session-id");
+            args.push(&sid);
+        }
+        if !target_sid.is_empty() && !target_sid.eq_ignore_ascii_case("auto") {
+            args.push("--target-session-id");
+            args.push(&target_sid);
+        }
+        if matches!(watch_mode.as_str(), "auto" | "single" | "multi") {
+            args.push("--mode");
+            args.push(&watch_mode);
+        }
+        if pin {
+            args.push("--pin");
+        }
+        if minimized {
+            args.push("--minimized");
+        }
+        if matches!(preset.as_str(), "bottom-left" | "bottom-right" | "top-left" | "top-right" | "cascade" | "custom") {
+            args.push("--preset");
+            args.push(&preset);
+        }
+        if let (Some(ref xv), Some(ref yv)) = (&x_opt, &y_opt) {
+            args.push("--x");
+            args.push(xv);
+            args.push("--y");
+            args.push(yv);
+        }
+        let body = run_ai_pov_hud(&root, &args);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/stop" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body_str = String::from_utf8_lossy(&req_body).into_owned();
+        let sid: String = extract_json_string_field(&body_str, "session_id")
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(72)
+            .collect();
+        let stop_all = extract_json_bool_field(&body_str, "all").unwrap_or(false);
+        let mut args: Vec<&str> = vec!["--stop"];
+        if !sid.is_empty() && !sid.eq_ignore_ascii_case("auto") {
+            args.push("--session-id");
+            args.push(&sid);
+        } else if stop_all {
+            args.push("--all");
+        }
+        let body = run_ai_pov_hud(&root, &args);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/launch_multi" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body = run_ai_pov_hud(&root, &["--launch-multi"]);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/history_cleanup" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body = run_ai_pov_hud(&root, &["--cleanup-history"]);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/history_clear" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body = run_ai_pov_hud(&root, &["--clear-history"]);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/ai_pov_hud/control" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body_str = String::from_utf8_lossy(&req_body).into_owned();
+        let action = extract_json_string_field(&body_str, "action").unwrap_or_default();
+        let flag = match action.as_str() {
+            "hide" => "--hide",
+            "show" => "--show",
+            "minimize" => "--minimize",
+            "restore" => "--restore",
+            "toggle_minimize" => "--toggle-minimize",
+            "pin" | "unpin" | "set_mode" | "configure" | "move" => "--configure",
+            _ => {
+                write_http(&mut stream, "400 Bad Request", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"Invalid HUD control action\"}");
+                return;
+            }
+        };
+        let sid: String = extract_json_string_field(&body_str, "session_id")
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(72)
+            .collect();
+        let target_sid: String = extract_json_string_field(&body_str, "target_session_id")
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(72)
+            .collect();
+        let watch_mode = extract_json_string_field(&body_str, "watch_mode").unwrap_or_default();
+        let pin_opt = if action == "pin" {
+            Some(true)
+        } else if action == "unpin" {
+            Some(false)
+        } else {
+            extract_json_bool_field(&body_str, "pin")
+        };
+        let minimized_opt = extract_json_bool_field(&body_str, "minimized");
+        let preset = extract_json_string_field(&body_str, "preset").unwrap_or_default();
+        let x_opt = extract_json_i32_field(&body_str, "x").map(|v| v.to_string());
+        let y_opt = extract_json_i32_field(&body_str, "y").map(|v| v.to_string());
+
+        let mut args: Vec<&str> = vec![flag];
+        if !sid.is_empty() && !sid.eq_ignore_ascii_case("auto") {
+            args.push("--session-id");
+            args.push(&sid);
+        }
+        if !target_sid.is_empty() && !target_sid.eq_ignore_ascii_case("auto") {
+            args.push("--target-session-id");
+            args.push(&target_sid);
+        }
+        if matches!(watch_mode.as_str(), "auto" | "single" | "multi") {
+            args.push("--mode");
+            args.push(&watch_mode);
+        }
+        match pin_opt {
+            Some(true) => args.push("--pin"),
+            Some(false) => args.push("--unpin"),
+            None => {}
+        }
+        match minimized_opt {
+            Some(true) => args.push("--minimized"),
+            Some(false) => args.push("--no-minimized"),
+            None => {}
+        }
+        if matches!(preset.as_str(), "bottom-left" | "bottom-right" | "top-left" | "top-right" | "cascade" | "custom") {
+            args.push("--preset");
+            args.push(&preset);
+        }
+        if let (Some(ref xv), Some(ref yv)) = (&x_opt, &y_opt) {
+            args.push("--x");
+            args.push(xv);
+            args.push("--y");
+            args.push(yv);
+        }
+        let body = run_ai_pov_hud(&root, &args);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/presentation/status" {
+        let root = state.lock().unwrap().repo_root.clone();
+        let body = run_presentation_hub(&root, &["--action", "status"]);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/presentation/preview" {
+        let raw_path = query_param(query, "path");
+        if let Some(canon_file) = validate_presentation_preview_path(&raw_path) {
+            if let Ok(bytes) = fs::read(&canon_file) {
+                write_http(&mut stream, "200 OK", mime_type(&canon_file), &bytes);
+                return;
+            }
+        }
+        write_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Presentation preview not found");
+        return;
+    }
+
+    if path_only == "/__api/presentation/generate" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let tmp_req = std::env::temp_dir().join(format!(
+            "ue_atlas_pres_{}.json",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        if let Err(e) = fs::write(&tmp_req, &req_body) {
+            let msg = format!("{{\"ok\":false,\"message\":\"요청 저장 실패: {}\"}}", json_escape(&e.to_string()));
+            write_http(&mut stream, "200 OK", "application/json; charset=utf-8", msg.as_bytes());
+            return;
+        }
+        let req_str = tmp_req.to_string_lossy().into_owned();
+        let body = run_presentation_hub(&root, &["--action", "generate", "--request-file", &req_str]);
+        let _ = fs::remove_file(&tmp_req);
+        write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
+        return;
+    }
+
+    if path_only == "/__api/presentation/open" {
+        if method != "POST" {
+            write_http(&mut stream, "405 Method Not Allowed", "application/json; charset=utf-8", b"{\"ok\":false,\"message\":\"POST only\"}");
+            return;
+        }
+        let root = state.lock().unwrap().repo_root.clone();
+        let body_str = String::from_utf8_lossy(&req_body).into_owned();
+        let target = extract_json_string_field(&body_str, "target").unwrap_or_default();
+        let body = run_presentation_hub(&root, &["--action", "open", "--target", &target]);
         write_http(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes());
         return;
     }

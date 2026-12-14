@@ -9,6 +9,8 @@ import mimetypes
 import os
 import socket
 import subprocess
+import sys
+import tempfile
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -318,6 +320,78 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json(self._run_side_panel_ctl(["-Action", "status"]))
             return
 
+        if path_only == "/__api/ai_pov_hud/status":
+            params = parse_qs(parsed.query)
+            sid = self._safe_pov_session_id((params.get("session_id") or [""])[0])
+            args = ["--status"] + (["--session-id", sid] if sid else [])
+            self._send_json(self._run_ai_pov_hud(args))
+            return
+
+        if path_only == "/__api/ai_pov_hud/history":
+            params = parse_qs(parsed.query)
+            include_all = (params.get("all") or [""])[0].lower() in {"1", "true"}
+            args = ["--history"] + (["--history-all"] if include_all else [])
+            self._send_json(self._run_ai_pov_hud(args))
+            return
+
+        if path_only == "/__api/ai_pov_hud/history_preview":
+            params = parse_qs(parsed.query)
+            entry_id = self._safe_pov_history_id((params.get("id") or params.get("file") or [""])[0])
+            img_path = self._resolve_pov_history_image(entry_id)
+            if not img_path:
+                self.send_error(404, "AI POV history image not found")
+                return
+            data = img_path.read_bytes()
+            ctype = self.guess_type(str(img_path)) or "image/webp"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path_only == "/__api/presentation/status":
+            self._send_json(self._run_presentation_hub(["--action", "status"]))
+            return
+
+        if path_only == "/__api/presentation/preview":
+            params = parse_qs(parsed.query)
+            raw_path = unquote((params.get("path") or [""])[0])
+            allowed = self._validate_presentation_preview(raw_path)
+            if not allowed:
+                self.send_error(404, "Presentation preview not found")
+                return
+            data = allowed.read_bytes()
+            ctype = self.guess_type(str(allowed)) or "image/png"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path_only == "/__api/ai_pov_hud/preview":
+            params = parse_qs(parsed.query)
+            sid = self._safe_pov_session_id((params.get("session_id") or [""])[0])
+            local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+            base_dir = Path(local_app) / "UEAssetAtlas"
+            img_path = (base_dir / "sessions" / f"{sid}.latest.png") if sid else (base_dir / "ai_pov_hud_latest.png")
+            if sid and not img_path.is_file():
+                self._run_ai_pov_hud(["--status", "--session-id", sid])
+            if not img_path.is_file():
+                self.send_error(404, "No AI POV preview image yet")
+                return
+            data = img_path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         if path_only == "/__api/side_panel/download":
             params = parse_qs(parsed.query)
             rebuild = (params.get("rebuild") or [""])[0].lower() in {"1", "true"}
@@ -336,6 +410,133 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         super().do_GET()
+
+    @staticmethod
+    def _safe_pov_session_id(raw: object) -> str:
+        text = str(raw or "").strip()
+        if not text or text.lower() == "auto":
+            return ""
+        cleaned = "".join(c if (c.isalnum() or c in "_-") else "_" for c in text).strip("_")
+        return cleaned[:72]
+
+    @staticmethod
+    def _safe_pov_history_id(raw: object) -> str:
+        text = str(raw or "").strip()
+        if not text or ".." in text or "/" in text or "\\" in text:
+            return ""
+        cleaned = "".join(c for c in text if c.isalnum() or c in "_-.")
+        return cleaned[:128]
+
+    @staticmethod
+    def _resolve_pov_history_image(entry_id: str) -> Path | None:
+        if not entry_id:
+            return None
+        local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        hist_dir = (Path(local_app) / "UEAssetAtlas" / "history").resolve()
+        if not hist_dir.is_dir():
+            return None
+        idx_file = hist_dir / "history_index.json"
+        if idx_file.is_file():
+            try:
+                data = json.loads(idx_file.read_text(encoding="utf-8"))
+                for item in data.get("items") or []:
+                    if isinstance(item, dict) and (item.get("id") == entry_id or item.get("filename") == entry_id):
+                        cand = (hist_dir / str(item.get("filename") or "")).resolve()
+                        if cand.is_file() and cand.is_relative_to(hist_dir) and cand.suffix.lower() in {".webp", ".jpg", ".jpeg", ".png"}:
+                            return cand
+            except Exception:
+                pass
+        for ext in ("", ".webp", ".jpg", ".jpeg", ".png"):
+            cand = (hist_dir / (entry_id if (not ext or entry_id.lower().endswith(ext)) else f"{entry_id}{ext}")).resolve()
+            if cand.is_file() and cand.is_relative_to(hist_dir) and cand.suffix.lower() in {".webp", ".jpg", ".jpeg", ".png"}:
+                return cand
+        return None
+
+    @classmethod
+    def _build_pov_args(cls, base_flag: str, payload: dict) -> list[str]:
+        args = [base_flag]
+        sid = cls._safe_pov_session_id(payload.get("session_id"))
+        if sid:
+            args.extend(["--session-id", sid])
+        target_sid = cls._safe_pov_session_id(payload.get("target_session_id"))
+        if target_sid:
+            args.extend(["--target-session-id", target_sid])
+        watch_mode = str(payload.get("watch_mode") or "").strip().lower()
+        if watch_mode in {"auto", "single", "multi"}:
+            args.extend(["--mode", watch_mode])
+        if payload.get("pin") is True:
+            args.append("--pin")
+        elif payload.get("pin") is False:
+            args.append("--unpin")
+        if payload.get("minimized") is True:
+            args.append("--minimized")
+        elif payload.get("minimized") is False:
+            args.append("--no-minimized")
+        preset = str(payload.get("preset") or "").strip().lower()
+        if preset in {"bottom-left", "bottom-right", "top-left", "top-right", "cascade", "custom"}:
+            args.extend(["--preset", preset])
+        if isinstance(payload.get("x"), (int, float)) and isinstance(payload.get("y"), (int, float)):
+            args.extend(["--x", str(int(payload["x"])), "--y", str(int(payload["y"]))])
+        return args
+
+    def _run_ai_pov_hud(self, args: list[str]) -> dict:
+        script = REPO_ROOT / "Tools" / "ai_pov_hud.py"
+        if not script.is_file():
+            return {"ok": False, "message": f"ai_pov_hud.py를 찾지 못했습니다: {script}"}
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(script), *args],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=12,
+            )
+            out = (proc.stdout or "").strip()
+            if out.startswith("{"):
+                return json.loads(out)
+            err = (proc.stderr or out or "unknown error").strip()
+            return {"ok": False, "message": err}
+        except Exception as exc:
+            return {"ok": False, "message": f"AI POV HUD 실행 오류: {exc}"}
+
+    def _run_presentation_hub(self, args: list[str], timeout_s: int = 300) -> dict:
+        script = REPO_ROOT / "Tools" / "presentation_hub.py"
+        if not script.is_file():
+            return {"ok": False, "message": f"presentation_hub.py를 찾지 못했습니다: {script}"}
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(script), *args],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            out = (proc.stdout or "").strip()
+            if out.startswith("{"):
+                return json.loads(out)
+            err = (proc.stderr or out or "unknown error").strip()
+            return {"ok": False, "message": err}
+        except Exception as exc:
+            return {"ok": False, "message": f"3D 발표자료 도구 실행 오류: {exc}"}
+
+    def _validate_presentation_preview(self, raw_path: str) -> Path | None:
+        if not raw_path or not raw_path.strip():
+            return None
+        try:
+            cand = Path(raw_path).resolve()
+        except OSError:
+            return None
+        if not cand.is_file() or cand.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+            return None
+        home = Path.home()
+        allowed_roots = [
+            (home / "Documents" / "Unreal Projects" / "AtlasThirdPerson" / "Presentation").resolve(),
+            (home / "Documents" / "Codex").resolve(),
+            (home / "Documents" / "AtlasPresentations").resolve(),
+        ]
+        if any(cand == root or cand.is_relative_to(root) for root in allowed_roots):
+            return cand
+        return None
 
     def _handle_sync_addons(self) -> None:
         script = REPO_ROOT / "Tools" / "painter_parity" / "sync_and_verify_hashes.py"
@@ -359,6 +560,107 @@ class Handler(SimpleHTTPRequestHandler):
 
         if path_only == "/__api/blender_bridge/sync_addons":
             self._handle_sync_addons()
+            return
+
+        if path_only == "/__api/ai_pov_hud/launch":
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except Exception:
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            self._send_json(self._run_ai_pov_hud(self._build_pov_args("--launch", payload)))
+            return
+
+        if path_only == "/__api/ai_pov_hud/stop":
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except Exception:
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            args = ["--stop"]
+            sid = self._safe_pov_session_id(payload.get("session_id"))
+            if sid:
+                args.extend(["--session-id", sid])
+            elif payload.get("all"):
+                args.append("--all")
+            self._send_json(self._run_ai_pov_hud(args))
+            return
+
+        if path_only == "/__api/ai_pov_hud/launch_multi":
+            self._send_json(self._run_ai_pov_hud(["--launch-multi"]))
+            return
+
+        if path_only == "/__api/ai_pov_hud/history_cleanup":
+            self._send_json(self._run_ai_pov_hud(["--cleanup-history"]))
+            return
+
+        if path_only == "/__api/ai_pov_hud/history_clear":
+            self._send_json(self._run_ai_pov_hud(["--clear-history"]))
+            return
+
+        if path_only == "/__api/ai_pov_hud/control":
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except Exception:
+                self._send_json({"ok": False, "message": "유효하지 않은 JSON 요청입니다."}, status=400)
+                return
+            if not isinstance(payload, dict):
+                payload = {}
+            action = str(payload.get("action") or "").strip().lower()
+            action_flag_map = {
+                "hide": "--hide",
+                "show": "--show",
+                "minimize": "--minimize",
+                "restore": "--restore",
+                "toggle_minimize": "--toggle-minimize",
+                "pin": "--configure",
+                "unpin": "--configure",
+                "set_mode": "--configure",
+                "configure": "--configure",
+                "move": "--configure",
+            }
+            if action == "pin":
+                payload = {**payload, "pin": True}
+            elif action == "unpin":
+                payload = {**payload, "pin": False}
+            flag = action_flag_map.get(action)
+            if not flag:
+                self._send_json({"ok": False, "message": f"지원하지 않는 HUD 제어 액션입니다: {action}"}, status=400)
+                return
+            self._send_json(self._run_ai_pov_hud(self._build_pov_args(flag, payload)))
+            return
+
+        if path_only == "/__api/presentation/generate":
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except Exception:
+                self._send_json({"ok": False, "message": "유효하지 않은 JSON 요청입니다."}, status=400)
+                return
+            if not isinstance(payload, dict):
+                payload = {}
+            tmp_path = None
+            try:
+                with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=False) as tf:
+                    json.dump(payload, tf, ensure_ascii=False)
+                    tmp_path = tf.name
+                self._send_json(self._run_presentation_hub(["--action", "generate", "--request-file", tmp_path], timeout_s=300))
+            finally:
+                if tmp_path:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+            return
+
+        if path_only == "/__api/presentation/open":
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except Exception:
+                payload = {}
+            target = str(payload.get("target") or "") if isinstance(payload, dict) else ""
+            self._send_json(self._run_presentation_hub(["--action", "open", "--target", target], timeout_s=20))
             return
 
         if path_only in {"/__api/side_panel/install", "/__api/side_panel/configure", "/__api/side_panel/uninstall"}:

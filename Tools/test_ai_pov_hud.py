@@ -1,0 +1,538 @@
+import base64
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ai_pov_hud
+
+
+def _make_png_bytes(color=(212, 136, 78), size=(64, 36)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@contextmanager
+def _patched_paths(tmp_dir: Path, claude_dir: Path | None = None, ag_dir: Path | None = None, shots_dir: Path | None = None):
+    orig = (
+        ai_pov_hud.STATE_DIR,
+        ai_pov_hud.PID_FILE,
+        ai_pov_hud.STATE_FILE,
+        ai_pov_hud.LATEST_IMAGE_FILE,
+        ai_pov_hud.CLAUDE_PROJECTS,
+        ai_pov_hud.ANTIGRAVITY_BRAIN,
+        ai_pov_hud.PICTURES_SCREENSHOTS,
+    )
+    ai_pov_hud.STATE_DIR = tmp_dir
+    ai_pov_hud.PID_FILE = tmp_dir / "test.pid"
+    ai_pov_hud.STATE_FILE = tmp_dir / "state.json"
+    ai_pov_hud.LATEST_IMAGE_FILE = tmp_dir / "latest.png"
+    if claude_dir is not None:
+        ai_pov_hud.CLAUDE_PROJECTS = claude_dir
+    if ag_dir is not None:
+        ai_pov_hud.ANTIGRAVITY_BRAIN = ag_dir
+    if shots_dir is not None:
+        ai_pov_hud.PICTURES_SCREENSHOTS = shots_dir
+    try:
+        yield
+    finally:
+        (
+            ai_pov_hud.STATE_DIR,
+            ai_pov_hud.PID_FILE,
+            ai_pov_hud.STATE_FILE,
+            ai_pov_hud.LATEST_IMAGE_FILE,
+            ai_pov_hud.CLAUDE_PROJECTS,
+            ai_pov_hud.ANTIGRAVITY_BRAIN,
+            ai_pov_hud.PICTURES_SCREENSHOTS,
+        ) = orig
+
+
+class AiPovHudTests(unittest.TestCase):
+    def test_parse_claude_jsonl_direct_base64_image(self) -> None:
+        png_b64 = base64.b64encode(_make_png_bytes()).decode("ascii")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "session.jsonl"
+            records = [
+                {
+                    "message": {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "Look at this screen"},
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": "image/png",
+                                    "data": png_b64,
+                                },
+                            },
+                        ],
+                    }
+                },
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {"type": "tool_use", "name": "Read", "input": {"file_path": "C:/foo/bar.py"}}
+                        ],
+                    }
+                },
+            ]
+            p.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
+            title, detail, img = ai_pov_hud.parse_claude_jsonl(p)
+            self.assertIn("Read", title)
+            self.assertIn("bar.py", detail)
+            self.assertIsNotNone(img)
+            self.assertEqual(img.origin_kind, "base64")
+            loaded = ai_pov_hud.load_pil_image(img)
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded.size, (64, 36))
+
+    def test_parse_claude_jsonl_tool_result_image_and_path(self) -> None:
+        png_bytes = _make_png_bytes((90, 180, 140), (80, 45))
+        with tempfile.TemporaryDirectory() as tmp:
+            shot_dir = Path(tmp) / "my shots"
+            shot_dir.mkdir()
+            shot_path = shot_dir / "capture 01.png"
+            shot_path.write_bytes(png_bytes)
+
+            jsonl = Path(tmp) / "session2.jsonl"
+            records = [
+                {
+                    "message": {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "content": f"Saved screenshot to {shot_path}",
+                            }
+                        ],
+                    }
+                },
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "Checking UI layout now"}],
+                    }
+                },
+            ]
+            jsonl.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
+            title, detail, img = ai_pov_hud.parse_claude_jsonl(jsonl)
+            self.assertIn("응답", title)
+            self.assertIn("Checking UI layout", detail)
+            self.assertIsNotNone(img)
+            self.assertEqual(img.origin_kind, "file")
+            self.assertEqual(img.file_path, shot_path)
+
+    def test_collect_pov_snapshot_and_render_pip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            claude_dir = root / "claude" / "proj"
+            claude_dir.mkdir(parents=True)
+            ag_dir = root / "brain" / "conv1"
+            (ag_dir / "browser_sandbox").mkdir(parents=True)
+            shots_dir = root / "shots"
+            shots_dir.mkdir()
+
+            b64 = base64.b64encode(_make_png_bytes((20, 40, 80), (120, 60))).decode("ascii")
+            jpath = claude_dir / "abc.jsonl"
+            jpath.write_text(
+                json.dumps(
+                    {
+                        "message": {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "content": [
+                                        {
+                                            "type": "image",
+                                            "source": {"type": "base64", "media_type": "image/png", "data": b64},
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            now = time.time()
+            os.utime(jpath, (now, now))
+
+            snap = ai_pov_hud.collect_pov_snapshot(
+                claude_projects=root / "claude",
+                antigravity_brain=root / "brain",
+                screenshots_dir=shots_dir,
+                now=now + 2.0,
+            )
+            self.assertTrue(snap.active)
+            self.assertEqual(snap.source, "Claude")
+            self.assertIsNotNone(snap.image)
+            pil_img = ai_pov_hud.load_pil_image(snap.image)
+            self.assertIsNotNone(pil_img)
+            pip = ai_pov_hud.render_pip_frame(pil_img)
+            self.assertEqual(pip.size, (ai_pov_hud.PIP_W, ai_pov_hud.PIP_H))
+
+    def test_multi_session_discovery_and_targeted_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            claude_proj = root / "claude" / "C--Users-test-Atlas"
+            claude_proj.mkdir(parents=True)
+            ag_root = root / "brain"
+            ag_conv = ag_root / "conv-alpha-1234"
+            (ag_conv / ".system_generated" / "logs").mkdir(parents=True)
+            (ag_conv / "browser_sandbox").mkdir(parents=True)
+
+            shot_ag = ag_conv / "browser_sandbox" / "view.png"
+            shot_ag.write_bytes(_make_png_bytes((40, 120, 200), (100, 60)))
+
+            j1 = claude_proj / "sess-claude-1.jsonl"
+            j1.write_text(
+                json.dumps({"message": {"role": "assistant", "content": [{"type": "text", "text": "Claude session one"}]}}),
+                encoding="utf-8",
+            )
+            transcript = ag_conv / ".system_generated" / "logs" / "transcript.jsonl"
+            transcript.write_text(
+                json.dumps({"type": "PLANNER_RESPONSE", "content": "Antigravity session alpha"}),
+                encoding="utf-8",
+            )
+
+            now = time.time()
+            os.utime(j1, (now - 5, now - 5))
+            os.utime(transcript, (now - 1, now - 1))
+
+            sessions = ai_pov_hud.collect_pov_sessions(
+                claude_projects=root / "claude",
+                antigravity_brain=ag_root,
+                now=now,
+            )
+            ids = {s.session_id for s in sessions}
+            self.assertIn("claude-sess-claude-1", ids)
+            self.assertIn("ag-conv-alpha-1234", ids)
+            self.assertTrue(all(s.active for s in sessions))
+
+            ag_snap = ai_pov_hud.collect_pov_snapshot(
+                claude_projects=root / "claude",
+                antigravity_brain=ag_root,
+                now=now,
+                session_id="ag-conv-alpha-1234",
+            )
+            self.assertEqual(ag_snap.source, "Antigravity")
+            self.assertIn("alpha", ag_snap.detail)
+            self.assertIsNotNone(ag_snap.image)
+
+            with _patched_paths(root / "state", root / "claude", ag_root, root / "shots"):
+                status = ai_pov_hud.cmd_status()
+                self.assertTrue(status["ok"])
+                self.assertEqual(len(status["sessions"]), 2)
+                self.assertIsInstance(status["windows"], list)
+
+    def test_hud_window_initializes_without_tk_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with _patched_paths(Path(tmp)):
+                hud = ai_pov_hud.AiPovHud(pinned=False, enable_tray=False)
+                try:
+                    hud.root.update_idletasks()
+                    self.assertEqual(hud.width, 364)
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
+    def test_hud_minimize_hide_reopen_and_position_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            with _patched_paths(tmp_dir):
+                hud = ai_pov_hud.AiPovHud(
+                    pinned=True,
+                    session_id="claude-demo-99",
+                    x=240,
+                    y=180,
+                    enable_tray=False,
+                )
+                try:
+                    hud.root.update_idletasks()
+                    self.assertEqual(hud.width, ai_pov_hud.FULL_W)
+                    self.assertEqual(hud.height, ai_pov_hud.FULL_H)
+                    self.assertEqual((hud.pos_x, hud.pos_y), (240, 180))
+                    self.assertTrue(hud.visible)
+
+                    # Toggle compact bar minimize
+                    hud._toggle_minimize()
+                    hud.root.update_idletasks()
+                    self.assertTrue(hud.minimized)
+                    self.assertEqual(hud.height, ai_pov_hud.COMPACT_H)
+
+                    # Restore full view
+                    hud._toggle_minimize()
+                    hud.root.update_idletasks()
+                    self.assertFalse(hud.minimized)
+                    self.assertEqual(hud.height, ai_pov_hud.FULL_H)
+
+                    # Hide to tray and reopen
+                    hud._hide_to_tray()
+                    self.assertTrue(hud.hidden)
+                    self.assertFalse(hud.visible)
+                    hud._reopen_from_tray()
+                    self.assertFalse(hud.hidden)
+                    self.assertTrue(hud.visible)
+
+                    # Move and verify persisted config
+                    hud._move_window(x=520, y=310)
+                    saved = ai_pov_hud.load_window_config("claude-demo-99")
+                    self.assertEqual(saved.get("x"), 520)
+                    self.assertEqual(saved.get("y"), 310)
+                    self.assertEqual(saved.get("preset"), "custom")
+
+                    # Command channel check
+                    self.assertTrue(ai_pov_hud.send_hud_command("claude-demo-99", "minimize"))
+                    hud._poll_commands()
+                    self.assertTrue(hud.minimized)
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
+    def test_clear_identity_single_lock_and_multi_live_grid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            claude_proj = root / "claude" / "C--Users-test-MyAtlasProj"
+            claude_proj.mkdir(parents=True)
+            ag_root = root / "brain"
+            ag_conv = ag_root / "abcd1234-5678"
+            (ag_conv / ".system_generated" / "logs").mkdir(parents=True)
+
+            j1 = claude_proj / "c_session_one.jsonl"
+            j1.write_text(
+                "\n".join([
+                    json.dumps({"cwd": "C:/Projects/AtlasMain", "message": {"role": "user", "content": "Check shader pipeline"}}),
+                    json.dumps({"message": {"role": "assistant", "content": [{"type": "text", "text": "Inspecting shader"}]}}),
+                ]),
+                encoding="utf-8",
+            )
+            (ag_conv / "task.md").write_text("# 3D Asset Export Pipeline\n- [ ] Check FBX\n", encoding="utf-8")
+            transcript = ag_conv / ".system_generated" / "logs" / "transcript.jsonl"
+            transcript.write_text(
+                json.dumps({"type": "PLANNER_RESPONSE", "content": "Antigravity exporting FBX"}),
+                encoding="utf-8",
+            )
+            now = time.time()
+            os.utime(j1, (now - 10, now - 10))
+            os.utime(transcript, (now - 1, now - 1))
+
+            with _patched_paths(root / "state", root / "claude", ag_root, root / "shots"):
+                sessions = ai_pov_hud.collect_pov_sessions(now=now)
+                by_id = {s.session_id: s for s in sessions}
+                c_sess = by_id["claude-c_session_one"]
+                a_sess = by_id["ag-abcd1234-5678"]
+                self.assertIn("AtlasMain", c_sess.label)
+                self.assertEqual(c_sess.file_name, "c_session_one.jsonl")
+                self.assertIn("3D Asset Export Pipeline", a_sess.label)
+                self.assertEqual(a_sess.file_name, "abcd1234/transcript.jsonl")
+
+                hud = ai_pov_hud.AiPovHud(
+                    pinned=True,
+                    watch_mode="single",
+                    target_session_id="claude-c_session_one",
+                    enable_tray=False,
+                )
+                try:
+                    hud.root.update_idletasks()
+                    self.assertEqual(hud.watch_mode, "single")
+                    self.assertEqual(hud._latest_snapshot.source, "Claude")
+                    self.assertEqual(hud._latest_snapshot.file_name, "c_session_one.jsonl")
+                    self.assertIn("🔒 고정", hud.identity_lbl.cget("text"))
+
+                    # Switch to 2x2 multi-live grid mode
+                    hud._set_watch_mode("multi")
+                    hud.root.update_idletasks()
+                    self.assertEqual(hud.watch_mode, "multi")
+                    self.assertEqual((hud.width, hud.height), (ai_pov_hud.MULTI_W, ai_pov_hud.MULTI_H))
+                    self.assertEqual(hud.multi_session_ids[0], "ag-abcd1234-5678")
+                    self.assertEqual(hud.multi_session_ids[1], "claude-c_session_one")
+
+                    # Lock onto tile 0 from multi-live grid
+                    hud._lock_multi_tile(0)
+                    hud.root.update_idletasks()
+                    self.assertEqual(hud.watch_mode, "single")
+                    self.assertEqual(hud.target_session_id, "ag-abcd1234-5678")
+                    self.assertEqual(hud._latest_snapshot.source, "Antigravity")
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
+    def test_history_lightweight_thumbnail_1h_window_and_dedup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            with _patched_paths(tmp_dir):
+                now = time.time()
+                large_img = ai_pov_hud.ExtractedImage(
+                    source="Claude",
+                    origin_kind="base64",
+                    image_id="b64:large_1080p",
+                    label="Claude · embedded PNG",
+                    mtime=now - 600,
+                    raw_bytes=_make_png_bytes((120, 180, 210), (1920, 1080)),
+                )
+                old_2h_img = ai_pov_hud.ExtractedImage(
+                    source="Antigravity",
+                    origin_kind="base64",
+                    image_id="b64:older_2h",
+                    label="Antigravity · 2h ago",
+                    mtime=now - 7200,
+                    raw_bytes=_make_png_bytes((200, 110, 70), (1280, 720)),
+                )
+                rec1 = ai_pov_hud.record_history_snapshot(
+                    large_img,
+                    source="Claude",
+                    session_id="claude-hist-1",
+                    label="Claude · Test",
+                    title="Testing 1080p thumbnail",
+                    now=now,
+                    captured_at=now - 600,
+                )
+                self.assertIsNotNone(rec1)
+                self.assertEqual(rec1["orig_dimensions"], "1920x1080")
+                self.assertEqual(rec1["thumb_dimensions"], "640x360")
+                saved_file = ai_pov_hud._history_dir() / rec1["filename"]
+                self.assertTrue(saved_file.is_file())
+                self.assertLess(saved_file.stat().st_size, 50_000)
+
+                # Duplicate image_id must not create a second file
+                rec1_dup = ai_pov_hud.record_history_snapshot(
+                    large_img,
+                    source="Claude",
+                    session_id="claude-hist-1",
+                    now=now,
+                    captured_at=now - 600,
+                )
+                self.assertEqual(rec1_dup["id"], rec1["id"])
+
+                rec2 = ai_pov_hud.record_history_snapshot(
+                    old_2h_img,
+                    source="Antigravity",
+                    session_id="ag-hist-2",
+                    now=now,
+                    captured_at=now - 7200,
+                )
+                self.assertIsNotNone(rec2)
+
+                # 1-hour timeline shows only the 10-minute-old shot; include_all shows both
+                res_1h = ai_pov_hud.list_history_entries(now=now, include_all=False)
+                self.assertEqual(res_1h["recent_1h_count"], 1)
+                self.assertEqual(res_1h["total_count"], 2)
+                self.assertEqual(len(res_1h["items"]), 1)
+                self.assertEqual(res_1h["items"][0]["id"], rec1["id"])
+
+                res_all = ai_pov_hud.list_history_entries(now=now, include_all=True)
+                self.assertEqual(len(res_all["items"]), 2)
+                self.assertIsNotNone(ai_pov_hud.get_history_image_path(rec1["id"]))
+
+    def test_history_72h_auto_cleanup_and_clear_all(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            with _patched_paths(tmp_dir):
+                now = time.time()
+                fresh_img = ai_pov_hud.ExtractedImage(
+                    source="Claude",
+                    origin_kind="base64",
+                    image_id="b64:fresh_71h",
+                    label="71h",
+                    mtime=now - 71 * 3600,
+                    raw_bytes=_make_png_bytes((60, 190, 130), (320, 180)),
+                )
+                expired_img = ai_pov_hud.ExtractedImage(
+                    source="Claude",
+                    origin_kind="base64",
+                    image_id="b64:expired_73h",
+                    label="73h",
+                    mtime=now - 73 * 3600,
+                    raw_bytes=_make_png_bytes((210, 80, 60), (320, 180)),
+                )
+                rec_fresh = ai_pov_hud.record_history_snapshot(
+                    fresh_img, source="Claude", now=now - 71 * 3600, captured_at=now - 71 * 3600
+                )
+                rec_expired = ai_pov_hud.record_history_snapshot(
+                    expired_img, source="Claude", now=now - 73 * 3600, captured_at=now - 73 * 3600
+                )
+                self.assertIsNotNone(rec_fresh)
+                self.assertIsNotNone(rec_expired)
+                orphan_old = ai_pov_hud._history_dir() / "orphan_old.webp"
+                orphan_old.write_bytes(_make_png_bytes((10, 10, 10), (32, 32)))
+                old_ts = now - 74 * 3600
+                os.utime(orphan_old, (old_ts, old_ts))
+
+                cleanup = ai_pov_hud.cleanup_expired_history(now=now)
+                self.assertTrue(cleanup["ok"])
+                self.assertEqual(cleanup["deleted_count"], 2)
+                self.assertEqual(cleanup["remaining_count"], 1)
+                self.assertFalse((ai_pov_hud._history_dir() / rec_expired["filename"]).exists())
+                self.assertFalse(orphan_old.exists())
+                self.assertTrue((ai_pov_hud._history_dir() / rec_fresh["filename"]).is_file())
+
+                cleared = ai_pov_hud.clear_all_history()
+                self.assertTrue(cleared["ok"])
+                self.assertEqual(cleared["deleted_count"], 1)
+                self.assertEqual(ai_pov_hud.list_history_entries(now=now, include_all=True)["total_count"], 0)
+
+    def test_hud_history_drawer_and_self_image_exclusion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tmp_dir = root / "state"
+            claude_dir = root / "claude"
+            ag_dir = root / "brain"
+            shots_dir = root / "shots"
+            claude_dir.mkdir()
+            ag_dir.mkdir()
+            shots_dir.mkdir()
+            with _patched_paths(tmp_dir, claude_dir, ag_dir, shots_dir):
+                latest_file = ai_pov_hud.LATEST_IMAGE_FILE
+                latest_file.parent.mkdir(parents=True, exist_ok=True)
+                latest_file.write_bytes(_make_png_bytes((100, 100, 100), (64, 36)))
+                hist_file = ai_pov_hud._history_dir() / "sample.webp"
+                hist_file.parent.mkdir(parents=True, exist_ok=True)
+                hist_file.write_bytes(_make_png_bytes((100, 100, 100), (64, 36)))
+
+                self.assertTrue(ai_pov_hud._is_ignored_pov_image(latest_file))
+                self.assertTrue(ai_pov_hud._is_ignored_pov_image(hist_file))
+                self.assertEqual(ai_pov_hud.extract_image_paths_from_text(f"Check {latest_file} and {hist_file}"), [])
+                hist_file.unlink()
+
+                img = ai_pov_hud.ExtractedImage(
+                    source="Antigravity",
+                    origin_kind="base64",
+                    image_id="b64:drawer_demo",
+                    label="Drawer Demo",
+                    mtime=time.time(),
+                    raw_bytes=_make_png_bytes((212, 136, 78), (320, 180)),
+                )
+                ai_pov_hud.record_history_snapshot(img, source="Antigravity", session_id="ag-drawer")
+
+                hud = ai_pov_hud.AiPovHud(pinned=True, enable_tray=False)
+                try:
+                    hud.root.update_idletasks()
+                    self.assertEqual(hud.height, ai_pov_hud.FULL_H)
+                    hud._toggle_history_drawer()
+                    hud.root.update_idletasks()
+                    self.assertTrue(hud.history_open)
+                    self.assertEqual(hud.height, ai_pov_hud.FULL_H + ai_pov_hud.HISTORY_DRAWER_H)
+                    self.assertEqual(len(hud._history_items), 1)
+                    hud._select_history_slot(0)
+                    self.assertTrue(bool(hud.history_selected_id))
+                    hud._exit_history_preview()
+                    self.assertEqual(hud.history_selected_id, "")
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()
