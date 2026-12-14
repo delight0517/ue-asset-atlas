@@ -16,6 +16,7 @@ $PainterSrc = Join-Path $RepoRoot 'Integrations\SubstancePainter'
 
 $AllIds = @(
     'substance_painter_export',
+    'atlas_mixamo_bridge',
     'uv_seam_autobake',
     'texture_group_outline',
     'diamond_face_transform',
@@ -65,6 +66,7 @@ $Versions = @($VersionSet | Sort-Object { [version]$_ } -Descending)
 
 $SingleFilePlugins = @(
     'substance_painter_export',
+    'atlas_mixamo_bridge',
     'uv_seam_autobake',
     'texture_group_outline',
     'plane_sweep_select',
@@ -195,7 +197,7 @@ def _sp_mode_path():
     return None
 
 def _ue_atlas_bootstrap():
-    for mod in ("substance_painter_mode", "z0_floor_scale", "solid_ghost_zone", "collection_instance_offset", "blender_game_mcp_bridge", "bl_ext.user_default.open_painter"):
+    for mod in ("substance_painter_mode", "z0_floor_scale", "solid_ghost_zone", "collection_instance_offset", "blender_game_mcp_bridge", "atlas_mixamo_bridge", "bl_ext.user_default.open_painter"):
         try:
             _, loaded = addon_utils.check(mod)
             if not loaded:
@@ -264,6 +266,18 @@ if ('substance_painter_export' -in $Selected) {
         }
     } catch {
         Write-Warning "Substance Painter Live Link copy skipped: $_"
+    }
+}
+
+# Painter side of the Mixamo sender; python\modules holds the Blender script it runs headless.
+if ('atlas_mixamo_bridge' -in $Selected) {
+    try {
+        $spPython = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Adobe\Adobe Substance 3D Painter\python'
+        New-Item -ItemType Directory -Force -Path (Join-Path $spPython 'startup'), (Join-Path $spPython 'modules') | Out-Null
+        Copy-Item -Force (Join-Path $PainterSrc 'atlas_mixamo_send.py') (Join-Path $spPython 'startup\atlas_mixamo_send.py')
+        Copy-Item -Force (Join-Path $BlenderSrc 'atlas_mixamo_bridge.py') (Join-Path $spPython 'modules\atlas_mixamo_bridge.py')
+    } catch {
+        Write-Warning "Substance Painter Mixamo sender copy skipped: $_"
     }
 }
 
