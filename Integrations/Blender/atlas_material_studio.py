@@ -1563,8 +1563,18 @@ def _on_undo(_scene, _depsgraph=None):
     _clear_thumbs()  # undo/redo can change mask pixels
 
 
+def smart():
+    """The smart materials shipped next to this file (it imports this module)."""
+    module = importlib.import_module("atlas_smart_materials")
+    if module.ams is not sys.modules[__name__]:
+        module = importlib.reload(module)  # an add-on update reloaded this module
+    return module
+
+
 def register():
     global _thumbs
+    sys.modules.setdefault("atlas_material_studio", sys.modules[__name__])
+    smart().register()
     _thumbs = bpy.utils.previews.new()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
@@ -1611,6 +1621,7 @@ def _painter_layers():
 
 def unregister():
     global _thumbs
+    smart().unregister()
     layers = sys.modules.get("atlas_painter_layers")
     if layers is not None:
         layers.unregister()

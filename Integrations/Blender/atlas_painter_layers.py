@@ -1277,7 +1277,7 @@ def _tool(context, key):
     elif key == "MASK":
         bpy.ops.wm.call_menu(name="AMS_MT_add_mask")
     elif key == "SMART":
-        bpy.ops.wm.call_menu(name="AMS_MT_smart")
+        bpy.ops.ams.smart_picker("INVOKE_DEFAULT")
     elif key == "DELETE":
         yp = yp_of(context)
         if not yp or not yp.layers:
@@ -1668,6 +1668,8 @@ class AMS_MT_smart(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         obj = context.active_object
+        layout.operator_context = "INVOKE_DEFAULT"
+        layout.operator("ams.smart_picker", text="스마트 머티리얼 (미리보기)…", icon="MATERIAL")
         layout.label(text="위에 얹기 (원본은 그대로)")
         for mat in bpy.data.materials:
             if obj and mat != obj.active_material and not mat.is_grease_pencil:
@@ -1736,6 +1738,7 @@ def draw_properties(layout, context):
         return
     title = {"IMAGE": "PAINT", "COLOR": "FILL", "GROUP": "FOLDER"}.get(layer.type, layer.type)
     layout.label(text=f"PROPERTIES - {title}   ·   {layer.name}")
+    ams.smart().draw_settings(layout, context, layer)
     _draw_opacity(layout.box(), yp, layer)
     _draw_effects(layout, context, yp, layer)
     box = layout.box()
@@ -1829,6 +1832,7 @@ def _draw_brush(layout, brush, color):
 def _draw_mask(layout, context, layer, mask_index, brush):
     mask = layer.masks[mask_index]
     layout.label(text=f"PROPERTIES - MASK   ·   {mask.name}")
+    ams.smart().draw_settings(layout, context, layer)
     box = layout.box()
     row = box.row(align=True)
     row.prop(mask, "enable", text="마스크 켜기", toggle=True)
