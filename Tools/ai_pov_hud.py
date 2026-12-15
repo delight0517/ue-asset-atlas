@@ -42,7 +42,7 @@ STATE_FILE = STATE_DIR / "ai_pov_hud_state.json"
 LATEST_IMAGE_FILE = STATE_DIR / "ai_pov_hud_latest.png"
 PID_FILE = STATE_DIR / "ai_pov_hud.pid"
 
-HUD_VERSION = "2026-12-14-v4"
+HUD_VERSION = "2026-12-15-v1"
 ACTIVE_WINDOW_SEC = 20.0
 RECENT_CAPTURE_SEC = 600.0
 HISTORY_WINDOW_SEC = 3600.0
@@ -230,6 +230,101 @@ def _safe_read_json(path: Path) -> dict[str, Any]:
         return loaded if isinstance(loaded, dict) else {}
     except Exception:
         return {}
+
+
+class DuplicateHudInstanceError(RuntimeError):
+    """Raised when another HUD instance already owns the single-instance mutex."""
+
+
+class SingleInstanceMutex:
+    """Windows Named Mutex guard ensuring at most one HUD instance per key."""
+
+    ERROR_ALREADY_EXISTS = 183
+
+    def __init__(self, session_id: str = "") -> None:
+        sid = normalize_session_id(session_id)
+        key = sid or "auto"
+        self.mutex_name = f"Local\\AtlasAiPovHud_{key}"
+        self.handle: int | None = None
+        self.acquired = False
+        if os.name == "nt":
+            kernel32 = ctypes.windll.kernel32
+            kernel32.SetLastError(0)
+            handle = kernel32.CreateMutexW(None, False, self.mutex_name)
+            last_err = kernel32.GetLastError()
+            if handle:
+                if last_err == self.ERROR_ALREADY_EXISTS:
+                    kernel32.CloseHandle(handle)
+                    self.handle = None
+                    self.acquired = False
+                else:
+                    self.handle = int(handle)
+                    self.acquired = True
+            else:
+                self.acquired = False
+        else:
+            self.acquired = True
+
+    def release(self) -> None:
+        if os.name == "nt" and self.handle:
+            kernel32 = ctypes.windll.kernel32
+            try:
+                kernel32.ReleaseMutex(self.handle)
+            except Exception:
+                pass
+            try:
+                kernel32.CloseHandle(self.handle)
+            except Exception:
+                pass
+            self.handle = None
+            self.acquired = False
+
+
+def _cleanup_duplicate_hud_processes(session_id: str = "", exclude_pid: int | None = None) -> int:
+    """Terminate any lingering ai_pov_hud.py processes for the same session key."""
+    if os.name != "nt":
+        return 0
+    sid = normalize_session_id(session_id)
+    self_pid = os.getpid()
+    ps_script = (
+        "Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" "
+        "| Where-Object { $_.CommandLine -like '*ai_pov_hud.py*' } "
+        "| Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return 0
+        raw = json.loads(res.stdout.strip())
+        procs = raw if isinstance(raw, list) else [raw]
+    except Exception:
+        return 0
+
+    killed = 0
+    for proc in procs:
+        if not isinstance(proc, dict):
+            continue
+        pid = int(proc.get("ProcessId") or 0)
+        cmd = str(proc.get("CommandLine") or "")
+        if pid <= 0 or pid == self_pid or (exclude_pid is not None and pid == exclude_pid):
+            continue
+        if any(flag in cmd for flag in ("--status", "--once-json", "--stop", "--history", "--cleanup-history", "--clear-history", "--launch", "--hide", "--show", "--minimize", "--restore", "--configure")):
+            continue
+        m = re.search(r"--session-id(?:=|\s+)([^\s\"']+)", cmd)
+        proc_sid = normalize_session_id(m.group(1)) if m else ""
+        if proc_sid != sid:
+            continue
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=3)
+            killed += 1
+        except Exception:
+            pass
+    return killed
 
 
 def is_pid_alive(pid: int) -> bool:
@@ -2051,11 +2146,18 @@ class AiPovHud:
         enable_tray: bool = True,
         watch_mode: str | None = None,
         target_session_id: str = "",
+        enable_mutex: bool = True,
     ) -> None:
         import tkinter as tk
 
         self.tk = tk
         self.session_id = normalize_session_id(session_id)
+        self._mutex: SingleInstanceMutex | None = None
+        if enable_mutex:
+            mutex = SingleInstanceMutex(self.session_id)
+            if not mutex.acquired:
+                raise DuplicateHudInstanceError(f"HUD already running for key '{self.session_id or 'auto'}'")
+            self._mutex = mutex
         cfg = load_window_config(self.session_id)
 
         self.target_session_id = normalize_session_id(target_session_id or cfg.get("target_session_id") or self.session_id)
@@ -2166,7 +2268,7 @@ class AiPovHud:
         self.top_row.bind("<ButtonRelease-1>", self._end_drag)
         self.top_row.bind("<Double-Button-1>", lambda _e: self._toggle_minimize())
 
-        header_title = "🎥 POV" if self.session_id else "🎥 AI POV"
+        header_title = "POV" if self.session_id else "AI POV"
         self.cam_lbl = tk.Label(
             self.top_row,
             text=header_title,
@@ -2288,11 +2390,11 @@ class AiPovHud:
 
         self.mode_multi_btn = tk.Button(
             self.mode_row,
-            text="🎬 CCTV",
+            text="CCTV",
             bd=0,
             font=("Segoe UI", 7, "bold"),
             cursor="hand2",
-            padx=5,
+            padx=6,
             pady=2,
             command=lambda: self._set_watch_mode("multi"),
         )
@@ -2300,11 +2402,11 @@ class AiPovHud:
 
         self.mode_single_btn = tk.Button(
             self.mode_row,
-            text="🔒 고정",
+            text="고정",
             bd=0,
             font=("Segoe UI", 7, "bold"),
             cursor="hand2",
-            padx=5,
+            padx=6,
             pady=2,
             command=self._lock_current_or_single,
         )
@@ -2312,11 +2414,11 @@ class AiPovHud:
 
         self.mode_auto_btn = tk.Button(
             self.mode_row,
-            text="🔄 자동",
+            text="자동",
             bd=0,
             font=("Segoe UI", 7, "bold"),
             cursor="hand2",
-            padx=5,
+            padx=6,
             pady=2,
             command=lambda: self._set_watch_mode("auto"),
         )
@@ -2324,15 +2426,15 @@ class AiPovHud:
 
         self.history_btn = tk.Button(
             self.mode_row,
-            text="🕒 1h (0)",
+            text="1h (0)",
             bd=0,
-            fg="#e7c6a5",
-            bg="#251f19",
+            fg="#8c7d70",
+            bg="#221c17",
             activebackground="#362c22",
             activeforeground="#f5efe6",
             font=("Segoe UI", 7, "bold"),
             cursor="hand2",
-            padx=5,
+            padx=6,
             pady=2,
             command=self._toggle_history_drawer,
         )
@@ -2340,9 +2442,9 @@ class AiPovHud:
 
         self.target_menu_btn = tk.Menubutton(
             self.mode_row,
-            text="🎯 대상 ▾",
+            text="대상 ▾",
             fg="#f5efe6",
-            bg="#26201a",
+            bg="#221c17",
             activebackground="#362c22",
             activeforeground="#f5efe6",
             bd=0,
@@ -3188,6 +3290,9 @@ class AiPovHud:
         if self._tray is not None:
             self._tray.stop()
             self._tray = None
+        if getattr(self, "_mutex", None) is not None:
+            self._mutex.release()
+            self._mutex = None
         pid_path = _pid_file(self.session_id)
         try:
             if pid_path.is_file() and pid_path.read_text(encoding="utf-8").strip() == str(os.getpid()):
@@ -3650,15 +3755,15 @@ class AiPovHud:
                 sess = sessions[idx]
                 self.multi_session_ids[idx] = sess.session_id
                 tile["src_badge"].config(
-                    text=sess.source.upper(),
-                    fg="#6ee7b7" if sess.source == "Antigravity" else "#d4884e",
+                    text="AG" if sess.source == "Antigravity" else sess.source.upper(),
+                    fg="#d4884e",
                 )
                 tile["live_dot"].config(
-                    text="● LIVE" if sess.active else "○ IDLE",
-                    fg="#6ee7b7" if sess.active else "#bfaea0",
+                    text="●" if sess.active else "○",
+                    fg="#6ee7b7" if sess.active else "#8c7d70",
                 )
-                tile["name_lbl"].config(text=f"{sess.label[:22]} · {sess.file_name[:16]}")
-                tile["foot_lbl"].config(text=sess.title[:34])
+                tile["name_lbl"].config(text=sess.label[:24])
+                tile["foot_lbl"].config(text=sess.title[:36])
                 if sess.image is not None:
                     self.multi_image_targets[idx] = sess.image.file_path
                     if sess.image.image_id != self.multi_rendered_ids[idx]:
@@ -4064,6 +4169,9 @@ def cmd_launch(
         )
         return st
 
+    if existing is None:
+        _cleanup_duplicate_hud_processes(sid)
+
     save_updates: dict[str, Any] = {
         "hidden": False,
         "pinned": pin or bool(sid) or mode in {"single", "multi"},
@@ -4384,17 +4492,20 @@ def main() -> int:
         )
         return 0
 
-    AiPovHud(
-        pinned=args.pin,
-        session_id=sid,
-        minimized=True if args.minimized else None,
-        x=args.x,
-        y=args.y,
-        preset=args.preset,
-        enable_tray=not args.no_tray,
-        watch_mode=args.mode,
-        target_session_id=target_sid,
-    ).run()
+    try:
+        AiPovHud(
+            pinned=args.pin,
+            session_id=sid,
+            minimized=True if args.minimized else None,
+            x=args.x,
+            y=args.y,
+            preset=args.preset,
+            enable_tray=not args.no_tray,
+            watch_mode=args.mode,
+            target_session_id=target_sid,
+        ).run()
+    except DuplicateHudInstanceError:
+        return 0
     return 0
 
 

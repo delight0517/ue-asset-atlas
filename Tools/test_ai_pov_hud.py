@@ -657,5 +657,22 @@ class AiPovHudTests(unittest.TestCase):
                     hud2.root.destroy()
 
 
+    def test_single_instance_mutex_blocks_duplicate_key(self) -> None:
+        key = f"test_mutex_{os.getpid()}_{int(time.time() * 1000)}"
+        m1 = ai_pov_hud.SingleInstanceMutex(key)
+        self.assertTrue(m1.acquired)
+        try:
+            m2 = ai_pov_hud.SingleInstanceMutex(key)
+            if os.name == "nt":
+                self.assertFalse(m2.acquired)
+            m2.release()
+        finally:
+            m1.release()
+
+        m3 = ai_pov_hud.SingleInstanceMutex(key)
+        self.assertTrue(m3.acquired)
+        m3.release()
+
+
 if __name__ == "__main__":
     unittest.main()
