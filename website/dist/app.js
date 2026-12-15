@@ -349,6 +349,9 @@ boot().catch(error => {
     const isLocal = host === "127.0.0.1" || host === "localhost" || host === "::1";
     let lastImageKey = "";
     let lastCctvKey = "";
+    const lastCctvTileState = ["", "", "", ""];
+    const lastCctvTilePill = ["", "", "", ""];
+    let lastSessionsKey = "";
     let lastHistoryItemsKey = "";
     let lastHistorySelectedId = "";
     let currentViewportMode = "";
@@ -365,6 +368,24 @@ boot().catch(error => {
     let inflightControlCount = 0;
     const cctvTracker = new CctvSlotTracker();
 
+    const setText = (el, value) => {
+      if (!el) return;
+      const next = String(value ?? "");
+      if (el.textContent !== next) el.textContent = next;
+    };
+
+    const setHidden = (el, nextHidden) => {
+      if (!el) return;
+      const val = Boolean(nextHidden);
+      if (el.hidden !== val) el.hidden = val;
+    };
+
+    const toggleClass = (el, cls, force) => {
+      if (!el) return;
+      const next = Boolean(force);
+      if (el.classList.contains(cls) !== next) el.classList.toggle(cls, next);
+    };
+
     const escapeHtml = (value) =>
       String(value ?? "")
         .replace(/&/g, "&amp;")
@@ -375,18 +396,33 @@ boot().catch(error => {
     const swapPreviewImage = (imgEl, nextSrc) => {
       if (!imgEl || !nextSrc) return;
       if (imgEl.dataset.currentSrc === nextSrc && imgEl.getAttribute("src")) return;
-      imgEl.dataset.currentSrc = nextSrc;
-      imgEl.classList.add("is-swapping");
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
+      if (imgEl.dataset.pendingSrc === nextSrc) return;
+      imgEl.dataset.pendingSrc = nextSrc;
+      const hasExisting = Boolean(imgEl.getAttribute("src") && imgEl.complete && imgEl.naturalWidth > 0);
+      if (!hasExisting || typeof Image !== "function") {
+        delete imgEl.dataset.pendingSrc;
+        imgEl.dataset.currentSrc = nextSrc;
+        imgEl.classList.remove("is-swapping");
+        imgEl.src = nextSrc;
+        return;
+      }
+      const loader = new Image();
+      const applyLoaded = () => {
+        if (imgEl.dataset.pendingSrc !== nextSrc) return;
+        delete imgEl.dataset.pendingSrc;
+        imgEl.dataset.currentSrc = nextSrc;
+        imgEl.classList.remove("is-swapping");
+        imgEl.src = nextSrc;
+      };
+      const onError = () => {
+        if (imgEl.dataset.pendingSrc === nextSrc) {
+          delete imgEl.dataset.pendingSrc;
+        }
         imgEl.classList.remove("is-swapping");
       };
-      imgEl.addEventListener("load", finish, { once: true });
-      imgEl.addEventListener("error", finish, { once: true });
-      setTimeout(finish, 450);
-      imgEl.src = nextSrc;
+      loader.addEventListener("load", applyLoaded, { once: true });
+      loader.addEventListener("error", onError, { once: true });
+      loader.src = nextSrc;
     };
 
     const switchViewportPane = (nextMode) => {
@@ -394,7 +430,16 @@ boot().catch(error => {
       const showEl = nextMode === "multi" ? cctvGrid : singleStage;
       const hideEl = nextMode === "multi" ? singleStage : cctvGrid;
       if (currentViewportMode === nextMode) {
+        if (
+          !viewportSwapTimer &&
+          hideEl.hidden &&
+          !showEl.hidden &&
+          showEl.classList.contains("hub-pov-view-visible")
+        ) {
+          return;
+        }
         clearTimeout(viewportSwapTimer);
+        viewportSwapTimer = 0;
         hideEl.hidden = true;
         hideEl.classList.remove("hub-pov-view-leaving", "hub-pov-view-entering", "hub-pov-view-visible");
         showEl.hidden = false;
@@ -484,31 +529,38 @@ boot().catch(error => {
         const footSmall = tile.querySelector(".hub-pov-cctv-foot small");
 
         if (!sess) {
-          tile.classList.add("is-empty");
-          tile.classList.remove("is-live");
-          tile.removeAttribute("data-pov-action");
-          tile.setAttribute("data-session-id", "");
-          tile.title = "";
-          if (chEl) chEl.textContent = ch;
-          if (pillEl) {
-            pillEl.textContent = "○ 대기 슬롯";
-            pillEl.classList.remove("is-live");
+          if (lastCctvTileState[idx] !== "empty") {
+            lastCctvTileState[idx] = "empty";
+            tile.classList.add("is-empty");
+            tile.classList.remove("is-live");
+            tile.removeAttribute("data-pov-action");
+            tile.setAttribute("data-session-id", "");
+            tile.title = "";
+            setText(chEl, ch);
+            if (lockEl) {
+              setHidden(lockEl, true);
+              lockEl.setAttribute("data-session-id", "");
+            }
+            if (imgEl) {
+              setHidden(imgEl, true);
+              delete imgEl.dataset.pendingSrc;
+              imgEl.dataset.currentSrc = "";
+              imgEl.removeAttribute("src");
+            }
+            if (waitEl) {
+              setHidden(waitEl, false);
+              setText(waitEl, "감지된 AI 세션 없음");
+            }
+            setText(footStrong, "대기 슬롯");
+            setText(footSmall, "새 Claude / Antigravity 작업 대기");
           }
-          if (lockEl) {
-            lockEl.hidden = true;
-            lockEl.setAttribute("data-session-id", "");
+          if (lastCctvTilePill[idx] !== "empty") {
+            lastCctvTilePill[idx] = "empty";
+            if (pillEl) {
+              setText(pillEl, "○ 대기 슬롯");
+              pillEl.classList.remove("is-live");
+            }
           }
-          if (imgEl) {
-            imgEl.hidden = true;
-            imgEl.dataset.currentSrc = "";
-            imgEl.removeAttribute("src");
-          }
-          if (waitEl) {
-            waitEl.hidden = false;
-            waitEl.textContent = "감지된 AI 세션 없음";
-          }
-          if (footStrong) footStrong.textContent = "대기 슬롯";
-          if (footSmall) footSmall.textContent = "새 Claude / Antigravity 작업 대기";
           continue;
         }
 
@@ -518,40 +570,55 @@ boot().catch(error => {
         const fname = sess.file_name || "";
         const title = sess.title || "";
         const remSec = Math.max(0, Math.ceil((sess.graceRemainingMs ?? 0) / 1000));
+        const pillText = sess.active ? "● LIVE" : `○ IDLE · ${remSec}s`;
+        const pillKey = `${sess.active ? 1 : 0}:${pillText}`;
+        if (lastCctvTilePill[idx] !== pillKey) {
+          lastCctvTilePill[idx] = pillKey;
+          toggleClass(tile, "is-live", sess.active);
+          if (pillEl) {
+            setText(pillEl, pillText);
+            toggleClass(pillEl, "is-live", sess.active);
+          }
+        }
+
+        const imgToken = sess.image_available && isLocal ? String(sess.image_id || sess.image_updated_at || idx) : "";
+        const structKey = `${sess.session_id}:${src}:${lbl}:${fname}:${title}:${sess.image_available ? 1 : 0}:${imgToken}`;
+        if (lastCctvTileState[idx] === structKey) continue;
+        lastCctvTileState[idx] = structKey;
 
         tile.classList.remove("is-empty");
-        tile.classList.toggle("is-live", Boolean(sess.active));
-        tile.setAttribute("data-pov-action", "lock");
-        tile.setAttribute("data-session-id", sess.session_id);
-        tile.title = "클릭해 이 화면만 크게 고정";
+        toggleClass(tile, "is-live", sess.active);
+        if (tile.getAttribute("data-pov-action") !== "lock") tile.setAttribute("data-pov-action", "lock");
+        if (tile.getAttribute("data-session-id") !== sess.session_id) tile.setAttribute("data-session-id", sess.session_id);
+        if (tile.title !== "클릭해 이 화면만 크게 고정") tile.title = "클릭해 이 화면만 크게 고정";
 
-        if (chEl) chEl.textContent = `${ch} · ${src}`;
-        if (pillEl) {
-          pillEl.textContent = sess.active ? "● LIVE" : `○ IDLE · ${remSec}s`;
-          pillEl.classList.toggle("is-live", Boolean(sess.active));
-        }
+        setText(chEl, `${ch} · ${src}`);
         if (lockEl) {
-          lockEl.hidden = false;
-          lockEl.setAttribute("data-session-id", sess.session_id);
+          setHidden(lockEl, false);
+          if (lockEl.getAttribute("data-session-id") !== sess.session_id) {
+            lockEl.setAttribute("data-session-id", sess.session_id);
+          }
         }
         if (sess.image_available && isLocal && imgEl) {
-          const nextUrl = `/__api/ai_pov_hud/preview?session_id=${encodeURIComponent(sess.session_id)}&v=${encodeURIComponent(String(sess.image_id || sess.image_updated_at || idx))}`;
-          imgEl.alt = `${lbl} 실시간 시야`;
+          const nextUrl = `/__api/ai_pov_hud/preview?session_id=${encodeURIComponent(sess.session_id)}&v=${encodeURIComponent(imgToken)}`;
+          if (imgEl.alt !== `${lbl} 실시간 시야`) imgEl.alt = `${lbl} 실시간 시야`;
           swapPreviewImage(imgEl, nextUrl);
-          imgEl.hidden = false;
-          if (waitEl) waitEl.hidden = true;
+          setHidden(imgEl, false);
+          setHidden(waitEl, true);
         } else {
           if (imgEl) {
-            imgEl.hidden = true;
+            setHidden(imgEl, true);
+            delete imgEl.dataset.pendingSrc;
             imgEl.dataset.currentSrc = "";
+            imgEl.removeAttribute("src");
           }
           if (waitEl) {
-            waitEl.hidden = false;
-            waitEl.textContent = "👁️ 시각 입력 대기 중";
+            setHidden(waitEl, false);
+            setText(waitEl, "👁️ 시각 입력 대기 중");
           }
         }
-        if (footStrong) footStrong.textContent = lbl;
-        if (footSmall) footSmall.textContent = `${fname ? `[${fname}] ` : ""}${title}`;
+        setText(footStrong, lbl);
+        setText(footSmall, `${fname ? `[${fname}] ` : ""}${title}`);
       }
     };
 
@@ -568,12 +635,10 @@ boot().catch(error => {
       const totalMb = (Number(summary.total_bytes ?? 0) / (1024 * 1024)).toFixed(2);
       const retHours = Number(summary.retention_hours ?? 72);
 
-      if (historyMetaEl) {
-        historyMetaEl.textContent = `최근 1시간 ${recent1h}장 · 보관 ${totalCnt}장 (${totalMb} MB) · ${retHours}시간 경과 시 자동 전체 삭제`;
-      }
+      setText(historyMetaEl, `최근 1시간 ${recent1h}장 · 보관 ${totalCnt}장 (${totalMb} MB) · ${retHours}시간 경과 시 자동 전체 삭제`);
       if (historyScopeBtn) {
-        historyScopeBtn.textContent = historyIncludeAll ? "🕒 최근 1시간만 보기" : "📅 전체 보관(72h) 보기";
-        historyScopeBtn.classList.toggle("is-active", historyIncludeAll);
+        setText(historyScopeBtn, historyIncludeAll ? "🕒 최근 1시간만 보기" : "📅 전체 보관(72h) 보기");
+        toggleClass(historyScopeBtn, "is-active", historyIncludeAll);
       }
       if (!historyListEl) return;
       const selId = selectedHistoryEntry?.id || "";
@@ -633,16 +698,49 @@ boot().catch(error => {
     const renderSessionRows = (sessions, windowsCount) => {
       if (windowCountEl) {
         const activeCount = Array.isArray(sessions) ? sessions.filter((s) => s.active).length : 0;
-        windowCountEl.textContent = `활성 ${activeCount} · 열린 창 ${windowsCount ?? 0}개`;
+        setText(windowCountEl, `활성 ${activeCount} · 열린 창 ${windowsCount ?? 0}개`);
       }
       if (!sessionsListEl) return;
       if (!Array.isArray(sessions) || sessions.length === 0) {
-        sessionsListEl.innerHTML = `<small class="hub-pov-empty">감지된 Claude/Antigravity 세션이 아직 없습니다.</small>`;
+        if (lastSessionsKey !== "empty" || !sessionsListEl.querySelector(".hub-pov-empty")) {
+          lastSessionsKey = "empty";
+          sessionsListEl.innerHTML = `<small class="hub-pov-empty">감지된 Claude/Antigravity 세션이 아직 없습니다.</small>`;
+        }
+        return;
+      }
+      const activeEl = document.activeElement;
+      if (activeEl && sessionsListEl.contains(activeEl) && activeEl.tagName === "SELECT") {
         return;
       }
 
-      sessionsListEl.innerHTML = sessions
-        .slice(0, 8)
+      const visibleSessions = sessions.slice(0, 8);
+      const nextSessionsKey = visibleSessions
+        .map((sess) => {
+          const isLockedMain =
+            latestData?.watch_mode === "single" && latestData?.target_session_id === sess.session_id;
+          const isSel = selectedPreviewSession === sess.session_id || isLockedMain;
+          return [
+            sess.session_id,
+            sess.active ? 1 : 0,
+            sess.running ? 1 : 0,
+            sess.pid ?? "",
+            sess.hidden ? 1 : 0,
+            sess.minimized ? 1 : 0,
+            sess.preset || "cascade",
+            sess.label || "",
+            sess.file_name || "",
+            sess.title || "",
+            isLockedMain ? 1 : 0,
+            isSel ? 1 : 0,
+          ].join(":");
+        })
+        .join("|");
+      if (nextSessionsKey === lastSessionsKey && sessionsListEl.children.length === visibleSessions.length) {
+        return;
+      }
+      lastSessionsKey = nextSessionsKey;
+
+      sessionsListEl.innerHTML = visibleSessions
         .map((sess) => {
           const sid = escapeHtml(sess.session_id);
           const source = escapeHtml(String(sess.source || "AI").toUpperCase());
@@ -727,30 +825,41 @@ boot().catch(error => {
       if (statusPill) {
         if (data.running) {
           const modeLabel = data.hidden ? "숨김" : data.minimized ? "컴팩트" : "실행중";
-          statusPill.textContent = `● HUD ${modeLabel} (PID ${data.pid ?? "?"})`;
+          setText(statusPill, `● HUD ${modeLabel} (PID ${data.pid ?? "?"})`);
         } else {
-          statusPill.textContent = "○ HUD 대기 (미실행)";
+          setText(statusPill, "○ HUD 대기 (미실행)");
         }
       }
       if (minimizeBtn) {
-        minimizeBtn.textContent = data.minimized ? "▢ 전체 복원" : "— 최소화 / 복원";
-        minimizeBtn.classList.toggle("button-primary", Boolean(data.minimized));
-        minimizeBtn.classList.toggle("button-quiet", !data.minimized);
+        setText(minimizeBtn, data.minimized ? "▢ 전체 복원" : "— 최소화 / 복원");
+        toggleClass(minimizeBtn, "button-primary", data.minimized);
+        toggleClass(minimizeBtn, "button-quiet", !data.minimized);
       }
       if (hideBtn) {
-        hideBtn.textContent = data.hidden ? "👁️ 트레이 재열기" : "▽ 트레이로 숨김";
-        hideBtn.classList.toggle("button-primary", Boolean(data.hidden));
-        hideBtn.classList.toggle("button-quiet", !data.hidden);
+        setText(hideBtn, data.hidden ? "👁️ 트레이 재열기" : "▽ 트레이로 숨김");
+        toggleClass(hideBtn, "button-primary", data.hidden);
+        toggleClass(hideBtn, "button-quiet", !data.hidden);
       }
       if (pinBtn) {
-        pinBtn.textContent = data.pinned ? "📌 고정 해제" : "📌 고정 띄우기";
-        pinBtn.classList.toggle("button-primary", Boolean(data.pinned));
-        pinBtn.classList.toggle("button-quiet", !data.pinned);
+        setText(pinBtn, data.pinned ? "📌 고정 해제" : "📌 고정 띄우기");
+        toggleClass(pinBtn, "button-primary", data.pinned);
+        toggleClass(pinBtn, "button-quiet", !data.pinned);
       }
-      if (presetSelect && data.preset && ["bottom-left", "bottom-right", "top-left", "top-right", "cascade"].includes(data.preset)) {
+      if (
+        presetSelect &&
+        data.preset &&
+        ["bottom-left", "bottom-right", "top-left", "top-right", "cascade"].includes(data.preset) &&
+        presetSelect.value !== data.preset &&
+        document.activeElement !== presetSelect
+      ) {
         presetSelect.value = data.preset;
       }
-      if (modeSelect && ["single", "multi", "auto"].includes(effectiveMode)) {
+      if (
+        modeSelect &&
+        ["single", "multi", "auto"].includes(effectiveMode) &&
+        modeSelect.value !== effectiveMode &&
+        document.activeElement !== modeSelect
+      ) {
         modeSelect.value = effectiveMode;
       }
       for (const [mval, mbtn] of [
@@ -760,8 +869,10 @@ boot().catch(error => {
       ]) {
         if (!mbtn) continue;
         const on = effectiveMode === mval;
-        mbtn.classList.toggle("is-active", on);
-        mbtn.setAttribute("aria-pressed", String(on));
+        toggleClass(mbtn, "is-active", on);
+        if (mbtn.getAttribute("aria-pressed") !== String(on)) {
+          mbtn.setAttribute("aria-pressed", String(on));
+        }
       }
       if (modeBadge) {
         const modeTextMap = {
@@ -769,7 +880,7 @@ boot().catch(error => {
           multi: "🎬 CCTV 2x2 멀티뷰",
           auto: "🔄 최신 자동",
         };
-        modeBadge.textContent = modeTextMap[effectiveMode] || "🔄 최신 자동";
+        setText(modeBadge, modeTextMap[effectiveMode] || "🔄 최신 자동");
       }
 
       const sessions = Array.isArray(data.sessions) ? data.sessions : [];
@@ -781,22 +892,20 @@ boot().catch(error => {
       if (fileBadge) {
         const lbl = activePreviewTarget.label || activePreviewTarget.source || "대기 중";
         const fname = activePreviewTarget.file_name || "";
-        fileBadge.textContent = fname ? `📄 ${lbl} [${fname}]` : `📄 ${lbl}`;
+        setText(fileBadge, fname ? `📄 ${lbl} [${fname}]` : `📄 ${lbl}`);
       }
 
       const showHistoryFrame = Boolean(selectedHistoryEntry);
       const showCctvWall = !showHistoryFrame && effectiveMode === "multi";
 
-      if (historyLiveBtn) {
-        historyLiveBtn.hidden = !showHistoryFrame;
-      }
+      setHidden(historyLiveBtn, !showHistoryFrame);
 
       if (showHistoryFrame) {
-        if (viewportLabel) viewportLabel.textContent = "HISTORY SNAPSHOT";
-        if (sourceBadge) sourceBadge.textContent = `${String(selectedHistoryEntry.source || "AI").toUpperCase()} · ${selectedHistoryEntry.time_label || ""}`;
-        if (titleEl) titleEl.textContent = `🕒 ${selectedHistoryEntry.title || selectedHistoryEntry.label || "저장된 스샷"}`;
-        if (detailEl) detailEl.textContent = `저장 해상도 ${selectedHistoryEntry.thumb_dimensions || ""} (원본 ${selectedHistoryEntry.orig_dimensions || ""}) · ${selectedHistoryEntry.relative_label || ""}`;
-        if (captionEl) captionEl.textContent = `🕒 히스토리 열람 중 · [🔴 라이브 복귀]를 누르면 실시간으로 돌아갑니다.`;
+        setText(viewportLabel, "HISTORY SNAPSHOT");
+        setText(sourceBadge, `${String(selectedHistoryEntry.source || "AI").toUpperCase()} · ${selectedHistoryEntry.time_label || ""}`);
+        setText(titleEl, `🕒 ${selectedHistoryEntry.title || selectedHistoryEntry.label || "저장된 스샷"}`);
+        setText(detailEl, `저장 해상도 ${selectedHistoryEntry.thumb_dimensions || ""} (원본 ${selectedHistoryEntry.orig_dimensions || ""}) · ${selectedHistoryEntry.relative_label || ""}`);
+        setText(captionEl, `🕒 히스토리 열람 중 · [🔴 라이브 복귀]를 누르면 실시간으로 돌아갑니다.`);
         switchViewportPane("single");
         if (previewImg && placeholderEl && isLocal) {
           const hKey = `hist:${selectedHistoryEntry.id}`;
@@ -804,36 +913,35 @@ boot().catch(error => {
             lastImageKey = hKey;
             swapPreviewImage(previewImg, `/__api/ai_pov_hud/history_preview?id=${encodeURIComponent(selectedHistoryEntry.id)}`);
           }
-          previewImg.hidden = false;
-          placeholderEl.hidden = true;
+          setHidden(previewImg, false);
+          setHidden(placeholderEl, true);
         }
       } else if (showCctvWall) {
         const slottedActive = cctvSlots.filter(Boolean);
         const liveCount = slottedActive.filter((s) => s.active).length;
-        if (viewportLabel) viewportLabel.textContent = "CCTV 2x2 LIVE";
-        if (sourceBadge) sourceBadge.textContent = `MULTI · ${liveCount} LIVE`;
-        if (titleEl) titleEl.textContent = `🎬 CCTV 2x2 멀티뷰 · 활성 ${liveCount}개 / 연결 ${slottedActive.length}개`;
-        if (detailEl) detailEl.textContent = "4개 카메라 타일 슬롯 고정 · IDLE 종료 60초 후 마지막 화면 자동 제거 (히스토리 유지)";
-        if (captionEl) captionEl.textContent = "🎬 CCTV 멀티뷰 슬롯 고정 · 각 타일 클릭 시 단일 고정 전환";
+        setText(viewportLabel, "CCTV 2x2 LIVE");
+        setText(sourceBadge, `MULTI · ${liveCount} LIVE`);
+        setText(titleEl, `🎬 CCTV 2x2 멀티뷰 · 활성 ${liveCount}개 / 연결 ${slottedActive.length}개`);
+        setText(detailEl, "4개 카메라 타일 슬롯 고정 · IDLE 종료 60초 후 마지막 화면 자동 제거 (히스토리 유지)");
+        setText(captionEl, "🎬 CCTV 멀티뷰 슬롯 고정 · 각 타일 클릭 시 단일 고정 전환");
         renderCctvGrid(cctvSlots);
         switchViewportPane("multi");
       } else {
-        if (viewportLabel) viewportLabel.textContent = "POV PREVIEW";
+        setText(viewportLabel, "POV PREVIEW");
         switchViewportPane("single");
-        if (sourceBadge) {
-          const stateTag = activePreviewTarget.active ? "LIVE" : "IDLE";
-          sourceBadge.textContent = `${String(activePreviewTarget.source || "IDLE").toUpperCase()} · ${stateTag}`;
-        }
-        if (titleEl) titleEl.textContent = activePreviewTarget.title || "AI POV 대기 중";
-        if (detailEl) detailEl.textContent = activePreviewTarget.detail || "";
-        if (captionEl) {
-          const dims = activePreviewTarget.image_dimensions ? ` (${activePreviewTarget.image_dimensions})` : "";
-          captionEl.textContent = activePreviewTarget.image_label
+        const stateTag = activePreviewTarget.active ? "LIVE" : "IDLE";
+        setText(sourceBadge, `${String(activePreviewTarget.source || "IDLE").toUpperCase()} · ${stateTag}`);
+        setText(titleEl, activePreviewTarget.title || "AI POV 대기 중");
+        setText(detailEl, activePreviewTarget.detail || "");
+        const dims = activePreviewTarget.image_dimensions ? ` (${activePreviewTarget.image_dimensions})` : "";
+        setText(
+          captionEl,
+          activePreviewTarget.image_label
             ? `👁️ ${activePreviewTarget.image_label}${dims}`
             : activePreviewTarget.image_available
               ? "👁️ 최근 캡처 캐시 표시 중"
-              : "캡처 소스: 없음";
-        }
+              : "캡처 소스: 없음"
+        );
         if (previewImg && placeholderEl) {
           if (activePreviewTarget.image_available && isLocal) {
             const nextKey = `${selectedPreviewSession || "auto"}:${activePreviewTarget.image_id || activePreviewTarget.image_updated_at || "cached"}`;
@@ -843,11 +951,11 @@ boot().catch(error => {
               if (selectedPreviewSession) qs.set("session_id", selectedPreviewSession);
               swapPreviewImage(previewImg, `/__api/ai_pov_hud/preview?${qs.toString()}`);
             }
-            previewImg.hidden = false;
-            placeholderEl.hidden = true;
+            setHidden(previewImg, false);
+            setHidden(placeholderEl, true);
           } else {
-            previewImg.hidden = true;
-            placeholderEl.hidden = false;
+            setHidden(previewImg, true);
+            setHidden(placeholderEl, false);
           }
         }
       }
@@ -1147,8 +1255,8 @@ boot().catch(error => {
         const slots = cctvTracker.tick(Date.now());
         const slottedActive = slots.filter(Boolean);
         const liveCount = slottedActive.filter((s) => s.active).length;
-        if (sourceBadge) sourceBadge.textContent = `MULTI · ${liveCount} LIVE`;
-        if (titleEl) titleEl.textContent = `🎬 CCTV 2x2 멀티뷰 · 활성 ${liveCount}개 / 연결 ${slottedActive.length}개`;
+        setText(sourceBadge, `MULTI · ${liveCount} LIVE`);
+        setText(titleEl, `🎬 CCTV 2x2 멀티뷰 · 활성 ${liveCount}개 / 연결 ${slottedActive.length}개`);
         renderCctvGrid(slots);
       }, 1000);
     }

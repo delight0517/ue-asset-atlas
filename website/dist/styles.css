@@ -193,19 +193,16 @@
   display: grid;
   place-items: center;
   transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity, transform;
 }
 .hub-pov-stage img {
   width: 100%;
   height: 100%;
   object-fit: contain;
   display: block;
-  transition: opacity 180ms ease, transform 200ms ease;
 }
 .hub-pov-stage img.is-swapping,
 .hub-pov-cctv-screen img.is-swapping {
-  opacity: 0.28;
-  transform: scale(0.992);
+  opacity: 1;
 }
 .hub-pov-placeholder {
   display: flex;
@@ -408,11 +405,11 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity, transform;
 }
 .hub-pov-view-entering {
   opacity: 0;
   transform: translateY(5px) scale(0.99);
+  will-change: opacity, transform;
 }
 .hub-pov-view-visible {
   opacity: 1;
@@ -422,6 +419,7 @@
   opacity: 0 !important;
   transform: translateY(-4px) scale(0.99) !important;
   pointer-events: none;
+  will-change: opacity, transform;
 }
 .hub-pov-cctv-tile {
   display: flex;

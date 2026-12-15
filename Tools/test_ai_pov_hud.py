@@ -774,6 +774,78 @@ class AiPovHudTests(unittest.TestCase):
                 slotted4 = ai_pov_hud.sync_cctv_slots(s4, now=t0 + 86)
                 self.assertEqual([s.session_id if s else "" for s in slotted4], ["claude-slot_c", "claude-slot_a", "", ""])
 
+    def test_hud_poll_once_and_multi_tiles_skip_redundant_widget_reconfigs(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            claude_proj = root / "claude" / "C--Users-test-NoFlicker"
+            claude_proj.mkdir(parents=True)
+            img_path = root / "steady.png"
+            img_path.write_bytes(_make_png_bytes((212, 136, 78), (320, 180)))
+
+            j_a = claude_proj / "steady_a.jsonl"
+            j_a.write_text(
+                json.dumps({
+                    "cwd": "C:/Projects/SteadyA",
+                    "message": {"role": "user", "content": [{"type": "text", "text": f"See {img_path}"}]},
+                }),
+                encoding="utf-8",
+            )
+            j_b = claude_proj / "steady_b.jsonl"
+            j_b.write_text(
+                json.dumps({"cwd": "C:/Projects/SteadyB", "message": {"role": "user", "content": "No image"}}),
+                encoding="utf-8",
+            )
+            t_now = time.time()
+            os.utime(j_a, (t_now - 2, t_now - 2))
+            os.utime(j_b, (t_now - 3, t_now - 3))
+            os.utime(img_path, (t_now - 2, t_now - 2))
+
+            with _patched_paths(root / "state", root / "claude", root / "brain", root / "shots"):
+                hud = ai_pov_hud.AiPovHud(pinned=True, watch_mode="multi", enable_tray=False)
+                try:
+                    hud.root.update()
+                    # First poll populates tiles, header, and menu
+                    hud.poll_once()
+                    hud.root.update_idletasks()
+                    self.assertEqual(hud.multi_session_ids[:2], ["claude-steady_a", "claude-steady_b"])
+
+                    # Repeated polls with unchanged state MUST NOT re-config labels/images or rebuild menu
+                    with (
+                        patch.object(hud.multi_tiles[0]["img_lbl"], "config", wraps=hud.multi_tiles[0]["img_lbl"].config) as t0_img,
+                        patch.object(hud.multi_tiles[1]["img_lbl"], "config", wraps=hud.multi_tiles[1]["img_lbl"].config) as t1_img,
+                        patch.object(hud.multi_tiles[3]["img_lbl"], "config", wraps=hud.multi_tiles[3]["img_lbl"].config) as t3_img,
+                        patch.object(hud.multi_tiles[0]["name_lbl"], "config", wraps=hud.multi_tiles[0]["name_lbl"].config) as t0_name,
+                        patch.object(hud.source_lbl, "config", wraps=hud.source_lbl.config) as src_cfg,
+                        patch.object(hud.identity_lbl, "config", wraps=hud.identity_lbl.config) as id_cfg,
+                        patch.object(hud.target_menu, "delete", wraps=hud.target_menu.delete) as menu_del,
+                        patch.object(hud, "_set_alpha_raw", wraps=hud._set_alpha_raw) as alpha_spy,
+                    ):
+                        hud.poll_once()
+                        hud.poll_once()
+                        hud._set_watch_mode("multi")
+
+                        self.assertEqual(t0_img.call_count, 0)
+                        self.assertEqual(t1_img.call_count, 0)
+                        self.assertEqual(t3_img.call_count, 0)
+                        self.assertEqual(t0_name.call_count, 0)
+                        self.assertEqual(src_cfg.call_count, 0)
+                        self.assertEqual(id_cfg.call_count, 0)
+                        self.assertEqual(menu_del.call_count, 0)
+                        self.assertEqual(alpha_spy.call_count, 0)
+
+                    # History drawer open with unchanged items must not re-decode thumbnails on repeated polls
+                    hud._toggle_history_drawer()
+                    hud.root.update_idletasks()
+                    with patch.object(hud.history_slots[0]["thumb"], "config", wraps=hud.history_slots[0]["thumb"].config) as h_thumb:
+                        hud.poll_once()
+                        hud.poll_once()
+                        self.assertEqual(h_thumb.call_count, 0)
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

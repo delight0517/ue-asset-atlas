@@ -2376,6 +2376,11 @@ class AiPovHud:
         self.photo_ref: Any = None
         self.multi_photo_refs: list[Any] = [None, None, None, None]
         self.multi_rendered_ids: list[str] = ["", "", "", ""]
+        self._multi_tile_img_states: list[tuple[Any, ...]] = [(), (), (), ()]
+        self._pip_img_state: tuple[Any, ...] = ()
+        self._widget_cfg_cache: dict[str, tuple[tuple[str, Any], ...]] = {}
+        self._target_menu_sig: Any = None
+        self._history_drawer_sig: Any = None
         self.multi_image_targets: list[Path | None] = [None, None, None, None]
         self.multi_session_ids: list[str] = ["", "", "", ""]
         self.current_image_target: Path | None = None
@@ -2632,6 +2637,7 @@ class AiPovHud:
             bg="#221c17",
             font=("Segoe UI", 8, "bold"),
             anchor="w",
+            width=1,
             padx=6,
             pady=3,
         )
@@ -2669,6 +2675,7 @@ class AiPovHud:
             bg="#181512",
             font=("Segoe UI", 8),
             anchor="w",
+            width=1,
         )
         self.caption_lbl.pack(fill="x")
 
@@ -2679,6 +2686,7 @@ class AiPovHud:
             bg="#181512",
             font=("Segoe UI", 10, "bold"),
             anchor="w",
+            width=1,
         )
         self.title_lbl.pack(fill="x", pady=(2, 0))
 
@@ -2699,8 +2707,8 @@ class AiPovHud:
         self.multi_tiles: list[dict[str, Any]] = []
         for idx in range(4):
             r, c = divmod(idx, 2)
-            self.multi_frame.grid_columnconfigure(c, weight=1)
-            self.multi_frame.grid_rowconfigure(r, weight=1)
+            self.multi_frame.grid_columnconfigure(c, weight=1, uniform="cctv_col")
+            self.multi_frame.grid_rowconfigure(r, weight=1, uniform="cctv_row")
             tile = tk.Frame(
                 self.multi_frame,
                 bg="#120f0c",
@@ -2751,6 +2759,7 @@ class AiPovHud:
                 bg="#120f0c",
                 font=("Segoe UI", 8, "bold"),
                 anchor="w",
+                width=1,
             )
             name_lbl.pack(fill="x", pady=(2, 2))
 
@@ -2775,6 +2784,7 @@ class AiPovHud:
                 bg="#120f0c",
                 font=("Segoe UI", 7),
                 anchor="w",
+                width=1,
             )
             foot_lbl.pack(fill="x", pady=(2, 0))
 
@@ -3191,6 +3201,7 @@ class AiPovHud:
 
     def _rerender_active_media(self) -> None:
         self.last_rendered_id = ""
+        self._pip_img_state = ()
         self.multi_rendered_ids = ["", "", "", ""]
         if self.history_selected_id:
             img_path = get_history_image_path(self.history_selected_id)
@@ -3485,17 +3496,27 @@ class AiPovHud:
     def _set_watch_mode(self, mode: str, target_sid: str | None = None) -> None:
         norm_mode = normalize_watch_mode(mode, session_id=target_sid or self.target_session_id)
         if target_sid is not None:
-            self.target_session_id = normalize_session_id(target_sid)
+            next_target_sid = normalize_session_id(target_sid)
         elif norm_mode == "single" and not self.target_session_id and self._latest_snapshot and self._latest_snapshot.session_id:
-            self.target_session_id = self._latest_snapshot.session_id
+            next_target_sid = self._latest_snapshot.session_id
         elif norm_mode == "auto" and not self.session_id:
-            self.target_session_id = ""
+            next_target_sid = ""
+        else:
+            next_target_sid = self.target_session_id
+        if norm_mode == self.watch_mode and next_target_sid == self.target_session_id:
+            if self.watch_mode in {"single", "multi"} and not self.pinned:
+                self.pinned = True
+                self.pin_btn.config(fg="#d4884e", bg="#2b231d")
+            return
+        self.target_session_id = next_target_sid
         self.watch_mode = norm_mode
         if self.watch_mode in {"single", "multi"} and not self.pinned:
             self.pinned = True
             self.pin_btn.config(fg="#d4884e", bg="#2b231d")
         self.last_rendered_id = ""
+        self._pip_img_state = ()
         self.multi_rendered_ids = ["", "", "", ""]
+        self._target_menu_sig = None
         should_pulse = self.visible and not self.hidden and not self._closing
         if should_pulse:
             self._cancel_fade()
@@ -3523,6 +3544,15 @@ class AiPovHud:
         self._set_watch_mode("single", target_sid=sid)
 
     def _refresh_target_menu(self, sessions: list[PovSessionInfo]) -> None:
+        menu_sig = (
+            self.watch_mode,
+            self.target_session_id,
+            self.minimized,
+            tuple((s.session_id, bool(s.active), s.label[:30], s.file_name) for s in sessions[:10]),
+        )
+        if menu_sig == self._target_menu_sig:
+            return
+        self._target_menu_sig = menu_sig
         self.target_menu.delete(0, "end")
         self.target_menu.add_command(
             label="🎬 CCTV 멀티뷰 (2x2 전체 보기)",
@@ -3559,8 +3589,10 @@ class AiPovHud:
         if not self.history_open:
             self.history_selected_id = ""
             self.last_rendered_id = ""
+            self._pip_img_state = ()
         else:
             self.history_page = 0
+            self._history_drawer_sig = None
             self._refresh_history_state(force=True)
         should_pulse = self.visible and not self.hidden and not self._closing
         if should_pulse:
@@ -3581,6 +3613,7 @@ class AiPovHud:
     def _shift_history_page(self, delta: int) -> None:
         max_page = max(0, (len(self._history_items) - 1) // 5)
         self.history_page = max(0, min(self.history_page + delta, max_page))
+        self._history_drawer_sig = None
         self._render_history_drawer()
 
     def _exit_history_preview(self) -> None:
@@ -3588,7 +3621,9 @@ class AiPovHud:
             return
         self.history_selected_id = ""
         self.last_rendered_id = ""
+        self._pip_img_state = ()
         self.multi_rendered_ids = ["", "", "", ""]
+        self._history_drawer_sig = None
         self.history_live_btn.pack_forget()
         should_pulse = self.visible and not self.hidden and not self._closing
         if should_pulse:
@@ -3614,6 +3649,9 @@ class AiPovHud:
         if not entry or not img_path or not img_path.is_file():
             return
         self.history_selected_id = entry_id
+        self.last_rendered_id = ""
+        self._pip_img_state = ()
+        self._history_drawer_sig = None
         self.current_image_target = img_path
         should_pulse = self.visible and not self.hidden and not self._closing
         if should_pulse:
@@ -3656,8 +3694,12 @@ class AiPovHud:
         cnt = int(res.get("recent_1h_count") or 0)
         total_cnt = int(res.get("total_count") or 0)
         mb = (int(res.get("total_bytes") or 0)) / (1024.0 * 1024.0)
-        self.history_btn.config(text=f"🕒 1h ({cnt})")
-        self.history_header_lbl.config(text=f"🕒 1시간 {cnt}장 · 보관 {total_cnt}장 ({mb:.1f}MB) · 72h 자동삭제")
+        self._cfg_widget("history_btn", self.history_btn, text=f"🕒 1h ({cnt})")
+        self._cfg_widget(
+            "history_header_lbl",
+            self.history_header_lbl,
+            text=f"🕒 1시간 {cnt}장 · 보관 {total_cnt}장 ({mb:.1f}MB) · 72h 자동삭제",
+        )
 
     def _render_history_drawer(self) -> None:
         from PIL import ImageTk
@@ -3666,6 +3708,16 @@ class AiPovHud:
         thumb_h = max(32, min(46, int(thumb_w * 9 / 16)))
         start = self.history_page * 5
         page_items = self._history_items[start : start + 5]
+        drawer_sig = (
+            self.history_page,
+            self.history_selected_id,
+            thumb_w,
+            thumb_h,
+            tuple(str(it.get("id") or "") for it in page_items),
+        )
+        if drawer_sig == self._history_drawer_sig:
+            return
+        self._history_drawer_sig = drawer_sig
         for idx, slot in enumerate(self.history_slots):
             if idx < len(page_items):
                 item = page_items[idx]
@@ -3871,13 +3923,22 @@ class AiPovHud:
                 except OSError:
                     pass
 
+    def _cfg_widget(self, key: str, widget: Any, **kwargs: Any) -> bool:
+        sig = tuple(sorted(kwargs.items()))
+        if self._widget_cfg_cache.get(key) == sig:
+            return False
+        widget.config(**kwargs)
+        self._widget_cfg_cache[key] = sig
+        return True
+
     def _update_pip_image(self, snapshot: PovSnapshot, payload: dict[str, Any]) -> None:
         cache_file = _image_file(self.session_id)
         img_target = snapshot.image.file_path if (snapshot.image and snapshot.image.file_path) else None
         self.current_image_target = img_target or (cache_file if cache_file.is_file() else None)
 
         render_key = payload.get("image_id") or ("cached" if cache_file.is_file() else "")
-        if render_key and render_key != self.last_rendered_id:
+        pip_state = (render_key, self._pip_w, self._pip_h)
+        if render_key and (render_key != self.last_rendered_id or pip_state != self._pip_img_state):
             pil_src: Image.Image | None = None
             if snapshot.image is not None:
                 pil_src = load_pil_image(snapshot.image)
@@ -3894,15 +3955,17 @@ class AiPovHud:
                 self.photo_ref = ImageTk.PhotoImage(framed)
                 self.image_lbl.config(image=self.photo_ref, text="")
                 self.last_rendered_id = render_key
+                self._pip_img_state = pip_state
 
         if payload.get("image_label"):
             dim = payload.get("image_dimensions")
             dim_part = f" ({dim})" if dim else ""
-            self.caption_lbl.config(text=f"👁️ {payload['image_label']}{dim_part} · 클릭해 크게 보기")
+            caption_txt = f"👁️ {payload['image_label']}{dim_part} · 클릭해 크게 보기"
         elif cache_file.is_file():
-            self.caption_lbl.config(text="👁️ 최근 캡처 캐시 표시 중 · 클릭해 크게 보기")
+            caption_txt = "👁️ 최근 캡처 캐시 표시 중 · 클릭해 크게 보기"
         else:
-            self.caption_lbl.config(text="캡처 소스: 스크린샷 대기 중")
+            caption_txt = "캡처 소스: 스크린샷 대기 중"
+        self._cfg_widget("caption_lbl", self.caption_lbl, text=caption_txt)
 
     def _update_multi_tiles(
         self,
@@ -3920,40 +3983,52 @@ class AiPovHud:
                 _, _, grace_rem, _ = compute_idle_timing(sess, now=now)
                 self.multi_session_ids[idx] = sess.session_id
                 src_tag = "AG" if sess.source == "Antigravity" else sess.source.upper()
-                tile["src_badge"].config(
+                self._cfg_widget(
+                    f"mt_{idx}_src",
+                    tile["src_badge"],
                     text=f"C{idx + 1} · {src_tag}",
                     fg="#d4884e",
                 )
-                tile["live_dot"].config(
+                self._cfg_widget(
+                    f"mt_{idx}_dot",
+                    tile["live_dot"],
                     text="●" if sess.active else f"○ {max(0, int(round(grace_rem)))}s",
                     fg="#6ee7b7" if sess.active else "#8c7d70",
                 )
-                tile["name_lbl"].config(text=sess.label[:24])
-                tile["foot_lbl"].config(text=sess.title[:36])
+                self._cfg_widget(f"mt_{idx}_name", tile["name_lbl"], text=sess.label[:24])
+                self._cfg_widget(f"mt_{idx}_foot", tile["foot_lbl"], text=sess.title[:36])
                 if sess.image is not None:
                     self.multi_image_targets[idx] = sess.image.file_path
-                    if sess.image.image_id != self.multi_rendered_ids[idx]:
+                    img_state = ("img", sess.image.image_id, self._tile_w, self._tile_h)
+                    if sess.image.image_id != self.multi_rendered_ids[idx] or img_state != self._multi_tile_img_states[idx]:
                         pil_src = load_pil_image(sess.image)
                         if pil_src is not None:
                             framed = render_pip_frame(pil_src, self._tile_w, self._tile_h)
                             self.multi_photo_refs[idx] = ImageTk.PhotoImage(framed)
                             tile["img_lbl"].config(image=self.multi_photo_refs[idx], text="")
                             self.multi_rendered_ids[idx] = sess.image.image_id
+                            self._multi_tile_img_states[idx] = img_state
                 else:
                     self.multi_image_targets[idx] = None
-                    self.multi_photo_refs[idx] = None
-                    tile["img_lbl"].config(image="", text="시각 입력 대기")
-                    self.multi_rendered_ids[idx] = ""
+                    img_state = ("wait", "시각 입력 대기")
+                    if self._multi_tile_img_states[idx] != img_state or self.multi_rendered_ids[idx] != "":
+                        self.multi_photo_refs[idx] = None
+                        tile["img_lbl"].config(image="", text="시각 입력 대기")
+                        self.multi_rendered_ids[idx] = ""
+                        self._multi_tile_img_states[idx] = img_state
             else:
                 self.multi_session_ids[idx] = ""
                 self.multi_image_targets[idx] = None
-                self.multi_photo_refs[idx] = None
-                tile["src_badge"].config(text=f"C{idx + 1} · EMPTY", fg="#7a6d62")
-                tile["live_dot"].config(text="○", fg="#7a6d62")
-                tile["name_lbl"].config(text="대기 슬롯")
-                tile["foot_lbl"].config(text="")
-                tile["img_lbl"].config(image="", text="감지된 세션 없음")
-                self.multi_rendered_ids[idx] = ""
+                self._cfg_widget(f"mt_{idx}_src", tile["src_badge"], text=f"C{idx + 1} · EMPTY", fg="#7a6d62")
+                self._cfg_widget(f"mt_{idx}_dot", tile["live_dot"], text="○", fg="#7a6d62")
+                self._cfg_widget(f"mt_{idx}_name", tile["name_lbl"], text="대기 슬롯")
+                self._cfg_widget(f"mt_{idx}_foot", tile["foot_lbl"], text="")
+                img_state = ("empty", "감지된 세션 없음")
+                if self._multi_tile_img_states[idx] != img_state or self.multi_rendered_ids[idx] != "":
+                    self.multi_photo_refs[idx] = None
+                    tile["img_lbl"].config(image="", text="감지된 세션 없음")
+                    self.multi_rendered_ids[idx] = ""
+                    self._multi_tile_img_states[idx] = img_state
 
     def poll_once(self) -> None:
         now = time.time()
@@ -3977,31 +4052,37 @@ class AiPovHud:
             slotted_items = [s for s in slotted if s is not None]
             active_cnt = sum(1 for s in slotted_items if s.active)
             conn_cnt = len(slotted_items)
-            self.source_lbl.config(text=f"MULTI ({conn_cnt})")
-            self.live_lbl.config(
+            self._cfg_widget("source_lbl", self.source_lbl, text=f"MULTI ({conn_cnt})")
+            self._cfg_widget(
+                "live_lbl",
+                self.live_lbl,
                 text=f"● {active_cnt} LIVE" if active_cnt else "○ IDLE",
                 fg="#6ee7b7" if active_cnt else "#bfaea0",
                 bg="#1f2922" if active_cnt else "#26211c",
             )
-            self.identity_lbl.config(text=f"🎬 멀티 라이브 · 활성 {active_cnt}개 / 연결 {conn_cnt}개 슬롯 고정")
-            self.compact_title_lbl.config(text=f"멀티 라이브 ({active_cnt} LIVE)")
-            self.target_menu_btn.config(text="🎬 멀티 라이브 (2x2) ▾")
+            self._cfg_widget(
+                "identity_lbl",
+                self.identity_lbl,
+                text=f"🎬 멀티 라이브 · 활성 {active_cnt}개 / 연결 {conn_cnt}개 슬롯 고정",
+            )
+            self._cfg_widget("compact_title_lbl", self.compact_title_lbl, text=f"멀티 라이브 ({active_cnt} LIVE)")
+            self._cfg_widget("target_menu_btn", self.target_menu_btn, text="🎬 멀티 라이브 (2x2) ▾")
             self._update_multi_tiles(slotted, now=now)
         else:
             src_upper = snapshot.source.upper()
-            self.source_lbl.config(text=src_upper)
+            self._cfg_widget("source_lbl", self.source_lbl, text=src_upper)
             if snapshot.active:
-                self.live_lbl.config(text="● LIVE", fg="#6ee7b7", bg="#1f2922")
+                self._cfg_widget("live_lbl", self.live_lbl, text="● LIVE", fg="#6ee7b7", bg="#1f2922")
             else:
-                self.live_lbl.config(text="○ IDLE", fg="#bfaea0", bg="#26211c")
+                self._cfg_widget("live_lbl", self.live_lbl, text="○ IDLE", fg="#bfaea0", bg="#26211c")
 
             id_label = snapshot.label or snapshot.source
             file_part = snapshot.file_name or (Path(snapshot.session_file).name if snapshot.session_file else "-")
-            self.identity_lbl.config(text=f"{mode_prefix} · {id_label}  [{file_part}]")
-            self.target_menu_btn.config(text=f"🎯 {id_label[:22]} ▾")
-            self.title_lbl.config(text=snapshot.title[:54])
-            self.detail_lbl.config(text=snapshot.detail[:140])
-            self.compact_title_lbl.config(text=f"[{src_upper}] {file_part[:16]} · {snapshot.title[:16]}")
+            self._cfg_widget("identity_lbl", self.identity_lbl, text=f"{mode_prefix} · {id_label}  [{file_part}]")
+            self._cfg_widget("target_menu_btn", self.target_menu_btn, text=f"🎯 {id_label[:22]} ▾")
+            self._cfg_widget("title_lbl", self.title_lbl, text=snapshot.title[:54])
+            self._cfg_widget("detail_lbl", self.detail_lbl, text=snapshot.detail[:140])
+            self._cfg_widget("compact_title_lbl", self.compact_title_lbl, text=f"[{src_upper}] {file_part[:16]} · {snapshot.title[:16]}")
 
         any_active = snapshot.active or (self.watch_mode == "multi" and any(s.active for s in slotted if s is not None))
         should_show = (not self.hidden) and (
@@ -4046,7 +4127,8 @@ class AiPovHud:
             self._poll_after_id = None
         if self._closing:
             return
-        self.poll_once()
+        if not self._resizing and not self._dragging:
+            self.poll_once()
         if not self._closing:
             self._poll_after_id = self.root.after(POLL_MS, self.poll)
 
