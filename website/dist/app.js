@@ -1,4 +1,5 @@
 import { ActivityTracker } from "/runtime/activity.js";
+import { CctvSlotTracker } from "/runtime/cctv-slots.js";
 import { HotReloadManager } from "/runtime/hot-reload.js";
 import { Preferences } from "/runtime/preferences.js";
 
@@ -362,6 +363,7 @@ boot().catch(error => {
     let latestHistoryPayload = null;
     let povBusy = false;
     let inflightControlCount = 0;
+    const cctvTracker = new CctvSlotTracker();
 
     const escapeHtml = (value) =>
       String(value ?? "")
@@ -452,12 +454,17 @@ boot().catch(error => {
         .join("");
     };
 
-    const renderCctvGrid = (sessions) => {
+    const renderCctvGrid = (slots) => {
       if (!cctvGrid) return;
       ensureCctvTiles();
-      const list = Array.isArray(sessions) ? sessions.slice(0, 4) : [];
+      const list = Array.isArray(slots) ? slots.slice(0, 4) : [];
+      while (list.length < 4) list.push(null);
       const key = list
-        .map((s) => `${s.session_id}:${s.active ? 1 : 0}:${s.image_id || s.image_updated_at || ""}:${s.title || ""}`)
+        .map((s) => {
+          if (!s) return "empty";
+          const remSec = s.active ? "live" : Math.max(0, Math.ceil((s.graceRemainingMs ?? 0) / 1000));
+          return `${s.session_id}:${remSec}:${s.image_id || s.image_updated_at || ""}:${s.title || ""}`;
+        })
         .join("|");
       if (key === lastCctvKey && cctvGrid.children.length === 4) return;
       lastCctvKey = key;
@@ -494,6 +501,7 @@ boot().catch(error => {
           if (imgEl) {
             imgEl.hidden = true;
             imgEl.dataset.currentSrc = "";
+            imgEl.removeAttribute("src");
           }
           if (waitEl) {
             waitEl.hidden = false;
@@ -509,6 +517,7 @@ boot().catch(error => {
         const lbl = sess.label || sess.session_id;
         const fname = sess.file_name || "";
         const title = sess.title || "";
+        const remSec = Math.max(0, Math.ceil((sess.graceRemainingMs ?? 0) / 1000));
 
         tile.classList.remove("is-empty");
         tile.classList.toggle("is-live", Boolean(sess.active));
@@ -518,7 +527,7 @@ boot().catch(error => {
 
         if (chEl) chEl.textContent = `${ch} · ${src}`;
         if (pillEl) {
-          pillEl.textContent = sess.active ? "● LIVE" : "○ IDLE";
+          pillEl.textContent = sess.active ? "● LIVE" : `○ IDLE · ${remSec}s`;
           pillEl.classList.toggle("is-live", Boolean(sess.active));
         }
         if (lockEl) {
@@ -764,6 +773,7 @@ boot().catch(error => {
       }
 
       const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+      const cctvSlots = cctvTracker.update(data, Date.now());
       const activePreviewTarget = selectedPreviewSession
         ? sessions.find((s) => s.session_id === selectedPreviewSession) || data
         : data;
@@ -798,13 +808,14 @@ boot().catch(error => {
           placeholderEl.hidden = true;
         }
       } else if (showCctvWall) {
-        const liveCount = sessions.slice(0, 4).filter((s) => s.active).length;
+        const slottedActive = cctvSlots.filter(Boolean);
+        const liveCount = slottedActive.filter((s) => s.active).length;
         if (viewportLabel) viewportLabel.textContent = "CCTV 2x2 LIVE";
         if (sourceBadge) sourceBadge.textContent = `MULTI · ${liveCount} LIVE`;
-        if (titleEl) titleEl.textContent = `🎬 CCTV 2x2 멀티뷰 · 활성 ${liveCount}개 / 연결 ${Math.min(4, sessions.length)}개`;
-        if (detailEl) detailEl.textContent = "4개 카메라 타일을 클릭하면 해당 AI 세션만 크게 고정해서 볼 수 있습니다.";
-        if (captionEl) captionEl.textContent = "🎬 CCTV 멀티뷰 활성 · 각 타일 클릭 시 단일 고정 전환";
-        renderCctvGrid(sessions);
+        if (titleEl) titleEl.textContent = `🎬 CCTV 2x2 멀티뷰 · 활성 ${liveCount}개 / 연결 ${slottedActive.length}개`;
+        if (detailEl) detailEl.textContent = "4개 카메라 타일 슬롯 고정 · IDLE 종료 60초 후 마지막 화면 자동 제거 (히스토리 유지)";
+        if (captionEl) captionEl.textContent = "🎬 CCTV 멀티뷰 슬롯 고정 · 각 타일 클릭 시 단일 고정 전환";
+        renderCctvGrid(cctvSlots);
         switchViewportPane("multi");
       } else {
         if (viewportLabel) viewportLabel.textContent = "POV PREVIEW";
@@ -1129,6 +1140,17 @@ boot().catch(error => {
       setInterval(() => {
         if (!hubSection.hidden && !document.hidden) refreshPov();
       }, 3000);
+      setInterval(() => {
+        if (hubSection.hidden || document.hidden || !latestData) return;
+        const effectiveMode = uiModeOverride || latestData.watch_mode || "auto";
+        if (selectedHistoryEntry || effectiveMode !== "multi") return;
+        const slots = cctvTracker.tick(Date.now());
+        const slottedActive = slots.filter(Boolean);
+        const liveCount = slottedActive.filter((s) => s.active).length;
+        if (sourceBadge) sourceBadge.textContent = `MULTI · ${liveCount} LIVE`;
+        if (titleEl) titleEl.textContent = `🎬 CCTV 2x2 멀티뷰 · 활성 ${liveCount}개 / 연결 ${slottedActive.length}개`;
+        renderCctvGrid(slots);
+      }, 1000);
     }
   }
 })();

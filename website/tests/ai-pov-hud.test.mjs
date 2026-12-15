@@ -4,6 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  CCTV_IDLE_GRACE_MS,
+  CctvSlotTracker,
+  resolveCctvSlots,
+  resolveIdleTiming,
+} from "../dist/runtime/cctv-slots.js";
 
 const websiteRoot = path.resolve(import.meta.dirname, "..");
 
@@ -50,6 +56,9 @@ test("Atlas Hub embeds AI POV Cam card and live control hooks", () => {
   assert.match(js, /switchViewportPane/);
   assert.match(js, /swapPreviewImage/);
   assert.match(js, /ensureCctvTiles/);
+  assert.match(js, /\/runtime\/cctv-slots\.js/);
+  assert.match(js, /CctvSlotTracker/);
+  assert.match(js, /removeAttribute\("src"\)/);
   assert.match(css, /\.hub-pov-deck/);
   assert.match(css, /\.hub-pov-sessions/);
   assert.match(css, /\.hub-pov-session-row/);
@@ -86,6 +95,9 @@ test("dev_server serves /__api/ai_pov_hud/status and /control with multi-session
     assert.ok(Array.isArray(data.watched_dirs));
     assert.ok(data.watched_dirs.length >= 2);
     assert.ok(Array.isArray(data.sessions));
+    assert.ok(Array.isArray(data.cctv_slots));
+    assert.equal(data.cctv_slots.length, 4);
+    assert.equal(data.cctv_idle_grace_sec, 60);
     assert.ok(Array.isArray(data.windows));
     assert.equal(typeof data.window_count, "number");
 
@@ -136,4 +148,77 @@ test("dev_server serves /__api/ai_pov_hud/status and /control with multi-session
     child.kill();
     await new Promise(resolve => child.once("close", resolve));
   }
+});
+
+test("CctvSlotTracker pins slot order and clears IDLE sessions after 60s grace without shifting", () => {
+  const tracker = new CctvSlotTracker();
+  const base = 1_700_000_000_000;
+
+  // Initial placement: A (older active) + B (newer active) -> B in slot 0, A in slot 1
+  const sA1 = { session_id: "sess-a", active: true, activity_mtime: (base - 5000) / 1000, title: "A" };
+  const sB1 = { session_id: "sess-b", active: true, activity_mtime: (base - 1000) / 1000, title: "B" };
+  let slots = tracker.update([sB1, sA1], base);
+  assert.deepEqual(slots.map(s => s?.session_id || null), ["sess-b", "sess-a", null, null]);
+
+  // sess-a gets a newer update than sess-b -> slot positions MUST remain pinned
+  const sA2 = { session_id: "sess-a", active: true, activity_mtime: (base + 4000) / 1000, title: "A2" };
+  slots = tracker.update([sA2, sB1], base + 5000);
+  assert.deepEqual(slots.map(s => s?.session_id || null), ["sess-b", "sess-a", null, null]);
+
+  // sess-b becomes IDLE at t = base + 19_000 (activity_mtime was base - 1s, + 20s activeWindow)
+  // At t = base + 70_000 (idleElapsed = 51s <= 60s), sess-b stays in slot 0 with 9s grace remaining
+  const sBIdle = { session_id: "sess-b", active: false, activity_mtime: (base - 1000) / 1000, title: "B" };
+  const sA3 = { session_id: "sess-a", active: true, activity_mtime: (base + 68000) / 1000, title: "A3" };
+  slots = tracker.update([sA3, sBIdle], base + 70_000);
+  assert.equal(slots[0]?.session_id, "sess-b");
+  assert.equal(slots[0]?.active, false);
+  assert.equal(slots[0]?.graceRemainingMs, 9_000);
+  assert.equal(slots[1]?.session_id, "sess-a");
+
+  // Local tick at t = base + 80_000 (idleElapsed = 61s > 60s): slot 0 clears cleanly, sess-a stays in slot 1!
+  slots = tracker.tick(base + 80_000);
+  assert.deepEqual(slots.map(s => s?.session_id || null), [null, "sess-a", null, null]);
+
+  // New sess-c fills the empty slot 0 without moving sess-a from slot 1
+  const sC = { session_id: "sess-c", active: true, activity_mtime: (base + 82000) / 1000, title: "C" };
+  slots = tracker.update([sC, sA3, sBIdle], base + 83_000);
+  assert.deepEqual(slots.map(s => s?.session_id || null), ["sess-c", "sess-a", null, null]);
+});
+
+test("resolveCctvSlots handles fallback idle timing, reactivation, and full-grid LIVE preemption", () => {
+  const t0 = 1_700_000_000_000;
+  // Without activity_mtime/idle_since, resolveIdleTiming uses prevIdleSinceMs or nowMs
+  const tFirst = resolveIdleTiming({ session_id: "x", active: false }, t0);
+  assert.equal(tFirst.eligible, true);
+  assert.equal(tFirst.graceRemainingMs, CCTV_IDLE_GRACE_MS);
+  const tLater = resolveIdleTiming({ session_id: "x", active: false }, t0 + 61_000, {
+    prevIdleSinceMs: tFirst.idleSinceMs,
+  });
+  assert.equal(tLater.eligible, false);
+
+  // Full 4-slot grid with 2 LIVE + 2 IDLE -> incoming LIVE preempts longest-IDLE slot only
+  const prev = [
+    { session_id: "s0", active: true, activity_mtime: t0 / 1000 },
+    { session_id: "s1", active: false, idleSinceMs: t0 - 10_000 },
+    { session_id: "s2", active: false, idleSinceMs: t0 - 45_000 },
+    { session_id: "s3", active: true, activity_mtime: t0 / 1000 },
+  ];
+  const incoming = [
+    { session_id: "s0", active: true, activity_mtime: t0 / 1000 },
+    { session_id: "s1", active: false, idle_since: (t0 - 10_000) / 1000 },
+    { session_id: "s2", active: false, idle_since: (t0 - 45_000) / 1000 },
+    { session_id: "s3", active: true, activity_mtime: t0 / 1000 },
+    { session_id: "s4", active: true, activity_mtime: (t0 + 1000) / 1000 },
+  ];
+  const resolved = resolveCctvSlots(incoming, prev, t0 + 1000);
+  assert.deepEqual(resolved.map(s => s?.session_id), ["s0", "s1", "s4", "s3"]);
+
+  // Reactivating s1 clears its idle state and keeps it pinned in slot 1 even after t0 + 70s
+  const reactivated = resolveCctvSlots(
+    [{ session_id: "s1", active: true, activity_mtime: (t0 + 70_000) / 1000 }],
+    resolved,
+    t0 + 70_000
+  );
+  assert.equal(reactivated[1]?.session_id, "s1");
+  assert.equal(reactivated[1]?.active, true);
 });

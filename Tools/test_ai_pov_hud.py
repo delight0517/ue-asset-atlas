@@ -673,6 +673,107 @@ class AiPovHudTests(unittest.TestCase):
         self.assertTrue(m3.acquired)
         m3.release()
 
+    def test_cctv_slot_pinning_and_60s_idle_grace_eviction_preserves_history(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            claude_proj = root / "claude" / "C--Users-test-SlotPinProj"
+            claude_proj.mkdir(parents=True)
+            ag_root = root / "brain"
+            ag_conv = ag_root / "pinconv-1111"
+            (ag_conv / ".system_generated" / "logs").mkdir(parents=True)
+
+            img_a = root / "slot_a.png"
+            img_b = root / "slot_b.png"
+            img_a.write_bytes(_make_png_bytes((180, 90, 40), (320, 180)))
+            img_b.write_bytes(_make_png_bytes((40, 140, 180), (320, 180)))
+
+            j_a = claude_proj / "slot_a.jsonl"
+            j_a.write_text(
+                json.dumps({
+                    "cwd": "C:/Projects/SlotA",
+                    "message": {
+                        "role": "user",
+                        "content": [{"type": "text", "text": f"See {img_a}"}],
+                    },
+                }),
+                encoding="utf-8",
+            )
+            (ag_conv / "task.md").write_text("# Slot B Task\n", encoding="utf-8")
+            t_b = ag_conv / ".system_generated" / "logs" / "transcript.jsonl"
+            t_b.write_text(
+                json.dumps({"type": "PLANNER_RESPONSE", "content": f"Preview {img_b}"}),
+                encoding="utf-8",
+            )
+
+            t0 = time.time() - 200.0
+            os.utime(j_a, (t0 - 8, t0 - 8))
+            os.utime(t_b, (t0 - 2, t0 - 2))
+            os.utime(img_a, (t0 - 8, t0 - 8))
+            os.utime(img_b, (t0 - 2, t0 - 2))
+
+            with _patched_paths(root / "state", root / "claude", ag_root, root / "shots"):
+                # Initial slot placement: newer active session ag-pinconv-1111 -> slot 0, claude-slot_a -> slot 1
+                s0 = ai_pov_hud.collect_pov_sessions(now=t0)
+                for s in s0:
+                    if s.image is not None:
+                        ai_pov_hud.record_history_snapshot(s.image, source=s.source, session_id=s.session_id)
+                slotted0 = ai_pov_hud.sync_cctv_slots(s0, now=t0)
+                self.assertEqual([s.session_id if s else "" for s in slotted0], ["ag-pinconv-1111", "claude-slot_a", "", ""])
+
+                # Even when claude-slot_a becomes newer than ag-pinconv-1111, slots MUST NOT shuffle
+                os.utime(j_a, (t0 + 5, t0 + 5))
+                s1 = ai_pov_hud.collect_pov_sessions(now=t0 + 5)
+                self.assertEqual(s1[0].session_id, "claude-slot_a")
+                slotted1 = ai_pov_hud.sync_cctv_slots(s1, now=t0 + 5)
+                self.assertEqual([s.session_id if s else "" for s in slotted1], ["ag-pinconv-1111", "claude-slot_a", "", ""])
+
+                # At t0 + 25: ag-pinconv-1111 age=27s -> IDLE (7s elapsed <= 60s grace) -> stays in slot 0
+                s2 = ai_pov_hud.collect_pov_sessions(now=t0 + 25)
+                slotted2 = ai_pov_hud.sync_cctv_slots(s2, now=t0 + 25)
+                self.assertFalse(slotted2[0].active)
+                self.assertEqual(slotted2[0].session_id, "ag-pinconv-1111")
+                self.assertEqual(slotted2[1].session_id, "claude-slot_a")
+
+                # At t0 + 80: ag-pinconv-1111 age=82s -> IDLE 62s > 60s grace -> evicted from slot 0!
+                # claude-slot_a stays pinned in slot 1 (does NOT shift to slot 0).
+                os.utime(j_a, (t0 + 75, t0 + 75))
+                s3 = ai_pov_hud.collect_pov_sessions(now=t0 + 80)
+                slotted3 = ai_pov_hud.sync_cctv_slots(s3, now=t0 + 80)
+                self.assertEqual([s.session_id if s else "" for s in slotted3], ["", "claude-slot_a", "", ""])
+
+                # Verify history timeline still preserves ag-pinconv-1111 screenshot
+                hist = ai_pov_hud.list_history_entries(now=t0 + 80, include_all=True)
+                self.assertTrue(any(it.get("session_id") == "ag-pinconv-1111" for it in hist["items"]))
+
+                # Verify HUD multi tiles render both images during grace, then cleanly clear slot 0 after 60s
+                hud = ai_pov_hud.AiPovHud(pinned=True, watch_mode="multi", enable_tray=False)
+                try:
+                    hud._update_multi_tiles(slotted2, now=t0 + 25)
+                    hud.root.update_idletasks()
+                    self.assertEqual(hud.multi_session_ids, ["ag-pinconv-1111", "claude-slot_a", "", ""])
+                    self.assertIsNotNone(hud.multi_photo_refs[0])
+                    self.assertIsNotNone(hud.multi_photo_refs[1])
+
+                    hud._update_multi_tiles(slotted3, now=t0 + 80)
+                    hud.root.update_idletasks()
+                    self.assertEqual(hud.multi_session_ids, ["", "claude-slot_a", "", ""])
+                    self.assertIsNone(hud.multi_photo_refs[0])
+                    self.assertEqual(hud.multi_tiles[0]["name_lbl"].cget("text"), "대기 슬롯")
+                    self.assertEqual(hud.multi_tiles[0]["img_lbl"].cget("text"), "감지된 세션 없음")
+                    self.assertIsNotNone(hud.multi_photo_refs[1])
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
+                # New session C fills the vacated slot 0 while claude-slot_a stays in slot 1
+                j_c = claude_proj / "slot_c.jsonl"
+                j_c.write_text(json.dumps({"cwd": "C:/Projects/SlotC", "message": {"role": "user", "content": "Working"}}), encoding="utf-8")
+                os.utime(j_c, (t0 + 85, t0 + 85))
+                os.utime(j_a, (t0 + 84, t0 + 84))
+                s4 = ai_pov_hud.collect_pov_sessions(now=t0 + 86)
+                slotted4 = ai_pov_hud.sync_cctv_slots(s4, now=t0 + 86)
+                self.assertEqual([s.session_id if s else "" for s in slotted4], ["claude-slot_c", "claude-slot_a", "", ""])
+
 
 if __name__ == "__main__":
     unittest.main()

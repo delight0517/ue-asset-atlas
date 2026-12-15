@@ -44,6 +44,8 @@ PID_FILE = STATE_DIR / "ai_pov_hud.pid"
 
 HUD_VERSION = "2026-12-15-v1"
 ACTIVE_WINDOW_SEC = 20.0
+CCTV_IDLE_GRACE_SEC = 60.0
+CCTV_SLOT_COUNT = 4
 RECENT_CAPTURE_SEC = 600.0
 HISTORY_WINDOW_SEC = 3600.0
 HISTORY_RETENTION_SEC = 3 * 24 * 3600.0
@@ -155,6 +157,10 @@ def _sessions_dir() -> Path:
 
 def _config_file() -> Path:
     return STATE_DIR / "ai_pov_hud_config.json"
+
+
+def _cctv_slots_file() -> Path:
+    return STATE_DIR / "ai_pov_cctv_slots.json"
 
 
 def _pid_file(session_id: str = "") -> Path:
@@ -1904,13 +1910,159 @@ def send_hud_command(session_id: str, action: str, **params: Any) -> bool:
         return False
 
 
-def _build_session_status_entry(sess: PovSessionInfo, cache_image: bool = False) -> dict[str, Any]:
+def compute_idle_timing(
+    sess: PovSessionInfo,
+    now: float | None = None,
+    active_window_sec: float = ACTIVE_WINDOW_SEC,
+    idle_grace_sec: float = CCTV_IDLE_GRACE_SEC,
+) -> tuple[float | None, float, float, bool]:
+    """Return (idle_since, idle_elapsed_sec, grace_remaining_sec, cctv_eligible)."""
+    now = now if now is not None else time.time()
+    grace = max(0.0, float(idle_grace_sec))
+    if sess.active:
+        return None, 0.0, grace, True
+    if sess.activity_mtime > 0:
+        idle_since = float(sess.activity_mtime) + max(0.0, float(active_window_sec))
+        idle_elapsed = max(0.0, now - idle_since)
+    else:
+        idle_since = 0.0
+        idle_elapsed = grace + 1.0
+    grace_remaining = max(0.0, grace - idle_elapsed)
+    return idle_since, idle_elapsed, grace_remaining, (idle_elapsed <= grace)
+
+
+def resolve_cctv_slots(
+    sessions: list[PovSessionInfo],
+    current_slots: list[str] | None = None,
+    now: float | None = None,
+    active_window_sec: float = ACTIVE_WINDOW_SEC,
+    idle_grace_sec: float = CCTV_IDLE_GRACE_SEC,
+    max_slots: int = CCTV_SLOT_COUNT,
+) -> list[PovSessionInfo | None]:
+    """Pin active/grace-eligible sessions to stable 2x2 CCTV slots without shifting."""
+    now = now if now is not None else time.time()
+    count = max(1, int(max_slots))
+    prev_ids: list[str] = []
+    for idx in range(count):
+        raw = current_slots[idx] if current_slots and idx < len(current_slots) else ""
+        sid = normalize_session_id(str(raw or ""))
+        if sid and sid in prev_ids:
+            sid = ""
+        prev_ids.append(sid)
+
+    by_id: dict[str, PovSessionInfo] = {}
+    timing_by_id: dict[str, tuple[float | None, float, float, bool]] = {}
+    for sess in sessions:
+        if sess.session_id in by_id:
+            continue
+        by_id[sess.session_id] = sess
+        timing_by_id[sess.session_id] = compute_idle_timing(
+            sess,
+            now=now,
+            active_window_sec=active_window_sec,
+            idle_grace_sec=idle_grace_sec,
+        )
+
+    slots: list[PovSessionInfo | None] = [None] * count
+    placed: set[str] = set()
+
+    for idx, sid in enumerate(prev_ids):
+        if not sid or sid in placed:
+            continue
+        sess = by_id.get(sid)
+        if sess is None:
+            continue
+        _, _, _, eligible = timing_by_id[sid]
+        if eligible:
+            slots[idx] = sess
+            placed.add(sid)
+
+    incoming = [
+        s
+        for s in sessions
+        if s.session_id not in placed and timing_by_id[s.session_id][3]
+    ]
+    incoming.sort(
+        key=lambda s: (1 if s.active else 0, s.activity_mtime, s.session_id),
+        reverse=True,
+    )
+    for sess in incoming:
+        target_idx = next((i for i, item in enumerate(slots) if item is None), -1)
+        if target_idx < 0 and sess.active:
+            oldest_idx = -1
+            oldest_idle = -1.0
+            for i, occ in enumerate(slots):
+                if occ is not None and not occ.active:
+                    occ_elapsed = timing_by_id[occ.session_id][1]
+                    if occ_elapsed > oldest_idle:
+                        oldest_idle = occ_elapsed
+                        oldest_idx = i
+            target_idx = oldest_idx
+        if target_idx < 0:
+            continue
+        slots[target_idx] = sess
+        placed.add(sess.session_id)
+
+    return slots
+
+
+def load_cctv_slots(max_slots: int = CCTV_SLOT_COUNT) -> list[str]:
+    data = _safe_read_json(_cctv_slots_file())
+    raw = data.get("slots")
+    count = max(1, int(max_slots))
+    if not isinstance(raw, list):
+        return [""] * count
+    out: list[str] = []
+    for idx in range(count):
+        val = normalize_session_id(str(raw[idx] or "")) if idx < len(raw) else ""
+        if val and val in out:
+            val = ""
+        out.append(val)
+    return out
+
+
+def sync_cctv_slots(
+    sessions: list[PovSessionInfo],
+    now: float | None = None,
+    active_window_sec: float = ACTIVE_WINDOW_SEC,
+    idle_grace_sec: float = CCTV_IDLE_GRACE_SEC,
+    max_slots: int = CCTV_SLOT_COUNT,
+) -> list[PovSessionInfo | None]:
+    now = now if now is not None else time.time()
+    prev_ids = load_cctv_slots(max_slots=max_slots)
+    resolved = resolve_cctv_slots(
+        sessions,
+        current_slots=prev_ids,
+        now=now,
+        active_window_sec=active_window_sec,
+        idle_grace_sec=idle_grace_sec,
+        max_slots=max_slots,
+    )
+    next_ids = [s.session_id if s is not None else "" for s in resolved]
+    if next_ids != prev_ids:
+        try:
+            _atomic_write_json(
+                _cctv_slots_file(),
+                {"slots": next_ids, "updated_at": round(now, 3)},
+            )
+        except OSError:
+            pass
+    return resolved
+
+
+def _build_session_status_entry(
+    sess: PovSessionInfo,
+    cache_image: bool = False,
+    now: float | None = None,
+    cctv_slot: int | None = None,
+) -> dict[str, Any]:
     sid = sess.session_id
     pid = read_running_pid(sid)
     st = _safe_read_json(_state_file(sid))
     cfg = load_window_config(sid)
     cache_path = _image_file(sid)
     prev_id = str(st.get("image_id") or "")
+    idle_since, idle_elapsed, grace_rem, eligible = compute_idle_timing(sess, now=now)
     if cache_image or pid is not None:
         img_info, _ = _cache_extracted_image(sess.image, cache_path, prev_id)
     elif sess.image is not None:
@@ -1947,6 +2099,11 @@ def _build_session_status_entry(sess: PovSessionInfo, cache_image: bool = False)
         "detail": sess.detail,
         "active": sess.active,
         "activity_mtime": round(sess.activity_mtime, 3),
+        "idle_since": round(idle_since, 3) if idle_since else None,
+        "idle_elapsed_sec": round(idle_elapsed, 2),
+        "cctv_grace_remaining_sec": round(grace_rem, 2),
+        "cctv_visible": bool(eligible),
+        "cctv_slot": cctv_slot,
         "session_file": sess.session_file,
         "running": pid is not None,
         "pid": pid,
@@ -2245,6 +2402,7 @@ class AiPovHud:
         self._latest_snapshot: PovSnapshot | None = None
         self._latest_payload: dict[str, Any] = {}
         self._cached_sessions: list[PovSessionInfo] = []
+        self._cached_slotted: list[PovSessionInfo | None] = [None, None, None, None]
 
         self.outer = tk.Frame(
             self.root,
@@ -3047,8 +3205,8 @@ class AiPovHud:
                     self.image_lbl.config(image=self.photo_ref, text="")
                 except Exception:
                     pass
-        elif self.watch_mode == "multi" and self._cached_sessions:
-            self._update_multi_tiles(self._cached_sessions)
+        elif self.watch_mode == "multi" and (any(self._cached_slotted) or self._cached_sessions):
+            self._update_multi_tiles(self._cached_slotted)
         elif self._latest_snapshot is not None:
             self._update_pip_image(self._latest_snapshot, self._latest_payload)
         if self.history_open:
@@ -3746,20 +3904,28 @@ class AiPovHud:
         else:
             self.caption_lbl.config(text="캡처 소스: 스크린샷 대기 중")
 
-    def _update_multi_tiles(self, sessions: list[PovSessionInfo]) -> None:
+    def _update_multi_tiles(
+        self,
+        slotted: list[PovSessionInfo | None],
+        now: float | None = None,
+    ) -> None:
         from PIL import ImageTk
 
+        now = now if now is not None else time.time()
+        padded: list[PovSessionInfo | None] = list(slotted[:4]) + [None] * max(0, 4 - len(slotted))
         for idx in range(4):
             tile = self.multi_tiles[idx]
-            if idx < len(sessions):
-                sess = sessions[idx]
+            sess = padded[idx]
+            if sess is not None:
+                _, _, grace_rem, _ = compute_idle_timing(sess, now=now)
                 self.multi_session_ids[idx] = sess.session_id
+                src_tag = "AG" if sess.source == "Antigravity" else sess.source.upper()
                 tile["src_badge"].config(
-                    text="AG" if sess.source == "Antigravity" else sess.source.upper(),
+                    text=f"C{idx + 1} · {src_tag}",
                     fg="#d4884e",
                 )
                 tile["live_dot"].config(
-                    text="●" if sess.active else "○",
+                    text="●" if sess.active else f"○ {max(0, int(round(grace_rem)))}s",
                     fg="#6ee7b7" if sess.active else "#8c7d70",
                 )
                 tile["name_lbl"].config(text=sess.label[:24])
@@ -3775,12 +3941,14 @@ class AiPovHud:
                             self.multi_rendered_ids[idx] = sess.image.image_id
                 else:
                     self.multi_image_targets[idx] = None
+                    self.multi_photo_refs[idx] = None
                     tile["img_lbl"].config(image="", text="시각 입력 대기")
                     self.multi_rendered_ids[idx] = ""
             else:
                 self.multi_session_ids[idx] = ""
                 self.multi_image_targets[idx] = None
-                tile["src_badge"].config(text="EMPTY", fg="#7a6d62")
+                self.multi_photo_refs[idx] = None
+                tile["src_badge"].config(text=f"C{idx + 1} · EMPTY", fg="#7a6d62")
                 tile["live_dot"].config(text="○", fg="#7a6d62")
                 tile["name_lbl"].config(text="대기 슬롯")
                 tile["foot_lbl"].config(text="")
@@ -3788,8 +3956,11 @@ class AiPovHud:
                 self.multi_rendered_ids[idx] = ""
 
     def poll_once(self) -> None:
-        sessions = collect_pov_sessions(limit=8)
+        now = time.time()
+        sessions = collect_pov_sessions(now=now, limit=16)
+        slotted = sync_cctv_slots(sessions, now=now)
         self._cached_sessions = sessions
+        self._cached_slotted = slotted
         self._refresh_target_menu(sessions)
 
         effective_sid = ""
@@ -3798,22 +3969,24 @@ class AiPovHud:
             if not effective_sid and sessions:
                 effective_sid = sessions[0].session_id
                 self.target_session_id = effective_sid
-        snapshot = _snapshot_from_sessions(sessions, session_id=effective_sid)
+        snapshot = _snapshot_from_sessions(sessions, now=now, session_id=effective_sid)
         self._latest_snapshot = snapshot
 
         mode_prefix = {"single": "🔒 고정", "multi": "🎬 멀티", "auto": "🔄 자동"}.get(self.watch_mode, "🔄 자동")
         if self.watch_mode == "multi":
-            active_cnt = sum(1 for s in sessions[:4] if s.active)
-            self.source_lbl.config(text=f"MULTI ({len(sessions[:4])})")
+            slotted_items = [s for s in slotted if s is not None]
+            active_cnt = sum(1 for s in slotted_items if s.active)
+            conn_cnt = len(slotted_items)
+            self.source_lbl.config(text=f"MULTI ({conn_cnt})")
             self.live_lbl.config(
                 text=f"● {active_cnt} LIVE" if active_cnt else "○ IDLE",
                 fg="#6ee7b7" if active_cnt else "#bfaea0",
                 bg="#1f2922" if active_cnt else "#26211c",
             )
-            self.identity_lbl.config(text=f"🎬 멀티 라이브 · 활성 {active_cnt}개 / 전체 {len(sessions[:4])}개 세션 동시 표시")
+            self.identity_lbl.config(text=f"🎬 멀티 라이브 · 활성 {active_cnt}개 / 연결 {conn_cnt}개 슬롯 고정")
             self.compact_title_lbl.config(text=f"멀티 라이브 ({active_cnt} LIVE)")
             self.target_menu_btn.config(text="🎬 멀티 라이브 (2x2) ▾")
-            self._update_multi_tiles(sessions)
+            self._update_multi_tiles(slotted, now=now)
         else:
             src_upper = snapshot.source.upper()
             self.source_lbl.config(text=src_upper)
@@ -3830,7 +4003,7 @@ class AiPovHud:
             self.detail_lbl.config(text=snapshot.detail[:140])
             self.compact_title_lbl.config(text=f"[{src_upper}] {file_part[:16]} · {snapshot.title[:16]}")
 
-        any_active = snapshot.active or (self.watch_mode == "multi" and any(s.active for s in sessions[:4]))
+        any_active = snapshot.active or (self.watch_mode == "multi" and any(s.active for s in slotted if s is not None))
         should_show = (not self.hidden) and (
             self.pinned or (any_active and snapshot.activity_mtime > self.dismissed_mtime)
         )
@@ -4026,7 +4199,10 @@ def _snapshot_from_sessions(
 
 def cmd_status(session_id: str = "") -> dict[str, Any]:
     sid = normalize_session_id(session_id)
-    sessions_raw = collect_pov_sessions(limit=8)
+    now = time.time()
+    sessions_raw = collect_pov_sessions(now=now, limit=16)
+    slotted = sync_cctv_slots(sessions_raw, now=now)
+    slot_map = {s.session_id: idx for idx, s in enumerate(slotted) if s is not None}
     for sess in sessions_raw[:4]:
         if sess.image is not None:
             record_history_snapshot(
@@ -4041,14 +4217,32 @@ def cmd_status(session_id: str = "") -> dict[str, Any]:
     effective_sid = sid
     if not sid and cfg.get("watch_mode") == "single" and cfg.get("target_session_id"):
         effective_sid = normalize_session_id(str(cfg["target_session_id"]))
-    snapshot = _snapshot_from_sessions(sessions_raw, session_id=effective_sid)
+    snapshot = _snapshot_from_sessions(sessions_raw, now=now, session_id=effective_sid)
     state_path = _state_file(sid)
     prev_id = str(_safe_read_json(state_path).get("image_id") or "")
     payload, _ = persist_snapshot(snapshot, prev_id, session_id=sid)
-    sessions = [_build_session_status_entry(s, cache_image=(s.session_id == sid)) for s in sessions_raw]
+    sessions = [
+        _build_session_status_entry(
+            s,
+            cache_image=(s.session_id == sid),
+            now=now,
+            cctv_slot=slot_map.get(s.session_id),
+        )
+        for s in sessions_raw
+    ]
+    cctv_slots = [
+        (
+            _build_session_status_entry(s, cache_image=False, now=now, cctv_slot=idx)
+            if s is not None
+            else None
+        )
+        for idx, s in enumerate(slotted)
+    ]
     windows = list_running_windows()
     hist = list_history_entries(limit=48)
     payload["sessions"] = sessions
+    payload["cctv_slots"] = cctv_slots
+    payload["cctv_idle_grace_sec"] = CCTV_IDLE_GRACE_SEC
     payload["windows"] = windows
     payload["window_count"] = len(windows)
     payload["history_summary"] = {
