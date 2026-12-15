@@ -1,0 +1,37 @@
+{
+  "contractVersion": 1,
+  "note": "AI Hub component registry. Pointers only: component code stays in its canonical source (never copied/published here). Install = create launcher shims; remove = delete them.",
+  "components": [
+    {
+      "id": "bbs",
+      "name": "BBS (BigBrother System)",
+      "desc": "AI write-guard: file reservations, commit turns, git hooks, MCP gate",
+      "sourceRoot": { "env": "ATLAS_BBS_ROOT", "relative": "../OnlyChat" },
+      "requires": ["scripts/bbs-commit.cjs", "scripts/bigbrother-mcp-server.cjs", "scripts/install-bbs-git-hooks.cjs", "docs/BBS_OPERATING_POLICY.md"],
+      "runtime": "node",
+      "commands": {
+        "bbs-commit": "scripts/bbs-commit.cjs",
+        "bbs-mcp-server": "scripts/bigbrother-mcp-server.cjs",
+        "bbs-install-git-hooks": "scripts/install-bbs-git-hooks.cjs"
+      }
+    },
+    {
+      "id": "presentation-hub",
+      "name": "3D Presentation Studio",
+      "desc": "One-line memo to PDF + editable PPTX",
+      "sourceRoot": { "relative": "." },
+      "requires": ["Tools/presentation_hub.py"],
+      "runtime": "python",
+      "commands": { "presentation-hub": "Tools/presentation_hub.py" }
+    },
+    {
+      "id": "ai-pov-cam",
+      "name": "AI POV Cam",
+      "desc": "Live CCTV/PiP view of what Claude/Antigravity are doing",
+      "sourceRoot": { "relative": "." },
+      "requires": ["Tools/ai_pov_hud.py"],
+      "runtime": "pythonw",
+      "commands": { "ai-pov-cam": "Tools/ai_pov_hud.py" }
+    }
+  ]
+}
