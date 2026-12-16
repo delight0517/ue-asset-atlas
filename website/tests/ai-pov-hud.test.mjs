@@ -114,6 +114,9 @@ test("dev_server serves /__api/ai_pov_hud/status and /control with multi-session
     assert.equal(data.cctv_idle_grace_sec, 60);
     assert.ok(Array.isArray(data.windows));
     assert.equal(typeof data.window_count, "number");
+    assert.equal(typeof data.bg_status_banner, "string");
+    assert.equal(typeof data.bg_active_count, "number");
+    assert.ok(Array.isArray(data.bbs_active_tasks));
 
     const badCtrlResp = await fetch(`http://127.0.0.1:${port}/__api/ai_pov_hud/control`, {
       method: "POST",

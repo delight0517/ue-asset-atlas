@@ -35,6 +35,13 @@ from PIL import Image, ImageDraw, ImageOps
 
 CLAUDE_PROJECTS = Path.home() / ".claude" / "projects"
 ANTIGRAVITY_BRAIN = Path.home() / ".gemini" / "antigravity" / "brain"
+CODEX_SESSIONS = Path.home() / ".codex" / "sessions"
+BBS_REGISTRY_FILE = (
+    Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    / "OnlyChat"
+    / "bigbrother-machine"
+    / "machine-registry-v1.json"
+)
 PICTURES_SCREENSHOTS = Path.home() / "Pictures" / "Screenshots"
 
 STATE_DIR = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "UEAssetAtlas"
@@ -42,8 +49,12 @@ STATE_FILE = STATE_DIR / "ai_pov_hud_state.json"
 LATEST_IMAGE_FILE = STATE_DIR / "ai_pov_hud_latest.png"
 PID_FILE = STATE_DIR / "ai_pov_hud.pid"
 
-HUD_VERSION = "2026-12-16-v1"
+HUD_VERSION = "2026-12-16-v2"
 ACTIVE_WINDOW_SEC = 20.0
+TASK_LOG_ACTIVE_WINDOW_SEC = 25.0
+ENABLE_LIVE_PROCESS_SCAN = True
+_PROCESS_SCAN_CACHE: dict[str, Any] = {"ts": 0.0, "codex": {}}
+_BBS_CACHE: dict[str, Any] = {"path": "", "mtime": 0.0, "size": -1, "tasks": []}
 CCTV_IDLE_GRACE_SEC = 60.0
 CCTV_SLOT_COUNT = 4
 IMAGE_SWAP_COOLDOWN_SEC = 1.8
@@ -68,7 +79,7 @@ FULL_W = 364
 FULL_H = 398
 MULTI_W = 596
 MULTI_H = 548
-COMPACT_W = 364
+COMPACT_W = 460
 COMPACT_H = 48
 HISTORY_DRAWER_H = 96
 MIN_SINGLE_W = 280
@@ -121,6 +132,7 @@ class PovSnapshot:
     session_id: str = ""
     label: str = ""
     file_name: str = ""
+    project_name: str = ""
 
 
 @dataclass
@@ -135,6 +147,7 @@ class PovSessionInfo:
     session_file: str
     image: ExtractedImage | None = None
     file_name: str = ""
+    project_name: str = ""
 
 
 def normalize_session_id(session_id: str | None) -> str:
@@ -306,6 +319,8 @@ def _cleanup_duplicate_hud_processes(session_id: str = "", exclude_pid: int | No
             ["powershell", "-NoProfile", "-Command", ps_script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
         if res.returncode != 0 or not res.stdout.strip():
@@ -495,7 +510,7 @@ def compute_preset_position(
     if norm == "bottom-right":
         return max(18, screen_w - win_w - 18), max(20, screen_h - win_h - 56)
     if norm == "top-left":
-        return 18, 24
+        return 18, 44
     if norm == "top-right":
         return max(18, screen_w - win_w - 18), 24
     if norm == "cascade":
@@ -565,9 +580,9 @@ def compute_dynamic_viewport_sizes(
     """Compute (pip_w, pip_h, tile_w, tile_h) from the current outer HUD window dimensions."""
     extra_h = HISTORY_DRAWER_H if history_open else 0
     pip_w = max(200, int(win_w) - 24)
-    pip_h = max(112, int(win_h) - 207 - extra_h)
+    pip_h = max(100, int(win_h) - 228 - extra_h)
     tile_w = max(140, (int(win_w) - 68) // 2)
-    tile_h = max(84, (int(win_h) - 276 - extra_h) // 2)
+    tile_h = max(78, (int(win_h) - 296 - extra_h) // 2)
     return pip_w, pip_h, tile_w, tile_h
 
 
@@ -784,6 +799,63 @@ def find_recent_claude_jsonls(claude_projects: Path | None = None, limit: int = 
     return entries[:limit]
 
 
+def _infer_project_name(
+    path_or_cwd: str = "",
+    allowed_paths: list[str] | None = None,
+    fallback_topic: str = "",
+) -> str:
+    """Derive a concise human-readable project name from workspace path, allowed paths, or topic."""
+    generic_names = {"", "app dev", "desktop", "documents", "codex", "scratch-workspaces", "users", "delig", "scratch"}
+    root_name = ""
+    raw = str(path_or_cwd or "").strip()
+    if raw:
+        parts = [p for p in re.split(r"[/\\]+", raw.rstrip("/\\")) if p and not re.match(r"^[A-Za-z]:$", p)]
+        for part in reversed(parts):
+            if part.lower() not in generic_names:
+                root_name = part
+                break
+
+    sub_tag = ""
+    if allowed_paths:
+        for ap in allowed_paths:
+            ap_norm = str(ap or "").replace("\\", "/").strip("/")
+            m = re.match(r"^public/games/([^/]+)/", ap_norm, re.IGNORECASE)
+            if m:
+                sub_tag = m.group(1)
+                break
+            m2 = re.match(r"^(?:Tools|website|RustApp|src|lib)/([^/]+)", ap_norm, re.IGNORECASE)
+            if m2 and not sub_tag:
+                sub_tag = m2.group(1)
+
+    if root_name and sub_tag and sub_tag.lower() not in root_name.lower():
+        if root_name.lower().startswith("brainwire"):
+            return f"{sub_tag} ({root_name})"
+        return f"{root_name}/{sub_tag}"
+    if root_name:
+        return root_name
+    if sub_tag:
+        return sub_tag
+    return str(fallback_topic or "").strip()[:28]
+
+
+def _parse_iso_utc_ts(raw_ts: Any) -> float:
+    """Parse an ISO-8601 UTC timestamp into epoch seconds, or 0.0 on failure."""
+    s = str(raw_ts or "").strip()
+    if not s:
+        return 0.0
+    try:
+        from datetime import datetime, timezone
+
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return 0.0
+
+
 def _extract_claude_identity(jsonl_path: Path) -> tuple[str, str]:
     """Return human-readable (label, file_name) for a Claude .jsonl session."""
     head = _head_lines(jsonl_path, max_bytes=16384, max_lines=20)
@@ -960,6 +1032,102 @@ def _extract_antigravity_identity(d: Path, transcript: Path) -> tuple[str, str]:
     return label, file_name
 
 
+def _extract_antigravity_project(d: Path, transcript: Path, topic: str = "") -> str:
+    """Best-effort project name from Antigravity transcript head or task topic."""
+    if transcript.is_file():
+        for raw in _head_lines(transcript, max_bytes=32768, max_lines=20):
+            m = re.search(
+                r"(?:Desktop[/\\\\]+app dev|Documents[/\\\\]+Codex[/\\\\]+[^/\\\\\"'\s]+)[/\\\\]+([A-Za-z0-9._-]+)",
+                raw,
+                re.IGNORECASE,
+            )
+            if m:
+                cand = m.group(1).strip()
+                if cand:
+                    return cand
+    if topic:
+        clean = re.sub(r"^(?:conversation://\S+\s*|5561a097[^\s]*\s*)", "", topic).strip()
+        if clean:
+            return clean[:28]
+    return f"AG-{d.name[:8]}"
+
+
+def _inspect_antigravity_bg_tasks(
+    d: Path,
+    now: float | None = None,
+    active_window_sec: float = ACTIVE_WINDOW_SEC,
+) -> tuple[bool, float, str, str]:
+    """Detect running Antigravity background task-* logs or RUNNING transcript tasks."""
+    now = now if now is not None else time.time()
+    tasks_dir = d / ".system_generated" / "tasks"
+    newest_log_mtime = 0.0
+    newest_log_name = ""
+    newest_log_tail = ""
+    if tasks_dir.is_dir():
+        try:
+            with os.scandir(tasks_dir) as it:
+                for ent in it:
+                    if not ent.is_file() or not ent.name.endswith(".log"):
+                        continue
+                    try:
+                        st = ent.stat()
+                    except OSError:
+                        continue
+                    if st.st_mtime > newest_log_mtime:
+                        newest_log_mtime = st.st_mtime
+                        newest_log_name = ent.name
+        except OSError:
+            pass
+
+    transcript = d / ".system_generated" / "logs" / "transcript.jsonl"
+    running_task_id = ""
+    running_task_desc = ""
+    if transcript.is_file():
+        completed_ids: set[str] = set()
+        for raw in reversed(_tail_lines(transcript, max_bytes=131072)):
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            content = str(obj.get("content") or "")
+            if obj.get("type") == "SYSTEM_MESSAGE":
+                m_done = re.search(r'Task id\s+"[^"/]+/([^"]+)"\s+finished', content)
+                if m_done:
+                    completed_ids.add(m_done.group(1))
+            elif obj.get("type") == "GENERIC" and obj.get("status") == "RUNNING":
+                m_run = re.search(r"with task id:\s*[^/\s]+/(task-\d+)", content)
+                if m_run and m_run.group(1) not in completed_ids:
+                    running_task_id = m_run.group(1)
+                    m_desc = re.search(r"Task Description:\s*([^\r\n]+)", content)
+                    if m_desc:
+                        running_task_desc = m_desc.group(1).strip()[:96]
+                    break
+
+    bg_window = max(float(active_window_sec), TASK_LOG_ACTIVE_WINDOW_SEC)
+    log_recent = newest_log_mtime > 0 and (now - newest_log_mtime) <= bg_window
+    running_recent = bool(running_task_id) and (
+        newest_log_mtime <= 0 or (now - newest_log_mtime) <= 180.0
+    )
+    is_bg_active = log_recent or running_recent
+    if is_bg_active and newest_log_name:
+        log_path = tasks_dir / newest_log_name
+        tail = _tail_lines(log_path, max_bytes=4096)
+        for ln in reversed(tail):
+            clean_ln = " ".join(ln.split()).strip()
+            if clean_ln:
+                newest_log_tail = clean_ln[:96]
+                break
+
+    task_label = running_task_id or (Path(newest_log_name).stem if newest_log_name else "")
+    summary = newest_log_tail or running_task_desc or (f"{task_label} 백그라운드 실행 중" if task_label else "")
+    return is_bg_active, newest_log_mtime, task_label, summary
+
+
 def parse_antigravity_dir(d: Path) -> tuple[float, str, str, str, ExtractedImage | None]:
     """Inspect a single Antigravity brain directory for activity and images."""
     activity_mtime = 0.0
@@ -1078,6 +1246,17 @@ def find_recent_claude_sessions(
         sid = f"claude-{normalize_session_id(p.stem)}"
         title, detail, img = parse_claude_jsonl(p, mtime=mtime, tail_bytes=tail_bytes)
         label, file_name = _extract_claude_identity(p)
+        proj = ""
+        for raw in _head_lines(p, max_bytes=16384, max_lines=10):
+            try:
+                obj = json.loads(raw)
+            except Exception:
+                continue
+            if isinstance(obj, dict) and isinstance(obj.get("cwd"), str) and obj["cwd"].strip():
+                proj = _infer_project_name(obj["cwd"])
+                break
+        if not proj:
+            proj = _infer_project_name(p.parent.name, fallback_topic=label.replace("Claude · ", ""))
         sessions.append(
             PovSessionInfo(
                 session_id=sid,
@@ -1090,6 +1269,7 @@ def find_recent_claude_sessions(
                 session_file=str(p),
                 image=img,
                 file_name=file_name,
+                project_name=proj,
             )
         )
     return sessions
@@ -1120,14 +1300,24 @@ def find_recent_antigravity_sessions(
     sessions: list[PovSessionInfo] = []
     for d, dir_mtime in dirs[:limit]:
         tm, title, detail, sess_file, img = parse_antigravity_dir(d)
-        effective_mtime = tm if tm > 0 else (img.mtime if img else 0.0)
-        if effective_mtime <= 0 and not title and img is None:
+        bg_active, bg_mtime, bg_task_id, bg_summary = _inspect_antigravity_bg_tasks(
+            d, now=now, active_window_sec=active_window_sec
+        )
+        effective_mtime = max(tm, bg_mtime, img.mtime if img else 0.0)
+        if effective_mtime <= 0 and not title and img is None and not bg_active:
             continue
         if effective_mtime <= 0:
             effective_mtime = dir_mtime
         sid = f"ag-{normalize_session_id(d.name)}"
         transcript = d / ".system_generated" / "logs" / "transcript.jsonl"
         label, file_name = _extract_antigravity_identity(d, transcript)
+        topic_hint = label.replace("Antigravity · ", "").rsplit(" (", 1)[0]
+        proj = _extract_antigravity_project(d, transcript, topic=topic_hint)
+        if bg_active and bg_mtime >= tm:
+            title = f"⚙️ AG 백그라운드 · {bg_task_id or 'task'}"
+            if bg_summary:
+                detail = bg_summary
+        is_active = bg_active or ((now - effective_mtime) <= active_window_sec)
         sessions.append(
             PovSessionInfo(
                 session_id=sid,
@@ -1135,14 +1325,417 @@ def find_recent_antigravity_sessions(
                 label=label,
                 title=title or "🪐 Antigravity 작업 중...",
                 detail=detail or "에이전트 작업 진행 중...",
-                active=(now - effective_mtime) <= active_window_sec,
+                active=is_active,
                 activity_mtime=effective_mtime,
                 session_file=sess_file or str(d),
                 image=img,
                 file_name=file_name,
+                project_name=proj,
             )
         )
     return sessions
+
+
+def find_recent_codex_jsonls(codex_sessions: Path | None = None, limit: int = 10) -> list[tuple[Path, float]]:
+    """Discover the newest Codex rollout .jsonl logs across ~/.codex/sessions."""
+    codex_sessions = codex_sessions if codex_sessions is not None else CODEX_SESSIONS
+    if not codex_sessions or not codex_sessions.is_dir():
+        return []
+    entries: list[tuple[Path, float]] = []
+    stack: list[tuple[Path, int]] = [(codex_sessions, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        subdirs: list[tuple[Path, float]] = []
+        try:
+            with os.scandir(cur) as it:
+                for ent in it:
+                    if ent.is_file() and ent.name.endswith(".jsonl"):
+                        try:
+                            entries.append((Path(ent.path), ent.stat().st_mtime))
+                        except OSError:
+                            continue
+                    elif ent.is_dir() and depth < 3:
+                        try:
+                            subdirs.append((Path(ent.path), ent.stat().st_mtime))
+                        except OSError:
+                            continue
+        except OSError:
+            continue
+        if subdirs:
+            subdirs.sort(key=lambda x: x[1], reverse=True)
+            for sub, _ in reversed(subdirs[:12]):
+                stack.append((sub, depth + 1))
+    entries.sort(key=lambda item: item[1], reverse=True)
+    return entries[:limit]
+
+
+def parse_codex_jsonl(
+    jsonl_path: Path,
+    mtime: float | None = None,
+    tail_bytes: int = TAIL_BYTES,
+) -> tuple[str, str, str, str, str, ExtractedImage | None, bool]:
+    """Return (thread_id, cwd, project_name, title, detail, latest_image, completed) for a Codex log."""
+    if mtime is None:
+        try:
+            mtime = jsonl_path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+
+    thread_id = ""
+    cwd = ""
+    first_prompt = ""
+    for raw in _head_lines(jsonl_path, max_bytes=24576, max_lines=24):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        otype = obj.get("type")
+        pl = obj.get("payload")
+        if otype == "session_meta" and isinstance(pl, dict):
+            if not thread_id and isinstance(pl.get("id"), str):
+                thread_id = pl["id"].strip()
+            if not cwd and isinstance(pl.get("cwd"), str):
+                cwd = pl["cwd"].strip()
+        elif otype == "event_msg" and isinstance(pl, dict) and pl.get("type") == "user_message" and not first_prompt:
+            msg = " ".join(str(pl.get("message") or "").split()).strip()
+            if msg:
+                first_prompt = msg[:32]
+        if thread_id and cwd and first_prompt:
+            break
+
+    if not thread_id:
+        m_tid = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", jsonl_path.name, re.I)
+        if m_tid:
+            thread_id = m_tid.group(1)
+        else:
+            thread_id = jsonl_path.stem
+
+    title = ""
+    detail = ""
+    latest_image: ExtractedImage | None = None
+    completed = False
+    seen_event = False
+    for raw in reversed(_tail_lines(jsonl_path, max_bytes=tail_bytes)):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        otype = obj.get("type")
+        pl = obj.get("payload")
+        if latest_image is None:
+            paths = extract_image_paths_from_text(raw)
+            if paths:
+                latest_image = _image_from_path(paths[-1], "Codex", mtime)
+        if not isinstance(pl, dict):
+            continue
+        ptype = str(pl.get("type") or "")
+        if not seen_event and otype == "event_msg" and ptype in ("task_complete", "turn_aborted"):
+            completed = True
+            seen_event = True
+        elif not seen_event and (
+            otype == "response_item"
+            or (otype == "event_msg" and ptype in ("user_message", "agent_message", "item_completed"))
+        ):
+            seen_event = True
+
+        if not title:
+            if otype == "response_item" and ptype in ("custom_tool_call", "function_call"):
+                tname = str(pl.get("name") or "tool")
+                inp = str(pl.get("input") or pl.get("arguments") or "").strip().replace("\n", " ")
+                title = f"⚡ Codex · {tname}"
+                detail = inp[:96] or "도구 실행 중..."
+            elif otype == "event_msg" and ptype == "item_completed":
+                it = pl.get("item") if isinstance(pl.get("item"), dict) else {}
+                itype = str(it.get("type") or "")
+                ttool = str(it.get("tool") or itype or "작업")
+                title = f"⚡ Codex · {ttool}"
+                detail = first_prompt or "단계 처리 중..."
+            elif otype == "event_msg" and ptype == "agent_message":
+                txt = " ".join(str(pl.get("message") or "").split()).strip()
+                if txt:
+                    title = "🤖 Codex 응답 완료" if completed else "🤖 Codex 응답 중..."
+                    detail = txt[:110]
+            elif otype == "event_msg" and ptype == "task_complete":
+                title = "✅ Codex 작업 완료"
+                detail = first_prompt or jsonl_path.name
+            elif otype == "event_msg" and ptype == "turn_aborted":
+                title = "⏹️ Codex 중단됨"
+                detail = str(pl.get("reason") or "turn_aborted")[:96]
+        if title and latest_image is not None:
+            break
+
+    proj = _infer_project_name(cwd, fallback_topic=first_prompt or thread_id[:12])
+    if not title:
+        title = "🤖 Codex 작업 중..."
+        detail = first_prompt or jsonl_path.name
+    return thread_id, cwd, proj, title, detail, latest_image, completed
+
+
+def find_running_codex_processes(cache_ttl_sec: float = 2.5) -> dict[str, dict[str, Any]]:
+    """Return active CLI `codex exec resume <thread_id>` processes keyed by lowercase thread_id."""
+    if os.name != "nt" or not ENABLE_LIVE_PROCESS_SCAN:
+        return {}
+    now_mono = time.monotonic()
+    if (now_mono - float(_PROCESS_SCAN_CACHE.get("ts") or 0.0)) < cache_ttl_sec:
+        cached = _PROCESS_SCAN_CACHE.get("codex")
+        return dict(cached) if isinstance(cached, dict) else {}
+
+    ps_script = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+        "Get-CimInstance Win32_Process -Filter \"Name='codex.exe' OR Name='node.exe'\" "
+        "| Where-Object { $_.CommandLine -match 'codex' -and $_.CommandLine -match 'exec' } "
+        "| Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress"
+    )
+    found: dict[str, dict[str, Any]] = {}
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            raw = json.loads(res.stdout.strip())
+            rows = raw if isinstance(raw, list) else [raw]
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                pid = int(row.get("ProcessId") or 0)
+                cmd = str(row.get("CommandLine") or "")
+                m_uuid = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", cmd, re.I)
+                if m_uuid:
+                    tid = m_uuid.group(1).lower()
+                    found[tid] = {"pid": pid, "cmd": cmd}
+    except Exception:
+        pass
+
+    _PROCESS_SCAN_CACHE["ts"] = now_mono
+    _PROCESS_SCAN_CACHE["codex"] = dict(found)
+    return found
+
+
+def find_recent_codex_sessions(
+    codex_sessions: Path | None = None,
+    limit: int = 8,
+    now: float | None = None,
+    active_window_sec: float = ACTIVE_WINDOW_SEC,
+    include_processes: bool | None = None,
+) -> list[PovSessionInfo]:
+    codex_sessions = codex_sessions if codex_sessions is not None else CODEX_SESSIONS
+    now = now if now is not None else time.time()
+    use_proc = ENABLE_LIVE_PROCESS_SCAN if include_processes is None else bool(include_processes)
+    running_procs = find_running_codex_processes() if use_proc else {}
+
+    sessions: list[PovSessionInfo] = []
+    seen_tids: set[str] = set()
+    for p, mtime in find_recent_codex_jsonls(codex_sessions, limit=max(limit, 12)):
+        tid, cwd, proj, title, detail, img, completed = parse_codex_jsonl(p, mtime=mtime)
+        tid_low = tid.lower()
+        if tid_low in seen_tids:
+            continue
+        seen_tids.add(tid_low)
+        proc_info = running_procs.get(tid_low)
+        is_proc_alive = proc_info is not None
+        is_recent = (now - mtime) <= active_window_sec
+        is_active = is_proc_alive or (is_recent and not completed)
+        if is_proc_alive and completed:
+            title = "⚙️ Codex 백그라운드 실행 중"
+        sid = f"codex-{normalize_session_id(tid)}"
+        label = f"Codex · {proj}" if proj else f"Codex · {tid[:12]}"
+        sessions.append(
+            PovSessionInfo(
+                session_id=sid,
+                source="Codex",
+                label=label,
+                title=title,
+                detail=detail,
+                active=is_active,
+                activity_mtime=max(mtime, now) if is_proc_alive else mtime,
+                session_file=str(p),
+                image=img,
+                file_name=p.name,
+                project_name=proj or tid[:12],
+            )
+        )
+
+    for tid_low, proc_info in running_procs.items():
+        if tid_low in seen_tids:
+            continue
+        sid = f"codex-{normalize_session_id(tid_low)}"
+        sessions.append(
+            PovSessionInfo(
+                session_id=sid,
+                source="Codex",
+                label=f"Codex · {tid_low[:12]}",
+                title=f"⚙️ Codex exec 실행 중 (PID {proc_info.get('pid')})",
+                detail=str(proc_info.get("cmd") or "")[-110:],
+                active=True,
+                activity_mtime=now,
+                session_file="",
+                image=None,
+                file_name=f"{tid_low[:8]}.jsonl",
+                project_name=tid_low[:12],
+            )
+        )
+
+    sessions.sort(key=lambda s: (1 if s.active else 0, s.activity_mtime), reverse=True)
+    return sessions[:limit]
+
+
+def collect_bbs_active_tasks(
+    bbs_registry_file: Path | None = None,
+    now: float | None = None,
+) -> list[dict[str, Any]]:
+    """Read live (non-expired) active/queued tasks from the local BBS machine registry."""
+    reg_path = bbs_registry_file if bbs_registry_file is not None else BBS_REGISTRY_FILE
+    if not reg_path or not reg_path.is_file():
+        return []
+    now = now if now is not None else time.time()
+    try:
+        st = reg_path.stat()
+    except OSError:
+        return []
+
+    cache_key = str(reg_path)
+    if (
+        _BBS_CACHE.get("path") == cache_key
+        and _BBS_CACHE.get("mtime") == st.st_mtime
+        and _BBS_CACHE.get("size") == st.st_size
+    ):
+        raw_tasks = _BBS_CACHE.get("tasks") or []
+    else:
+        try:
+            data = json.loads(reg_path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        tasks_obj = data.get("tasks")
+        raw_tasks = list(tasks_obj.values()) if isinstance(tasks_obj, dict) else (tasks_obj if isinstance(tasks_obj, list) else [])
+        _BBS_CACHE["path"] = cache_key
+        _BBS_CACHE["mtime"] = st.st_mtime
+        _BBS_CACHE["size"] = st.st_size
+        _BBS_CACHE["tasks"] = raw_tasks
+
+    active_list: list[dict[str, Any]] = []
+    for t in raw_tasks:
+        if not isinstance(t, dict):
+            continue
+        status = str(t.get("status") or t.get("state") or "").lower()
+        if status not in ("active", "queued"):
+            continue
+        res = t.get("reservation") if isinstance(t.get("reservation"), dict) else {}
+        expires_at = str(res.get("expiresAt") or t.get("expiresAt") or "")
+        exp_ts = _parse_iso_utc_ts(expires_at)
+        if exp_ts > 0 and exp_ts <= now:
+            continue
+        owner = t.get("owner") if isinstance(t.get("owner"), dict) else {}
+        root = str(t.get("canonicalRoot") or "")
+        paths = [str(p) for p in (t.get("allowedPaths") or t.get("paths") or []) if p]
+        obj_txt = str(t.get("objective") or "").strip()
+        proj = _infer_project_name(root, allowed_paths=paths, fallback_topic=obj_txt)
+        upd_ts = _parse_iso_utc_ts(t.get("updatedAt")) or _parse_iso_utc_ts(res.get("heartbeatAt")) or now
+        active_list.append(
+            {
+                "task_id": str(t.get("taskId") or t.get("id") or ""),
+                "status": status,
+                "agent_id": str(owner.get("agentId") or "agent"),
+                "session_id": str(owner.get("sessionId") or ""),
+                "project_name": proj,
+                "canonical_root": root,
+                "objective": obj_txt[:140],
+                "paths": paths[:6],
+                "updated_at": round(upd_ts, 3),
+                "expires_at": expires_at,
+            }
+        )
+    active_list.sort(key=lambda x: (1 if x["status"] == "active" else 0, x["updated_at"]), reverse=True)
+    return active_list
+
+
+def build_background_summary(
+    sessions: list[PovSessionInfo],
+    bbs_tasks: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build concise '지금 ~~ 프로젝트 진행중' banner and active project breakdown."""
+    projects: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+
+    for s in sessions:
+        if not s.active:
+            continue
+        proj = (s.project_name or "").strip() or (s.label.split("·", 1)[-1].strip() if "·" in s.label else s.source)
+        proj = re.sub(r"\s*\([0-9a-f]{6,10}\)$", "", proj, flags=re.I).strip() or proj
+        k = f"{proj.lower()}::{s.source.lower()}"
+        if k in seen_keys:
+            continue
+        seen_keys.add(k)
+        projects.append(
+            {
+                "project": proj,
+                "source": s.source,
+                "label": s.label,
+                "title": s.title,
+                "detail": s.detail,
+                "session_id": s.session_id,
+                "kind": "session",
+            }
+        )
+
+    for bt in bbs_tasks or []:
+        if bt.get("status") != "active":
+            continue
+        proj = str(bt.get("project_name") or "").strip() or str(bt.get("task_id") or "BBS")
+        src = str(bt.get("agent_id") or "BBS").capitalize()
+        k = f"{proj.lower()}::{src.lower()}"
+        if k in seen_keys:
+            continue
+        seen_keys.add(k)
+        projects.append(
+            {
+                "project": proj,
+                "source": src,
+                "label": f"BBS · {proj}",
+                "title": bt.get("objective") or bt.get("task_id") or "BBS 작업 진행 중",
+                "detail": ", ".join(bt.get("paths") or [])[:96],
+                "session_id": str(bt.get("session_id") or bt.get("task_id") or ""),
+                "kind": "bbs",
+            }
+        )
+
+    unique_proj_names: list[str] = []
+    for p in projects:
+        name = p["project"]
+        if name not in unique_proj_names:
+            unique_proj_names.append(name)
+
+    if not unique_proj_names:
+        banner = "대기 중 · 진행 중인 프로젝트 없음"
+        detail = "Claude · Antigravity · Codex 작업이 시작되면 표시됩니다"
+    elif len(unique_proj_names) == 1:
+        banner = f"지금 {unique_proj_names[0]} 프로젝트 진행중"
+        srcs = ", ".join(dict.fromkeys(p["source"] for p in projects))
+        detail = f"{srcs} · 활성 {len(projects)}건"
+    else:
+        banner = f"지금 {unique_proj_names[0]} 외 {len(unique_proj_names) - 1}개 프로젝트 진행중"
+        detail = " · ".join(f"{p['project']}({p['source']})" for p in projects[:4])
+
+    return {
+        "bg_status_banner": banner,
+        "bg_status_detail": detail,
+        "bg_active_count": len(projects),
+        "bg_active_projects": projects,
+    }
 
 
 def collect_pov_sessions(
@@ -1151,16 +1744,84 @@ def collect_pov_sessions(
     now: float | None = None,
     active_window_sec: float = ACTIVE_WINDOW_SEC,
     limit: int = 10,
+    codex_sessions: Path | None = None,
+    bbs_registry_file: Path | None = None,
+    include_processes: bool | None = None,
 ) -> list[PovSessionInfo]:
-    """Discover recent Claude + Antigravity sessions, active sessions first."""
+    """Discover recent Claude, Antigravity, Codex, and active BBS sessions, active first."""
+    explicit_custom_roots = (claude_projects is not None) or (antigravity_brain is not None)
     claude_projects = claude_projects if claude_projects is not None else CLAUDE_PROJECTS
     antigravity_brain = antigravity_brain if antigravity_brain is not None else ANTIGRAVITY_BRAIN
+    if codex_sessions is None and not explicit_custom_roots:
+        codex_sessions = CODEX_SESSIONS
+    if bbs_registry_file is None and not explicit_custom_roots:
+        bbs_registry_file = BBS_REGISTRY_FILE
+    if include_processes is None:
+        include_processes = ENABLE_LIVE_PROCESS_SCAN and not explicit_custom_roots
+
     now = now if now is not None else time.time()
     combined = find_recent_claude_sessions(
         claude_projects, limit=limit, now=now, active_window_sec=active_window_sec
     ) + find_recent_antigravity_sessions(
         antigravity_brain, limit=limit, now=now, active_window_sec=active_window_sec
     )
+    if codex_sessions is not None or include_processes:
+        combined += find_recent_codex_sessions(
+            codex_sessions=codex_sessions,
+            limit=limit,
+            now=now,
+            active_window_sec=active_window_sec,
+            include_processes=include_processes,
+        )
+
+    bbs_tasks = collect_bbs_active_tasks(bbs_registry_file=bbs_registry_file, now=now) if bbs_registry_file is not None else []
+    if bbs_tasks:
+        known_sids = {s.session_id.lower() for s in combined}
+        for s in combined:
+            if not s.active:
+                continue
+            for bt in bbs_tasks:
+                if bt.get("status") != "active":
+                    continue
+                bsid = str(bt.get("session_id") or "")
+                if bsid and bsid.lower() in s.session_id.lower():
+                    if bt.get("project_name"):
+                        s.project_name = bt["project_name"]
+                    break
+        for bt in bbs_tasks:
+            if bt.get("status") != "active":
+                continue
+            bsid = normalize_session_id(bt.get("session_id") or bt.get("task_id") or "")
+            ag_match = f"ag-{bsid}".lower()
+            codex_match = f"codex-{bsid}".lower()
+            if ag_match in known_sids or codex_match in known_sids:
+                continue
+            # Also skip if an active session already shares the same project_name + agent_id
+            proj = str(bt.get("project_name") or bt.get("task_id") or "BBS")
+            agent_lbl = str(bt.get("agent_id") or "BBS").capitalize()
+            already_proj = any(
+                s.active and s.project_name and s.project_name.lower() == proj.lower() and s.source.lower() == agent_lbl.lower()
+                for s in combined
+            )
+            if already_proj:
+                continue
+            tid = str(bt.get("task_id") or bsid)
+            combined.append(
+                PovSessionInfo(
+                    session_id=f"bbs-{normalize_session_id(tid)}",
+                    source="BBS",
+                    label=f"BBS · {proj}",
+                    title=f"🔒 {bt.get('objective') or tid}"[:60],
+                    detail=", ".join(bt.get("paths") or [])[:110] or f"BBS active ({agent_lbl})",
+                    active=True,
+                    activity_mtime=float(bt.get("updated_at") or now),
+                    session_file=str(bbs_registry_file),
+                    image=None,
+                    file_name=tid[:24],
+                    project_name=proj,
+                )
+            )
+
     dedup: dict[str, PovSessionInfo] = {}
     for item in combined:
         prev = dedup.get(item.session_id)
@@ -1815,6 +2476,7 @@ def persist_snapshot(
     last_image_id: str = "",
     session_id: str = "",
     window_state: dict[str, Any] | None = None,
+    bg_summary: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str]:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     sid = normalize_session_id(session_id)
@@ -1888,12 +2550,14 @@ def persist_snapshot(
         "source": snapshot.source,
         "label": snapshot.label or snapshot.source,
         "file_name": snapshot.file_name or (Path(snapshot.session_file).name if snapshot.session_file else ""),
+        "project_name": snapshot.project_name,
         "title": snapshot.title,
         "detail": snapshot.detail,
         "activity_mtime": round(snapshot.activity_mtime, 3),
         "session_file": snapshot.session_file,
-        "watched_dirs": [str(CLAUDE_PROJECTS), str(ANTIGRAVITY_BRAIN), str(PICTURES_SCREENSHOTS)],
+        "watched_dirs": [str(CLAUDE_PROJECTS), str(ANTIGRAVITY_BRAIN), str(CODEX_SESSIONS), str(PICTURES_SCREENSHOTS)],
         "updated_at": round(time.time(), 3),
+        **(bg_summary or {}),
         **img_info,
     }
     try:
@@ -2102,6 +2766,7 @@ def _build_session_status_entry(
         "source": sess.source,
         "label": sess.label,
         "file_name": sess.file_name or (Path(sess.session_file).name if sess.session_file else ""),
+        "project_name": sess.project_name,
         "title": sess.title,
         "detail": sess.detail,
         "active": sess.active,
@@ -2556,15 +3221,29 @@ class AiPovHud:
         self.compact_title_lbl = tk.Label(
             self.top_row,
             text="",
-            fg="#bfaea0",
+            fg="#f5efe6",
             bg="#181512",
-            font=("Segoe UI", 8),
+            font=("Segoe UI", 8, "bold"),
             anchor="w",
             width=1,
         )
         self.compact_title_lbl.bind("<ButtonPress-1>", self._start_drag)
         self.compact_title_lbl.bind("<B1-Motion>", self._on_drag)
         self.compact_title_lbl.bind("<ButtonRelease-1>", self._end_drag)
+        self.compact_title_lbl.bind("<Double-Button-1>", lambda _e: self._toggle_minimize())
+
+        # Live background project status strip (shown in expanded mode)
+        self.bg_banner_lbl = tk.Label(
+            self.outer,
+            text="⏸️ 대기 중 · 진행 중인 프로젝트 없음",
+            fg="#f5efe6",
+            bg="#221b15",
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+            width=1,
+            padx=6,
+            pady=2,
+        )
 
         # Mode & Target bar (CCTV 2x2 / single lock / auto / 1h history + target menu)
         self.mode_row = tk.Frame(self.outer, bg="#181512")
@@ -3396,6 +4075,7 @@ class AiPovHud:
     def _apply_layout_mode(self, save_config: bool = True, animate: bool = True) -> None:
         self._update_mode_buttons()
         if self.minimized:
+            self.bg_banner_lbl.pack_forget()
             self.mode_row.pack_forget()
             self.identity_lbl.pack_forget()
             self.single_frame.pack_forget()
@@ -3410,7 +4090,8 @@ class AiPovHud:
             self.compact_title_lbl.pack_forget()
             if not self.source_lbl.winfo_manager():
                 self.source_lbl.pack(side="left")
-            self.mode_row.pack(fill="x", pady=(4, 3))
+            self.bg_banner_lbl.pack(fill="x", pady=(3, 0))
+            self.mode_row.pack(fill="x", pady=(3, 3))
             self.identity_lbl.pack(fill="x", pady=(0, 3))
             extra_h = HISTORY_DRAWER_H if self.history_open else 0
             base_w, base_h = self._get_mode_base_size()
@@ -4042,10 +4723,17 @@ class AiPovHud:
                         keep_existing = self._multi_tile_miss_polls[idx] <= IMAGE_LOSS_GRACE_POLLS
                     if not keep_existing:
                         self.multi_image_targets[idx] = None
-                        img_state = ("wait", "시각 입력 대기")
+                        if sess.active:
+                            proj_lbl = sess.project_name or sess.label
+                            wait_txt = f"⚙️ 진행중\n{proj_lbl[:22]}\n{sess.title[:28]}"
+                            wait_fg = "#e7c6a5"
+                        else:
+                            wait_txt = "시각 입력 대기"
+                            wait_fg = "#7a6d62"
+                        img_state = ("wait", wait_txt)
                         if self._multi_tile_img_states[idx] != img_state or self.multi_rendered_ids[idx] != "":
                             self.multi_photo_refs[idx] = None
-                            tile["img_lbl"].config(image="", text="시각 입력 대기")
+                            tile["img_lbl"].config(image="", text=wait_txt, fg=wait_fg)
                             self.multi_rendered_ids[idx] = ""
                             self._multi_tile_img_states[idx] = img_state
                             self._multi_tile_last_swap_at[idx] = 0.0
@@ -4108,6 +4796,8 @@ class AiPovHud:
         now = time.time()
         now_mono = time.monotonic()
         sessions = collect_pov_sessions(now=now, limit=16)
+        bbs_tasks = collect_bbs_active_tasks(now=now)
+        bg_summary = build_background_summary(sessions, bbs_tasks)
         slotted = sync_cctv_slots(sessions, now=now)
         self._cached_sessions = sessions
         self._cached_slotted = slotted
@@ -4123,16 +4813,36 @@ class AiPovHud:
         snapshot = self._stabilize_auto_snapshot(sessions, snapshot, now)
         self._latest_snapshot = snapshot
 
+        bg_banner = str(bg_summary.get("bg_status_banner") or "대기 중")
+        bg_detail = str(bg_summary.get("bg_status_detail") or "")
+        bg_cnt = int(bg_summary.get("bg_active_count") or 0)
+        if bg_cnt > 0:
+            self._cfg_widget(
+                "bg_banner_lbl",
+                self.bg_banner_lbl,
+                text=f"🔄 {bg_banner} · {bg_detail}",
+                fg="#f5efe6",
+                bg="#282018",
+            )
+        else:
+            self._cfg_widget(
+                "bg_banner_lbl",
+                self.bg_banner_lbl,
+                text=f"⏸️ {bg_banner}",
+                fg="#bfaea0",
+                bg="#1d1814",
+            )
+
         mode_prefix = {"single": "🔒 고정", "multi": "🎬 멀티", "auto": "🔄 자동"}.get(self.watch_mode, "🔄 자동")
         if self.watch_mode == "multi":
             slotted_items = [s for s in slotted if s is not None]
-            active_cnt = sum(1 for s in slotted_items if s.active)
+            active_cnt = max(bg_cnt, sum(1 for s in slotted_items if s.active))
             conn_cnt = len(slotted_items)
             self._cfg_widget("source_lbl", self.source_lbl, text=f"MULTI ({conn_cnt})")
             self._cfg_widget(
                 "live_lbl",
                 self.live_lbl,
-                text=f"● {active_cnt} LIVE" if active_cnt else "○ IDLE",
+                text=f"● {active_cnt} 진행중" if active_cnt else "○ 대기",
                 fg="#6ee7b7" if active_cnt else "#bfaea0",
                 bg="#1f2922" if active_cnt else "#26211c",
             )
@@ -4141,7 +4851,12 @@ class AiPovHud:
                 self.identity_lbl,
                 text=f"🎬 멀티 라이브 · 활성 {active_cnt}개 / 연결 {conn_cnt}개 슬롯 고정",
             )
-            self._cfg_widget("compact_title_lbl", self.compact_title_lbl, text=f"멀티 라이브 ({active_cnt} LIVE)")
+            self._cfg_widget(
+                "compact_title_lbl",
+                self.compact_title_lbl,
+                text=bg_banner if bg_cnt > 0 else f"멀티 라이브 ({conn_cnt} 슬롯 대기)",
+                fg="#f5efe6" if bg_cnt > 0 else "#bfaea0",
+            )
             self._cfg_widget("target_menu_btn", self.target_menu_btn, text="🎬 멀티 라이브 (2x2) ▾")
             self._update_multi_tiles(slotted, now=now)
         else:
@@ -4158,9 +4873,19 @@ class AiPovHud:
             self._cfg_widget("target_menu_btn", self.target_menu_btn, text=f"🎯 {id_label[:22]} ▾")
             self._cfg_widget("title_lbl", self.title_lbl, text=snapshot.title[:54])
             self._cfg_widget("detail_lbl", self.detail_lbl, text=snapshot.detail[:140])
-            self._cfg_widget("compact_title_lbl", self.compact_title_lbl, text=f"[{src_upper}] {file_part[:16]} · {snapshot.title[:16]}")
+            compact_txt = (
+                bg_banner
+                if bg_cnt > 0
+                else f"[{src_upper}] {snapshot.project_name or file_part[:16]} · {snapshot.title[:16]}"
+            )
+            self._cfg_widget(
+                "compact_title_lbl",
+                self.compact_title_lbl,
+                text=compact_txt,
+                fg="#f5efe6" if bg_cnt > 0 else "#bfaea0",
+            )
 
-        any_active = snapshot.active or (self.watch_mode == "multi" and any(s.active for s in slotted if s is not None))
+        any_active = snapshot.active or bg_cnt > 0 or (self.watch_mode == "multi" and any(s.active for s in slotted if s is not None))
         if any_active and snapshot.activity_mtime > self.dismissed_mtime:
             self._auto_hide_deadline = now_mono + AUTO_HIDE_GRACE_SEC
         should_show = (not self.hidden) and (
@@ -4180,6 +4905,7 @@ class AiPovHud:
             self.last_image_id,
             session_id=self.session_id,
             window_state=self._window_state_dict(),
+            bg_summary=bg_summary,
         )
         self._latest_payload = payload
         for sess in sessions[:4]:
@@ -4250,6 +4976,7 @@ def _snapshot_from_sessions(
                     session_id=norm_sid,
                     label=sess.label,
                     file_name=sess.file_name,
+                    project_name=sess.project_name,
                 )
         return PovSnapshot(
             active=False,
@@ -4262,43 +4989,39 @@ def _snapshot_from_sessions(
             session_id=norm_sid,
             label=norm_sid,
             file_name=norm_sid,
+            project_name="",
         )
 
-    claude_sess = [s for s in sessions_raw if s.source == "Claude"]
-    ag_sess = [s for s in sessions_raw if s.source == "Antigravity"]
-    top_claude = claude_sess[0] if claude_sess else None
-    top_ag = ag_sess[0] if ag_sess else None
+    active_sess = [s for s in sessions_raw if s.active]
+    top_active = max(active_sess, key=lambda s: s.activity_mtime) if active_sess else None
+    top_any = max(sessions_raw, key=lambda s: s.activity_mtime) if sessions_raw else None
     capture_image = scan_recent_screenshots(screenshots_dir, now=now)
-
-    claude_active = bool(top_claude and top_claude.active)
-    ag_active = bool(top_ag and top_ag.active)
     capture_active = capture_image is not None and (now - capture_image.mtime) <= active_window_sec
 
-    claude_img = next((s.image for s in claude_sess if s.image is not None), None)
-    ag_img = next((s.image for s in ag_sess if s.image is not None), None)
+    img_candidates = [s.image for s in sessions_raw if s.image is not None]
+    if capture_image is not None:
+        img_candidates.append(capture_image)
 
     chosen_sid = ""
     chosen_label = ""
     chosen_file_name = ""
+    chosen_proj = ""
 
-    if claude_active and top_claude and (not ag_active or not top_ag or top_claude.activity_mtime >= top_ag.activity_mtime):
+    if top_active is not None:
         source, title, detail, act_mtime, session_file = (
-            "Claude",
-            top_claude.title,
-            top_claude.detail,
-            top_claude.activity_mtime,
-            top_claude.session_file,
+            top_active.source,
+            top_active.title,
+            top_active.detail,
+            top_active.activity_mtime,
+            top_active.session_file,
         )
-        chosen_sid, chosen_label, chosen_file_name = top_claude.session_id, top_claude.label, top_claude.file_name
-    elif ag_active and top_ag:
-        source, title, detail, act_mtime, session_file = (
-            "Antigravity",
-            top_ag.title,
-            top_ag.detail,
-            top_ag.activity_mtime,
-            top_ag.session_file,
+        chosen_sid, chosen_label, chosen_file_name, chosen_proj = (
+            top_active.session_id,
+            top_active.label,
+            top_active.file_name,
+            top_active.project_name,
         )
-        chosen_sid, chosen_label, chosen_file_name = top_ag.session_id, top_ag.label, top_ag.file_name
+        chosen_image = top_active.image
     elif capture_active and capture_image is not None:
         source, title, detail, act_mtime, session_file = (
             "Capture",
@@ -4309,48 +5032,39 @@ def _snapshot_from_sessions(
         )
         chosen_label = "Capture · 스크린샷"
         chosen_file_name = capture_image.file_path.name if capture_image.file_path else "capture.png"
-    elif top_claude and (not top_ag or top_claude.activity_mtime >= top_ag.activity_mtime):
+        chosen_image = capture_image
+    elif top_any is not None:
         source, title, detail, act_mtime, session_file = (
-            "Claude",
-            top_claude.title or "🤖 Claude 대기 중",
-            top_claude.detail or "새 작업을 기다리는 중...",
-            top_claude.activity_mtime,
-            top_claude.session_file,
+            top_any.source,
+            top_any.title or f"🤖 {top_any.source} 대기 중",
+            top_any.detail or "새 작업을 기다리는 중...",
+            top_any.activity_mtime,
+            top_any.session_file,
         )
-        chosen_sid, chosen_label, chosen_file_name = top_claude.session_id, top_claude.label, top_claude.file_name
-    elif top_ag:
-        source, title, detail, act_mtime, session_file = (
-            "Antigravity",
-            top_ag.title or "🪐 Antigravity 대기 중",
-            top_ag.detail or "새 작업을 기다리는 중...",
-            top_ag.activity_mtime,
-            top_ag.session_file,
+        chosen_sid, chosen_label, chosen_file_name, chosen_proj = (
+            top_any.session_id,
+            top_any.label,
+            top_any.file_name,
+            top_any.project_name,
         )
-        chosen_sid, chosen_label, chosen_file_name = top_ag.session_id, top_ag.label, top_ag.file_name
+        chosen_image = top_any.image
     else:
         source, title, detail, act_mtime, session_file = (
             "Idle",
             "🎥 AI POV Cam 대기 중",
-            "Claude 또는 Antigravity가 작업을 시작하면 자동으로 표시됩니다.",
+            "Claude · Antigravity · Codex 작업이 시작되면 자동으로 표시됩니다.",
             0.0,
             "",
         )
         chosen_label = "대기 중"
         chosen_file_name = ""
+        chosen_image = None
 
-    candidates = [img for img in (claude_img, ag_img, capture_image) if img is not None]
-    chosen_image: ExtractedImage | None = None
-    if source == "Claude" and claude_img is not None:
-        chosen_image = claude_img
-    elif source == "Antigravity" and ag_img is not None:
-        chosen_image = ag_img
-    elif source == "Capture" and capture_image is not None:
-        chosen_image = capture_image
-    if chosen_image is None and candidates:
-        chosen_image = max(candidates, key=lambda im: im.mtime)
+    if chosen_image is None and img_candidates:
+        chosen_image = max(img_candidates, key=lambda im: im.mtime)
 
     return PovSnapshot(
-        active=(claude_active or ag_active or capture_active),
+        active=(top_active is not None or capture_active),
         source=source,
         title=title,
         detail=detail,
@@ -4360,6 +5074,7 @@ def _snapshot_from_sessions(
         session_id=chosen_sid,
         label=chosen_label,
         file_name=chosen_file_name,
+        project_name=chosen_proj,
     )
 
 
@@ -4367,6 +5082,8 @@ def cmd_status(session_id: str = "") -> dict[str, Any]:
     sid = normalize_session_id(session_id)
     now = time.time()
     sessions_raw = collect_pov_sessions(now=now, limit=16)
+    bbs_tasks = collect_bbs_active_tasks(now=now)
+    bg_summary = build_background_summary(sessions_raw, bbs_tasks)
     slotted = sync_cctv_slots(sessions_raw, now=now)
     slot_map = {s.session_id: idx for idx, s in enumerate(slotted) if s is not None}
     for sess in sessions_raw[:4]:
@@ -4399,8 +5116,9 @@ def cmd_status(session_id: str = "") -> dict[str, Any]:
         payload["ok"] = True
         payload["running"] = True
         payload["pid"] = running_pid
+        payload.update(bg_summary)
     else:
-        payload, _ = persist_snapshot(snapshot, prev_id, session_id=sid)
+        payload, _ = persist_snapshot(snapshot, prev_id, session_id=sid, bg_summary=bg_summary)
     sessions = [
         _build_session_status_entry(
             s,
@@ -4423,6 +5141,8 @@ def cmd_status(session_id: str = "") -> dict[str, Any]:
     payload["sessions"] = sessions
     payload["cctv_slots"] = cctv_slots
     payload["cctv_idle_grace_sec"] = CCTV_IDLE_GRACE_SEC
+    payload["bbs_active_tasks"] = bbs_tasks
+    payload.update(bg_summary)
     payload["windows"] = windows
     payload["window_count"] = len(windows)
     payload["history_summary"] = {

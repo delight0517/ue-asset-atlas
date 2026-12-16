@@ -670,7 +670,11 @@ boot().catch(error => {
             }
             if (waitEl) {
               setHidden(waitEl, false);
-              setText(waitEl, "👁️ 시각 입력 대기 중");
+              const activeWaitText =
+                sess.active && (sess.project_name || sess.title)
+                  ? `⚙️ ${sess.project_name || lbl} 진행중`
+                  : "👁️ 시각 입력 대기 중";
+              setText(waitEl, activeWaitText);
             }
           }
         }
@@ -893,7 +897,7 @@ boot().catch(error => {
       if (!Array.isArray(sessions) || sessions.length === 0) {
         if (lastSessionsKey !== "empty" || !sessionsListEl.querySelector(".hub-pov-empty")) {
           lastSessionsKey = "empty";
-          sessionsListEl.innerHTML = `<small class="hub-pov-empty">감지된 Claude/Antigravity 세션이 아직 없습니다.</small>`;
+          sessionsListEl.innerHTML = `<small class="hub-pov-empty">감지된 Claude/Antigravity/Codex/BBS 세션이 아직 없습니다.</small>`;
         }
         return;
       }
@@ -1058,11 +1062,23 @@ boot().catch(error => {
         }
       } else if (showCctvWall) {
         const slottedActive = cctvSlots.filter(Boolean);
-        const liveCount = slottedActive.filter((s) => s.active).length;
+        const liveCount = Math.max(Number(data.bg_active_count || 0), slottedActive.filter((s) => s.active).length);
+        const bgBanner = String(data.bg_status_banner || "").trim();
+        const bgDetail = String(data.bg_status_detail || "").trim();
         setText(viewportLabel, "CCTV 2x2 LIVE");
         setText(sourceBadge, `MULTI · ${liveCount} LIVE`);
-        setText(titleEl, `🎬 CCTV 2x2 멀티뷰 · 활성 ${liveCount}개 / 연결 ${slottedActive.length}개`);
-        setText(detailEl, "4개 카메라 타일 슬롯 고정 · IDLE 종료 60초 후 마지막 화면 자동 제거 (히스토리 유지)");
+        setText(
+          titleEl,
+          bgBanner && liveCount > 0
+            ? `🎬 ${bgBanner} (활성 ${liveCount}개)`
+            : `🎬 CCTV 2x2 멀티뷰 · 활성 ${liveCount}개 / 연결 ${slottedActive.length}개`
+        );
+        setText(
+          detailEl,
+          bgDetail && liveCount > 0
+            ? `${bgDetail} · 4개 카메라 슬롯 고정 (IDLE 60s 후 자동 해제)`
+            : "4개 카메라 타일 슬롯 고정 · IDLE 종료 60초 후 마지막 화면 자동 제거 (히스토리 유지)"
+        );
         setText(captionEl, "🎬 CCTV 멀티뷰 슬롯 고정 · 각 타일 클릭 시 단일 고정 전환");
         renderCctvGrid(cctvSlots, { fromPoll: true });
         switchViewportPane("multi");

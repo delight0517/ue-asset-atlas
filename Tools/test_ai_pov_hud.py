@@ -22,7 +22,15 @@ def _make_png_bytes(color=(212, 136, 78), size=(64, 36)) -> bytes:
 
 
 @contextmanager
-def _patched_paths(tmp_dir: Path, claude_dir: Path | None = None, ag_dir: Path | None = None, shots_dir: Path | None = None):
+def _patched_paths(
+    tmp_dir: Path,
+    claude_dir: Path | None = None,
+    ag_dir: Path | None = None,
+    shots_dir: Path | None = None,
+    codex_dir: Path | None = None,
+    bbs_file: Path | None = None,
+    enable_proc_scan: bool = False,
+):
     orig = (
         ai_pov_hud.STATE_DIR,
         ai_pov_hud.PID_FILE,
@@ -30,12 +38,20 @@ def _patched_paths(tmp_dir: Path, claude_dir: Path | None = None, ag_dir: Path |
         ai_pov_hud.LATEST_IMAGE_FILE,
         ai_pov_hud.CLAUDE_PROJECTS,
         ai_pov_hud.ANTIGRAVITY_BRAIN,
+        ai_pov_hud.CODEX_SESSIONS,
+        ai_pov_hud.BBS_REGISTRY_FILE,
         ai_pov_hud.PICTURES_SCREENSHOTS,
+        ai_pov_hud.ENABLE_LIVE_PROCESS_SCAN,
     )
     ai_pov_hud.STATE_DIR = tmp_dir
     ai_pov_hud.PID_FILE = tmp_dir / "test.pid"
     ai_pov_hud.STATE_FILE = tmp_dir / "state.json"
     ai_pov_hud.LATEST_IMAGE_FILE = tmp_dir / "latest.png"
+    ai_pov_hud.CODEX_SESSIONS = codex_dir if codex_dir is not None else (tmp_dir / "_empty_codex")
+    ai_pov_hud.BBS_REGISTRY_FILE = bbs_file if bbs_file is not None else (tmp_dir / "_missing_bbs.json")
+    ai_pov_hud.ENABLE_LIVE_PROCESS_SCAN = enable_proc_scan
+    ai_pov_hud._BBS_CACHE.update({"path": "", "mtime": 0.0, "size": -1, "tasks": []})
+    ai_pov_hud._PROCESS_SCAN_CACHE.update({"ts": 0.0, "codex": {}})
     if claude_dir is not None:
         ai_pov_hud.CLAUDE_PROJECTS = claude_dir
     if ag_dir is not None:
@@ -52,8 +68,13 @@ def _patched_paths(tmp_dir: Path, claude_dir: Path | None = None, ag_dir: Path |
             ai_pov_hud.LATEST_IMAGE_FILE,
             ai_pov_hud.CLAUDE_PROJECTS,
             ai_pov_hud.ANTIGRAVITY_BRAIN,
+            ai_pov_hud.CODEX_SESSIONS,
+            ai_pov_hud.BBS_REGISTRY_FILE,
             ai_pov_hud.PICTURES_SCREENSHOTS,
+            ai_pov_hud.ENABLE_LIVE_PROCESS_SCAN,
         ) = orig
+        ai_pov_hud._BBS_CACHE.update({"path": "", "mtime": 0.0, "size": -1, "tasks": []})
+        ai_pov_hud._PROCESS_SCAN_CACHE.update({"ts": 0.0, "codex": {}})
 
 
 class AiPovHudTests(unittest.TestCase):
@@ -981,6 +1002,152 @@ class AiPovHudTests(unittest.TestCase):
                     hud._auto_challenger_since -= ai_pov_hud.AUTO_SESSION_SWITCH_DEBOUNCE_SEC + 0.5
                     res3 = hud._stabilize_auto_snapshot([s_b, s_a], snap_b, now)
                     self.assertEqual(res3.session_id, "claude-beta")
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
+    def test_codex_ag_background_bbs_detection_and_top_left_banner(self) -> None:
+        from datetime import datetime, timezone, timedelta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            codex_day = root / "codex" / "2026" / "12" / "16"
+            codex_day.mkdir(parents=True)
+            ag_root = root / "brain"
+            ag_conv = ag_root / "bgconv-4b2890de"
+            (ag_conv / ".system_generated" / "logs").mkdir(parents=True)
+            (ag_conv / ".system_generated" / "tasks").mkdir(parents=True)
+
+            codex_log = codex_day / "rollout-2026-12-16-01a27d41-ef68-7f41-ab9a-f42cb3f39310.jsonl"
+            codex_log.write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "type": "session_meta",
+                                "payload": {
+                                    "id": "01a27d41-ef68-7f41-ab9a-f42cb3f39310",
+                                    "cwd": "C:\\Users\\delig\\Documents\\Codex\\2026-12-16\\brainwire-lava-free-flight",
+                                },
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "response_item",
+                                "payload": {
+                                    "type": "custom_tool_call",
+                                    "name": "exec",
+                                    "input": "node --test server/tests/lava_sim.test.js",
+                                },
+                            }
+                        ),
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            transcript = ag_conv / ".system_generated" / "logs" / "transcript.jsonl"
+            transcript.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "USER_INPUT", "content": "[Goal] C:\\Users\\delig\\Desktop\\app dev\\ue-asset-atlas HUD 작업"}),
+                        json.dumps(
+                            {
+                                "type": "GENERIC",
+                                "status": "RUNNING",
+                                "content": "Tool is running as a background task with task id: bgconv-4b2890de/task-202\nTask Description: codex exec resume",
+                            }
+                        ),
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            task_log = ag_conv / ".system_generated" / "tasks" / "task-202.log"
+            task_log.write_text("Running lava air combat Phase 2\n", encoding="utf-8")
+
+            now = time.time()
+            os.utime(codex_log, (now - 3, now - 3))
+            os.utime(transcript, (now - 120, now - 120))
+            os.utime(task_log, (now - 2, now - 2))
+
+            future_iso = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+            past_iso = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+            bbs_reg = root / "machine-registry-v1.json"
+            bbs_reg.write_text(
+                json.dumps(
+                    {
+                        "tasks": {
+                            "t-live": {
+                                "taskId": "bb-live-plaza",
+                                "status": "active",
+                                "canonicalRoot": "C:\\Users\\delig\\Desktop\\app dev\\brainwire-wt-3d",
+                                "allowedPaths": ["public/games/plaza/world.js"],
+                                "objective": "Plaza library entrance",
+                                "owner": {"agentId": "codex", "sessionId": "auto-codex-plaza"},
+                                "reservation": {"expiresAt": future_iso},
+                                "updatedAt": datetime.now(timezone.utc).isoformat(),
+                            },
+                            "t-expired": {
+                                "taskId": "bb-expired-old",
+                                "status": "active",
+                                "canonicalRoot": "C:\\Users\\delig\\Desktop\\app dev\\OldApp",
+                                "allowedPaths": ["old.js"],
+                                "objective": "Expired task",
+                                "owner": {"agentId": "antigravity", "sessionId": "old-sess"},
+                                "reservation": {"expiresAt": past_iso},
+                            },
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with _patched_paths(
+                root / "state",
+                root / "claude",
+                ag_root,
+                root / "shots",
+                codex_dir=root / "codex",
+                bbs_file=bbs_reg,
+                enable_proc_scan=False,
+            ):
+                sessions = ai_pov_hud.collect_pov_sessions(now=now, limit=10)
+                by_id = {s.session_id: s for s in sessions}
+                self.assertIn("codex-01a27d41-ef68-7f41-ab9a-f42cb3f39310", by_id)
+                self.assertTrue(by_id["codex-01a27d41-ef68-7f41-ab9a-f42cb3f39310"].active)
+                self.assertEqual(by_id["codex-01a27d41-ef68-7f41-ab9a-f42cb3f39310"].project_name, "brainwire-lava-free-flight")
+
+                # Old transcript mtime (120s) + fresh task-202.log (2s) MUST count as active
+                self.assertIn("ag-bgconv-4b2890de", by_id)
+                self.assertTrue(by_id["ag-bgconv-4b2890de"].active)
+                self.assertIn("task-202", by_id["ag-bgconv-4b2890de"].title)
+
+                # Live BBS task detected; expired BBS task excluded
+                bbs_live = ai_pov_hud.collect_bbs_active_tasks(now=now)
+                self.assertEqual([t["task_id"] for t in bbs_live], ["bb-live-plaza"])
+
+                st = ai_pov_hud.cmd_status()
+                self.assertIn("지금", st["bg_status_banner"])
+                self.assertIn("프로젝트 진행중", st["bg_status_banner"])
+                self.assertGreaterEqual(st["bg_active_count"], 2)
+
+                hud = ai_pov_hud.AiPovHud(
+                    pinned=True,
+                    minimized=True,
+                    preset="top-left",
+                    watch_mode="multi",
+                    enable_tray=False,
+                    enable_mutex=False,
+                )
+                try:
+                    hud.poll_once()
+                    hud.root.update_idletasks()
+                    self.assertEqual((hud.pos_x, hud.pos_y), (18, 44))
+                    self.assertIn("지금", hud.compact_title_lbl.cget("text"))
+                    self.assertIn("프로젝트 진행중", hud.compact_title_lbl.cget("text"))
+                    self.assertIn("지금", hud.bg_banner_lbl.cget("text"))
+                    self.assertIn("●", hud.live_lbl.cget("text"))
+                    self.assertIn("진행중", hud.live_lbl.cget("text"))
                 finally:
                     hud._cleanup_pid()
                     hud.root.destroy()
