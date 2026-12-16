@@ -42,10 +42,14 @@ STATE_FILE = STATE_DIR / "ai_pov_hud_state.json"
 LATEST_IMAGE_FILE = STATE_DIR / "ai_pov_hud_latest.png"
 PID_FILE = STATE_DIR / "ai_pov_hud.pid"
 
-HUD_VERSION = "2026-12-15-v1"
+HUD_VERSION = "2026-12-16-v1"
 ACTIVE_WINDOW_SEC = 20.0
 CCTV_IDLE_GRACE_SEC = 60.0
 CCTV_SLOT_COUNT = 4
+IMAGE_SWAP_COOLDOWN_SEC = 1.8
+IMAGE_LOSS_GRACE_POLLS = 4
+AUTO_SESSION_SWITCH_DEBOUNCE_SEC = 3.0
+AUTO_HIDE_GRACE_SEC = 5.0
 RECENT_CAPTURE_SEC = 600.0
 HISTORY_WINDOW_SEC = 3600.0
 HISTORY_RETENTION_SEC = 3 * 24 * 3600.0
@@ -686,6 +690,8 @@ def _image_from_path(path: Path, source_label: str, fallback_mtime: float = 0.0)
         return None
     try:
         st = path.stat()
+        if st.st_size < 64:
+            return None
         mtime = max(st.st_mtime, fallback_mtime)
     except OSError:
         return None
@@ -970,7 +976,7 @@ def parse_antigravity_dir(d: Path) -> tuple[float, str, str, str, ExtractedImage
             tm = 0.0
         activity_mtime = tm
         session_file = str(transcript)
-        lines = _tail_lines(transcript, max_bytes=131072)
+        lines = _tail_lines(transcript, max_bytes=TAIL_BYTES)
         for raw in reversed(lines):
             raw = raw.strip()
             if not raw:
@@ -1063,7 +1069,7 @@ def find_recent_claude_sessions(
     limit: int = 8,
     now: float | None = None,
     active_window_sec: float = ACTIVE_WINDOW_SEC,
-    tail_bytes: int = 131072,
+    tail_bytes: int = TAIL_BYTES,
 ) -> list[PovSessionInfo]:
     claude_projects = claude_projects if claude_projects is not None else CLAUDE_PROJECTS
     now = now if now is not None else time.time()
@@ -1815,8 +1821,9 @@ def persist_snapshot(
     cache_path = _image_file(sid)
     state_path = _state_file(sid)
 
+    prev_image_id = last_image_id
     img_info, last_image_id = _cache_extracted_image(snapshot.image, cache_path, last_image_id)
-    if snapshot.image is not None:
+    if snapshot.image is not None and (snapshot.image.image_id != prev_image_id or not _history_index_file().is_file()):
         record_history_snapshot(
             snapshot.image,
             source=snapshot.source,
@@ -2377,7 +2384,18 @@ class AiPovHud:
         self.multi_photo_refs: list[Any] = [None, None, None, None]
         self.multi_rendered_ids: list[str] = ["", "", "", ""]
         self._multi_tile_img_states: list[tuple[Any, ...]] = [(), (), (), ()]
+        self._multi_tile_slot_sids: list[str] = ["", "", "", ""]
+        self._multi_tile_miss_polls: list[int] = [0, 0, 0, 0]
+        self._multi_tile_last_swap_at: list[float] = [0.0, 0.0, 0.0, 0.0]
         self._pip_img_state: tuple[Any, ...] = ()
+        self._pip_session_id: str = ""
+        self._pip_miss_polls: int = 0
+        self._pip_last_swap_at: float = 0.0
+        self._auto_active_sid: str = ""
+        self._auto_challenger_sid: str = ""
+        self._auto_challenger_since: float = 0.0
+        self._auto_hide_deadline: float = 0.0
+        self._recorded_history_ids: set[str] = set()
         self._widget_cfg_cache: dict[str, tuple[tuple[str, Any], ...]] = {}
         self._target_menu_sig: Any = None
         self._history_drawer_sig: Any = None
@@ -2735,6 +2753,8 @@ class AiPovHud:
                 fg="#bfaea0",
                 bg="#120f0c",
                 font=("Segoe UI", 7, "bold"),
+                anchor="w",
+                width=6,
                 padx=3,
             )
             live_dot.pack(side="left")
@@ -3008,24 +3028,32 @@ class AiPovHud:
     def _show_window(self, immediate: bool = False) -> None:
         if self._closing:
             return
-        self._cancel_fade()
-        self.visible = True
         try:
             is_withdrawn = str(self.root.state()) == "withdrawn"
         except Exception:
             is_withdrawn = True
+        if (
+            not is_withdrawn
+            and self.visible
+            and not immediate
+            and self._target_alpha >= HUD_ALPHA_MAX - 0.015
+            and (self._fade_after_id is not None or self._current_alpha >= HUD_ALPHA_MAX - 0.015)
+        ):
+            return
+        self._cancel_fade()
+        self.visible = True
         if is_withdrawn:
             if not immediate:
                 self._set_alpha_raw(0.0)
             self.root.deiconify()
             self.root.attributes("-topmost", True)
             self.root.lift()
-        else:
-            self.root.attributes("-topmost", True)
         if immediate:
             self._set_alpha_raw(HUD_ALPHA_MAX)
-        else:
+        elif self._current_alpha < HUD_ALPHA_MAX - 0.015:
             self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_IN_DURATION_MS)
+        else:
+            self._set_alpha_raw(HUD_ALPHA_MAX)
 
     def _hide_window(self, on_complete: Any = None, immediate: bool = False) -> None:
         self._cancel_fade()
@@ -3190,11 +3218,12 @@ class AiPovHud:
         )
         size_changed = (pip_w, pip_h, tile_w, tile_h) != (self._pip_w, self._pip_h, self._tile_w, self._tile_h)
         self._pip_w, self._pip_h, self._tile_w, self._tile_h = pip_w, pip_h, tile_w, tile_h
-        self.pip_box.config(width=pip_w + 2, height=pip_h + 2)
-        self.detail_lbl.config(wraplength=max(200, pip_w))
-        for tile in self.multi_tiles:
-            if "img_box" in tile:
-                tile["img_box"].config(width=tile_w, height=tile_h)
+        if size_changed:
+            self.pip_box.config(width=pip_w + 2, height=pip_h + 2)
+            self.detail_lbl.config(wraplength=max(200, pip_w))
+            for tile in self.multi_tiles:
+                if "img_box" in tile:
+                    tile["img_box"].config(width=tile_w, height=tile_h)
         if rerender_images or size_changed:
             if rerender_images:
                 self._rerender_active_media()
@@ -3365,11 +3394,6 @@ class AiPovHud:
         )
 
     def _apply_layout_mode(self, save_config: bool = True, animate: bool = True) -> None:
-        should_pulse = animate and self.visible and not self.hidden and not self._closing
-        if should_pulse:
-            self._cancel_fade()
-            self._set_alpha_raw(min(self._current_alpha, 0.28) if self._current_alpha > 0.35 else 0.28)
-
         self._update_mode_buttons()
         if self.minimized:
             self.mode_row.pack_forget()
@@ -3409,12 +3433,6 @@ class AiPovHud:
         self._sync_dynamic_viewport_sizes(rerender_images=not self.minimized)
         self._update_resize_grips_state()
         self.root.geometry(f"{self.width}x{self.height}+{self.pos_x}+{self.pos_y}")
-        if should_pulse:
-            try:
-                self.root.update_idletasks()
-            except Exception:
-                pass
-            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
         if save_config:
             save_window_config(
                 self.session_id,
@@ -3515,20 +3533,12 @@ class AiPovHud:
             self.pin_btn.config(fg="#d4884e", bg="#2b231d")
         self.last_rendered_id = ""
         self._pip_img_state = ()
+        self._pip_last_swap_at = 0.0
         self.multi_rendered_ids = ["", "", "", ""]
+        self._multi_tile_last_swap_at = [0.0, 0.0, 0.0, 0.0]
         self._target_menu_sig = None
-        should_pulse = self.visible and not self.hidden and not self._closing
-        if should_pulse:
-            self._cancel_fade()
-            self._set_alpha_raw(min(self._current_alpha, 0.28) if self._current_alpha > 0.35 else 0.28)
         self._apply_layout_mode(save_config=True, animate=False)
         self.poll_once()
-        if should_pulse:
-            try:
-                self.root.update_idletasks()
-            except Exception:
-                pass
-            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
 
     def _lock_current_or_single(self) -> None:
         cur_sid = self.target_session_id or (self._latest_snapshot.session_id if self._latest_snapshot else "")
@@ -3594,21 +3604,11 @@ class AiPovHud:
             self.history_page = 0
             self._history_drawer_sig = None
             self._refresh_history_state(force=True)
-        should_pulse = self.visible and not self.hidden and not self._closing
-        if should_pulse:
-            self._cancel_fade()
-            self._set_alpha_raw(min(self._current_alpha, 0.28) if self._current_alpha > 0.35 else 0.28)
         self._apply_layout_mode(save_config=False, animate=False)
         if self.history_open:
             self._render_history_drawer()
         else:
             self.poll_once()
-        if should_pulse:
-            try:
-                self.root.update_idletasks()
-            except Exception:
-                pass
-            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
 
     def _shift_history_page(self, delta: int) -> None:
         max_page = max(0, (len(self._history_items) - 1) // 5)
@@ -3625,18 +3625,8 @@ class AiPovHud:
         self.multi_rendered_ids = ["", "", "", ""]
         self._history_drawer_sig = None
         self.history_live_btn.pack_forget()
-        should_pulse = self.visible and not self.hidden and not self._closing
-        if should_pulse:
-            self._cancel_fade()
-            self._set_alpha_raw(min(self._current_alpha, 0.28) if self._current_alpha > 0.35 else 0.28)
         self._apply_layout_mode(save_config=False, animate=False)
         self.poll_once()
-        if should_pulse:
-            try:
-                self.root.update_idletasks()
-            except Exception:
-                pass
-            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
 
     def _select_history_slot(self, slot_idx: int) -> None:
         if not (0 <= slot_idx < len(self._history_slot_ids)):
@@ -3653,10 +3643,6 @@ class AiPovHud:
         self._pip_img_state = ()
         self._history_drawer_sig = None
         self.current_image_target = img_path
-        should_pulse = self.visible and not self.hidden and not self._closing
-        if should_pulse:
-            self._cancel_fade()
-            self._set_alpha_raw(min(self._current_alpha, 0.3) if self._current_alpha > 0.35 else 0.3)
         self._apply_layout_mode(save_config=False, animate=False)
         try:
             from PIL import ImageTk
@@ -3667,8 +3653,6 @@ class AiPovHud:
             self.photo_ref = ImageTk.PhotoImage(framed)
             self.image_lbl.config(image=self.photo_ref, text="")
         except Exception:
-            if should_pulse:
-                self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
             return
         self.caption_lbl.config(
             text=f"🕒 히스토리 [{entry.get('time_label', '')}] · {entry.get('relative_label', '')} · 클릭해 열기"
@@ -3677,12 +3661,6 @@ class AiPovHud:
         self.detail_lbl.config(text=f"저장 해상도 {entry.get('thumb_dimensions', '')} (원본 {entry.get('orig_dimensions', '')}) · 72시간 경과 시 자동 삭제")
         self.history_live_btn.pack(side="right")
         self._render_history_drawer()
-        if should_pulse:
-            try:
-                self.root.update_idletasks()
-            except Exception:
-                pass
-            self._animate_alpha(HUD_ALPHA_MAX, duration_ms=FADE_TRANSITION_MS)
 
     def _refresh_history_state(self, force: bool = False) -> None:
         now_ts = time.time()
@@ -3936,26 +3914,53 @@ class AiPovHud:
         img_target = snapshot.image.file_path if (snapshot.image and snapshot.image.file_path) else None
         self.current_image_target = img_target or (cache_file if cache_file.is_file() else None)
 
+        snap_sid = snapshot.session_id or snapshot.source
+        session_changed = snap_sid != self._pip_session_id
+        if session_changed:
+            self._pip_session_id = snap_sid
+            self._pip_miss_polls = 0
+            self._pip_last_swap_at = 0.0
+
         render_key = payload.get("image_id") or ("cached" if cache_file.is_file() else "")
         pip_state = (render_key, self._pip_w, self._pip_h)
-        if render_key and (render_key != self.last_rendered_id or pip_state != self._pip_img_state):
-            pil_src: Image.Image | None = None
-            if snapshot.image is not None:
-                pil_src = load_pil_image(snapshot.image)
-            elif cache_file.is_file():
-                try:
-                    pil_src = Image.open(cache_file)
-                    pil_src.load()
-                except Exception:
-                    pil_src = None
-            if pil_src is not None:
-                from PIL import ImageTk
+        already_showing = bool(self.last_rendered_id and self.photo_ref is not None)
+        size_changed = bool(self._pip_img_state and self._pip_img_state[1:] != (self._pip_w, self._pip_h))
 
-                framed = render_pip_frame(pil_src, self._pip_w, self._pip_h)
-                self.photo_ref = ImageTk.PhotoImage(framed)
-                self.image_lbl.config(image=self.photo_ref, text="")
-                self.last_rendered_id = render_key
-                self._pip_img_state = pip_state
+        if snapshot.image is None and not payload.get("image_available"):
+            if already_showing and not session_changed:
+                self._pip_miss_polls += 1
+                if self._pip_miss_polls <= IMAGE_LOSS_GRACE_POLLS:
+                    return
+        else:
+            self._pip_miss_polls = 0
+
+        if render_key and (render_key != self.last_rendered_id or pip_state != self._pip_img_state):
+            now_mono = time.monotonic()
+            within_cooldown = (
+                already_showing
+                and not session_changed
+                and not size_changed
+                and (now_mono - self._pip_last_swap_at) < IMAGE_SWAP_COOLDOWN_SEC
+            )
+            if not within_cooldown:
+                pil_src: Image.Image | None = None
+                if snapshot.image is not None:
+                    pil_src = load_pil_image(snapshot.image)
+                elif cache_file.is_file():
+                    try:
+                        pil_src = Image.open(cache_file)
+                        pil_src.load()
+                    except Exception:
+                        pil_src = None
+                if pil_src is not None:
+                    from PIL import ImageTk
+
+                    framed = render_pip_frame(pil_src, self._pip_w, self._pip_h)
+                    self.photo_ref = ImageTk.PhotoImage(framed)
+                    self.image_lbl.config(image=self.photo_ref, text="")
+                    self.last_rendered_id = render_key
+                    self._pip_img_state = pip_state
+                    self._pip_last_swap_at = now_mono
 
         if payload.get("image_label"):
             dim = payload.get("image_dimensions")
@@ -3975,11 +3980,17 @@ class AiPovHud:
         from PIL import ImageTk
 
         now = now if now is not None else time.time()
+        now_mono = time.monotonic()
         padded: list[PovSessionInfo | None] = list(slotted[:4]) + [None] * max(0, 4 - len(slotted))
         for idx in range(4):
             tile = self.multi_tiles[idx]
             sess = padded[idx]
             if sess is not None:
+                slot_changed = self._multi_tile_slot_sids[idx] != sess.session_id
+                if slot_changed:
+                    self._multi_tile_slot_sids[idx] = sess.session_id
+                    self._multi_tile_miss_polls[idx] = 0
+                    self._multi_tile_last_swap_at[idx] = 0.0
                 _, _, grace_rem, _ = compute_idle_timing(sess, now=now)
                 self.multi_session_ids[idx] = sess.session_id
                 src_tag = "AG" if sess.source == "Antigravity" else sess.source.upper()
@@ -3998,25 +4009,50 @@ class AiPovHud:
                 self._cfg_widget(f"mt_{idx}_name", tile["name_lbl"], text=sess.label[:24])
                 self._cfg_widget(f"mt_{idx}_foot", tile["foot_lbl"], text=sess.title[:36])
                 if sess.image is not None:
+                    self._multi_tile_miss_polls[idx] = 0
                     self.multi_image_targets[idx] = sess.image.file_path
                     img_state = ("img", sess.image.image_id, self._tile_w, self._tile_h)
+                    already_showing = bool(self.multi_rendered_ids[idx] and self.multi_photo_refs[idx] is not None)
+                    size_changed = bool(
+                        self._multi_tile_img_states[idx]
+                        and self._multi_tile_img_states[idx][0] == "img"
+                        and self._multi_tile_img_states[idx][2:] != (self._tile_w, self._tile_h)
+                    )
                     if sess.image.image_id != self.multi_rendered_ids[idx] or img_state != self._multi_tile_img_states[idx]:
-                        pil_src = load_pil_image(sess.image)
-                        if pil_src is not None:
-                            framed = render_pip_frame(pil_src, self._tile_w, self._tile_h)
-                            self.multi_photo_refs[idx] = ImageTk.PhotoImage(framed)
-                            tile["img_lbl"].config(image=self.multi_photo_refs[idx], text="")
-                            self.multi_rendered_ids[idx] = sess.image.image_id
-                            self._multi_tile_img_states[idx] = img_state
+                        within_cooldown = (
+                            already_showing
+                            and not slot_changed
+                            and not size_changed
+                            and (now_mono - self._multi_tile_last_swap_at[idx]) < IMAGE_SWAP_COOLDOWN_SEC
+                        )
+                        if not within_cooldown:
+                            pil_src = load_pil_image(sess.image)
+                            if pil_src is not None:
+                                framed = render_pip_frame(pil_src, self._tile_w, self._tile_h)
+                                self.multi_photo_refs[idx] = ImageTk.PhotoImage(framed)
+                                tile["img_lbl"].config(image=self.multi_photo_refs[idx], text="")
+                                self.multi_rendered_ids[idx] = sess.image.image_id
+                                self._multi_tile_img_states[idx] = img_state
+                                self._multi_tile_last_swap_at[idx] = now_mono
                 else:
-                    self.multi_image_targets[idx] = None
-                    img_state = ("wait", "시각 입력 대기")
-                    if self._multi_tile_img_states[idx] != img_state or self.multi_rendered_ids[idx] != "":
-                        self.multi_photo_refs[idx] = None
-                        tile["img_lbl"].config(image="", text="시각 입력 대기")
-                        self.multi_rendered_ids[idx] = ""
-                        self._multi_tile_img_states[idx] = img_state
+                    already_showing = bool(self.multi_rendered_ids[idx] and self.multi_photo_refs[idx] is not None)
+                    keep_existing = False
+                    if already_showing and not slot_changed:
+                        self._multi_tile_miss_polls[idx] += 1
+                        keep_existing = self._multi_tile_miss_polls[idx] <= IMAGE_LOSS_GRACE_POLLS
+                    if not keep_existing:
+                        self.multi_image_targets[idx] = None
+                        img_state = ("wait", "시각 입력 대기")
+                        if self._multi_tile_img_states[idx] != img_state or self.multi_rendered_ids[idx] != "":
+                            self.multi_photo_refs[idx] = None
+                            tile["img_lbl"].config(image="", text="시각 입력 대기")
+                            self.multi_rendered_ids[idx] = ""
+                            self._multi_tile_img_states[idx] = img_state
+                            self._multi_tile_last_swap_at[idx] = 0.0
             else:
+                self._multi_tile_slot_sids[idx] = ""
+                self._multi_tile_miss_polls[idx] = 0
+                self._multi_tile_last_swap_at[idx] = 0.0
                 self.multi_session_ids[idx] = ""
                 self.multi_image_targets[idx] = None
                 self._cfg_widget(f"mt_{idx}_src", tile["src_badge"], text=f"C{idx + 1} · EMPTY", fg="#7a6d62")
@@ -4030,8 +4066,47 @@ class AiPovHud:
                     self.multi_rendered_ids[idx] = ""
                     self._multi_tile_img_states[idx] = img_state
 
+    def _stabilize_auto_snapshot(
+        self,
+        sessions: list[PovSessionInfo],
+        snapshot: PovSnapshot,
+        now: float,
+    ) -> PovSnapshot:
+        """Prevent 1s auto-mode ping-ponging between concurrent active AI sessions."""
+        if self.watch_mode != "auto" or self.target_session_id or self.session_id:
+            return snapshot
+        now_mono = time.monotonic()
+        cur_sid = self._auto_active_sid
+        if not cur_sid:
+            if snapshot.active and snapshot.session_id:
+                self._auto_active_sid = snapshot.session_id
+            return snapshot
+        cur_sess = next((s for s in sessions if s.session_id == cur_sid), None)
+        if cur_sess is None or not cur_sess.active:
+            self._auto_active_sid = snapshot.session_id if (snapshot.active and snapshot.session_id) else ""
+            self._auto_challenger_sid = ""
+            self._auto_challenger_since = 0.0
+            return snapshot
+        if snapshot.session_id == cur_sid or not snapshot.active:
+            self._auto_challenger_sid = ""
+            self._auto_challenger_since = 0.0
+            if snapshot.session_id != cur_sid:
+                return _snapshot_from_sessions(sessions, now=now, session_id=cur_sid)
+            return snapshot
+        challenger = snapshot.session_id
+        if challenger != self._auto_challenger_sid:
+            self._auto_challenger_sid = challenger
+            self._auto_challenger_since = now_mono
+        if (now_mono - self._auto_challenger_since) < AUTO_SESSION_SWITCH_DEBOUNCE_SEC:
+            return _snapshot_from_sessions(sessions, now=now, session_id=cur_sid)
+        self._auto_active_sid = challenger
+        self._auto_challenger_sid = ""
+        self._auto_challenger_since = 0.0
+        return snapshot
+
     def poll_once(self) -> None:
         now = time.time()
+        now_mono = time.monotonic()
         sessions = collect_pov_sessions(now=now, limit=16)
         slotted = sync_cctv_slots(sessions, now=now)
         self._cached_sessions = sessions
@@ -4045,6 +4120,7 @@ class AiPovHud:
                 effective_sid = sessions[0].session_id
                 self.target_session_id = effective_sid
         snapshot = _snapshot_from_sessions(sessions, now=now, session_id=effective_sid)
+        snapshot = self._stabilize_auto_snapshot(sessions, snapshot, now)
         self._latest_snapshot = snapshot
 
         mode_prefix = {"single": "🔒 고정", "multi": "🎬 멀티", "auto": "🔄 자동"}.get(self.watch_mode, "🔄 자동")
@@ -4085,8 +4161,12 @@ class AiPovHud:
             self._cfg_widget("compact_title_lbl", self.compact_title_lbl, text=f"[{src_upper}] {file_part[:16]} · {snapshot.title[:16]}")
 
         any_active = snapshot.active or (self.watch_mode == "multi" and any(s.active for s in slotted if s is not None))
+        if any_active and snapshot.activity_mtime > self.dismissed_mtime:
+            self._auto_hide_deadline = now_mono + AUTO_HIDE_GRACE_SEC
         should_show = (not self.hidden) and (
-            self.pinned or (any_active and snapshot.activity_mtime > self.dismissed_mtime)
+            self.pinned
+            or (any_active and snapshot.activity_mtime > self.dismissed_mtime)
+            or (self.visible and now_mono < self._auto_hide_deadline and snapshot.activity_mtime > self.dismissed_mtime)
         )
         if should_show:
             if not self.visible:
@@ -4103,8 +4183,8 @@ class AiPovHud:
         )
         self._latest_payload = payload
         for sess in sessions[:4]:
-            if sess.image is not None:
-                record_history_snapshot(
+            if sess.image is not None and sess.image.image_id not in self._recorded_history_ids:
+                rec = record_history_snapshot(
                     sess.image,
                     source=sess.source,
                     session_id=sess.session_id,
@@ -4112,6 +4192,10 @@ class AiPovHud:
                     file_name=sess.file_name,
                     title=sess.title,
                 )
+                if rec is not None:
+                    self._recorded_history_ids.add(sess.image.image_id)
+                    if len(self._recorded_history_ids) > 512:
+                        self._recorded_history_ids.clear()
         self._refresh_history_state()
         if self.history_open:
             self._render_history_drawer()
@@ -4301,8 +4385,22 @@ def cmd_status(session_id: str = "") -> dict[str, Any]:
         effective_sid = normalize_session_id(str(cfg["target_session_id"]))
     snapshot = _snapshot_from_sessions(sessions_raw, now=now, session_id=effective_sid)
     state_path = _state_file(sid)
-    prev_id = str(_safe_read_json(state_path).get("image_id") or "")
-    payload, _ = persist_snapshot(snapshot, prev_id, session_id=sid)
+    prev_state = _safe_read_json(state_path)
+    prev_id = str(prev_state.get("image_id") or "")
+    running_pid = read_running_pid(sid)
+    live_hud_fresh = (
+        running_pid is not None
+        and int(prev_state.get("pid") or 0) == running_pid
+        and prev_state.get("hud_version") == HUD_VERSION
+        and (now - float(prev_state.get("updated_at") or 0.0)) < 5.0
+    )
+    if live_hud_fresh:
+        payload = dict(prev_state)
+        payload["ok"] = True
+        payload["running"] = True
+        payload["pid"] = running_pid
+    else:
+        payload, _ = persist_snapshot(snapshot, prev_id, session_id=sid)
     sessions = [
         _build_session_status_entry(
             s,

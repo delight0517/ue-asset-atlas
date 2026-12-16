@@ -240,7 +240,7 @@ class AiPovHudTests(unittest.TestCase):
     def test_hud_window_initializes_without_tk_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with _patched_paths(Path(tmp)):
-                hud = ai_pov_hud.AiPovHud(pinned=False, enable_tray=False)
+                hud = ai_pov_hud.AiPovHud(pinned=False, enable_tray=False, enable_mutex=False)
                 try:
                     hud.root.update_idletasks()
                     self.assertEqual(hud.width, 364)
@@ -343,6 +343,7 @@ class AiPovHudTests(unittest.TestCase):
                     watch_mode="single",
                     target_session_id="claude-c_session_one",
                     enable_tray=False,
+                    enable_mutex=False,
                 )
                 try:
                     hud.root.update_idletasks()
@@ -516,7 +517,7 @@ class AiPovHudTests(unittest.TestCase):
                 )
                 ai_pov_hud.record_history_snapshot(img, source="Antigravity", session_id="ag-drawer")
 
-                hud = ai_pov_hud.AiPovHud(pinned=True, enable_tray=False)
+                hud = ai_pov_hud.AiPovHud(pinned=True, enable_tray=False, enable_mutex=False)
                 try:
                     hud.root.update_idletasks()
                     self.assertEqual(hud.height, ai_pov_hud.FULL_H)
@@ -536,7 +537,7 @@ class AiPovHudTests(unittest.TestCase):
     def test_hud_smooth_fade_in_out_and_mid_fade_cancel(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with _patched_paths(Path(tmp)):
-                hud = ai_pov_hud.AiPovHud(pinned=True, enable_tray=False)
+                hud = ai_pov_hud.AiPovHud(pinned=True, enable_tray=False, enable_mutex=False)
                 try:
                     # Starts at alpha 0.0 and smoothly fades in to 1.0
                     self.assertEqual(hud._target_alpha, ai_pov_hud.HUD_ALPHA_MAX)
@@ -746,7 +747,7 @@ class AiPovHudTests(unittest.TestCase):
                 self.assertTrue(any(it.get("session_id") == "ag-pinconv-1111" for it in hist["items"]))
 
                 # Verify HUD multi tiles render both images during grace, then cleanly clear slot 0 after 60s
-                hud = ai_pov_hud.AiPovHud(pinned=True, watch_mode="multi", enable_tray=False)
+                hud = ai_pov_hud.AiPovHud(pinned=True, watch_mode="multi", enable_tray=False, enable_mutex=False)
                 try:
                     hud._update_multi_tiles(slotted2, now=t0 + 25)
                     hud.root.update_idletasks()
@@ -803,7 +804,7 @@ class AiPovHudTests(unittest.TestCase):
             os.utime(img_path, (t_now - 2, t_now - 2))
 
             with _patched_paths(root / "state", root / "claude", root / "brain", root / "shots"):
-                hud = ai_pov_hud.AiPovHud(pinned=True, watch_mode="multi", enable_tray=False)
+                hud = ai_pov_hud.AiPovHud(pinned=True, watch_mode="multi", enable_tray=False, enable_mutex=False)
                 try:
                     hud.root.update()
                     # First poll populates tiles, header, and menu
@@ -842,6 +843,144 @@ class AiPovHudTests(unittest.TestCase):
                         hud.poll_once()
                         hud.poll_once()
                         self.assertEqual(h_thumb.call_count, 0)
+                finally:
+                    hud._cleanup_pid()
+                    hud.root.destroy()
+
+    def test_transient_image_loss_rapid_scan_cooldown_and_auto_hysteresis(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img1_path = root / "scan1.png"
+            img2_path = root / "scan2.png"
+            img1_path.write_bytes(_make_png_bytes((212, 136, 78), (160, 90)))
+            img2_path.write_bytes(_make_png_bytes((90, 170, 220), (160, 90)))
+            now = time.time()
+
+            img1 = ai_pov_hud.ExtractedImage(
+                source="Antigravity",
+                origin_kind="file",
+                image_id="file:scan1:1",
+                label="AG · scan1.png",
+                mtime=now,
+                file_path=img1_path,
+            )
+            img2 = ai_pov_hud.ExtractedImage(
+                source="Antigravity",
+                origin_kind="file",
+                image_id="file:scan2:2",
+                label="AG · scan2.png",
+                mtime=now,
+                file_path=img2_path,
+            )
+
+            with _patched_paths(root / "state", root / "claude", root / "brain", root / "shots"):
+                hud = ai_pov_hud.AiPovHud(pinned=True, watch_mode="multi", enable_tray=False, enable_mutex=False)
+                try:
+                    hud.root.update()
+                    sess_with_img = ai_pov_hud.PovSessionInfo(
+                        session_id="ag-scan-1",
+                        source="Antigravity",
+                        label="AG Scan 1",
+                        title="Step 1",
+                        detail="Working",
+                        active=True,
+                        activity_mtime=now,
+                        session_file="",
+                        image=img1,
+                    )
+                    sess_no_img = ai_pov_hud.PovSessionInfo(
+                        session_id="ag-scan-1",
+                        source="Antigravity",
+                        label="AG Scan 1",
+                        title="Step 2",
+                        detail="Working",
+                        active=True,
+                        activity_mtime=now,
+                        session_file="",
+                        image=None,
+                    )
+                    sess_img2 = ai_pov_hud.PovSessionInfo(
+                        session_id="ag-scan-1",
+                        source="Antigravity",
+                        label="AG Scan 1",
+                        title="Step 3",
+                        detail="Working",
+                        active=True,
+                        activity_mtime=now,
+                        session_file="",
+                        image=img2,
+                    )
+
+                    # Initial image renders immediately
+                    hud._update_multi_tiles([sess_with_img, None, None, None], now=now)
+                    self.assertEqual(hud.multi_rendered_ids[0], "file:scan1:1")
+                    first_ref = hud.multi_photo_refs[0]
+                    self.assertIsNotNone(first_ref)
+
+                    # Transient image=None polls do NOT wipe the displayed frame within grace
+                    with patch.object(hud.multi_tiles[0]["img_lbl"], "config", wraps=hud.multi_tiles[0]["img_lbl"].config) as img_cfg:
+                        for _ in range(ai_pov_hud.IMAGE_LOSS_GRACE_POLLS):
+                            hud._update_multi_tiles([sess_no_img, None, None, None], now=now)
+                        self.assertEqual(img_cfg.call_count, 0)
+                        self.assertIs(hud.multi_photo_refs[0], first_ref)
+
+                        # Exceeding grace clears back to waiting state
+                        hud._update_multi_tiles([sess_no_img, None, None, None], now=now)
+                        self.assertEqual(img_cfg.call_count, 1)
+                        self.assertIsNone(hud.multi_photo_refs[0])
+
+                    # Re-render img1, then verify rapid swap to img2 is held during cooldown
+                    hud._update_multi_tiles([sess_with_img, None, None, None], now=now)
+                    self.assertEqual(hud.multi_rendered_ids[0], "file:scan1:1")
+                    with patch.object(hud.multi_tiles[0]["img_lbl"], "config", wraps=hud.multi_tiles[0]["img_lbl"].config) as img_cfg:
+                        hud._update_multi_tiles([sess_img2, None, None, None], now=now)
+                        self.assertEqual(img_cfg.call_count, 0)
+                        self.assertEqual(hud.multi_rendered_ids[0], "file:scan1:1")
+
+                        # After cooldown elapses, img2 renders cleanly
+                        hud._multi_tile_last_swap_at[0] -= ai_pov_hud.IMAGE_SWAP_COOLDOWN_SEC + 0.5
+                        hud._update_multi_tiles([sess_img2, None, None, None], now=now)
+                        self.assertEqual(img_cfg.call_count, 1)
+                        self.assertEqual(hud.multi_rendered_ids[0], "file:scan2:2")
+
+                    # Mode switching must NOT dip alpha below HUD_ALPHA_MAX
+                    with patch.object(hud, "_set_alpha_raw", wraps=hud._set_alpha_raw) as alpha_spy:
+                        hud._set_watch_mode("auto")
+                        low_alphas = [c.args[0] for c in alpha_spy.call_args_list if c.args and c.args[0] < 0.9]
+                        self.assertEqual(low_alphas, [])
+
+                    # Auto-mode session hysteresis prevents 1s ping-pong between 2 active sessions
+                    s_a = ai_pov_hud.PovSessionInfo(
+                        session_id="ag-alpha",
+                        source="Antigravity",
+                        label="Alpha",
+                        title="A",
+                        detail="A",
+                        active=True,
+                        activity_mtime=now,
+                        session_file="",
+                    )
+                    s_b = ai_pov_hud.PovSessionInfo(
+                        session_id="claude-beta",
+                        source="Claude",
+                        label="Beta",
+                        title="B",
+                        detail="B",
+                        active=True,
+                        activity_mtime=now + 1.0,
+                        session_file="",
+                    )
+                    snap_a = ai_pov_hud._snapshot_from_sessions([s_a], now=now)
+                    res1 = hud._stabilize_auto_snapshot([s_a, s_b], snap_a, now)
+                    self.assertEqual(res1.session_id, "ag-alpha")
+                    snap_b = ai_pov_hud._snapshot_from_sessions([s_b, s_a], now=now)
+                    res2 = hud._stabilize_auto_snapshot([s_b, s_a], snap_b, now)
+                    self.assertEqual(res2.session_id, "ag-alpha")
+                    hud._auto_challenger_since -= ai_pov_hud.AUTO_SESSION_SWITCH_DEBOUNCE_SEC + 0.5
+                    res3 = hud._stabilize_auto_snapshot([s_b, s_a], snap_b, now)
+                    self.assertEqual(res3.session_id, "claude-beta")
                 finally:
                     hud._cleanup_pid()
                     hud.root.destroy()

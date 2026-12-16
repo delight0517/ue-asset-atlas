@@ -61,9 +61,18 @@ test("Atlas Hub embeds AI POV Cam card and live control hooks", () => {
   assert.match(js, /removeAttribute\("src"\)/);
   assert.match(js, /lastCctvTileState/);
   assert.match(js, /lastCctvTilePill/);
+  assert.match(js, /lastCctvImageMissPolls/);
+  assert.match(js, /lastCctvImageSwapAt/);
+  assert.match(js, /CCTV_IMAGE_COOLDOWN_MS/);
+  assert.match(js, /IMAGE_LOSS_GRACE_POLLS/);
+  assert.match(js, /createSessionRowEl/);
+  assert.match(js, /patchSessionRowEl/);
+  assert.doesNotMatch(js, /sessionsListEl\.innerHTML\s*=\s*visibleSessions/);
+  assert.match(js, /viewportSwapTimer\s*=\s*setTimeout\(\(\)\s*=>\s*\{\s*viewportSwapTimer\s*=\s*0;/);
   assert.match(js, /lastSessionsKey/);
   assert.match(js, /pendingSrc/);
   assert.doesNotMatch(css, /opacity:\s*0\.28/);
+  assert.doesNotMatch(css, /\.hub-pov-cctv-screen img\s*\{[^}]*transition:/);
   assert.match(css, /\.hub-pov-deck/);
   assert.match(css, /\.hub-pov-sessions/);
   assert.match(css, /\.hub-pov-session-row/);

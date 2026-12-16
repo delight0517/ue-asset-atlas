@@ -496,7 +496,6 @@
   height: 100%;
   object-fit: contain;
   display: block;
-  transition: opacity 160ms ease, transform 180ms ease;
 }
 .hub-pov-cctv-wait {
   font-size: 11px;
