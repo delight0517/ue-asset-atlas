@@ -29,6 +29,7 @@ from mixamo_pipeline import build_bundle, build_roblox_controller_stub, build_ro
 from ue_remote import (
     build_ue5_import_and_objectify_script,
     build_ue5_motion_import_script,
+    build_ue5_playable_character_script,
     discover_ue_nodes,
     execute_ue_python,
 )
@@ -37,8 +38,76 @@ mcp = FastMCP("game-engine-mcp")
 
 BLENDER_HOST = "127.0.0.1"
 BLENDER_PORT = 9876
+PAINTER_HOST = "127.0.0.1"
+PAINTER_PORT = 29876
 ROBLOX_HTTP_PORT = 28860
 ATLAS_HTTP_PORT = 4178
+
+
+def _is_port_open(host: str, port: int, timeout: float = 0.4) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _resolve_substance_painter_exe() -> str:
+    env_hint = os.environ.get("ATLAS_SUBSTANCE_PAINTER_EXE", "").strip()
+    if env_hint and os.path.isfile(env_hint):
+        return env_hint
+    candidates: list[Path] = []
+    # 1. Steam libraryfolders.vdf + default Steam path
+    steam_roots = [
+        Path(r"C:\Program Files (x86)\Steam"),
+        Path(r"C:\Program Files\Steam"),
+    ]
+    vdf = Path(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf")
+    if vdf.is_file():
+        try:
+            text = vdf.read_text(encoding="utf-8", errors="replace")
+            import re
+            for m in re.finditer(r'"path"\s+"([^"]+)"', text):
+                steam_roots.append(Path(m.group(1).replace("\\\\", "\\")))
+        except Exception:
+            pass
+    for root in steam_roots:
+        common = root / "steamapps" / "common"
+        if common.is_dir():
+            for d in sorted(common.glob("Substance 3D Painter*"), reverse=True):
+                exe = d / "Adobe Substance 3D Painter.exe"
+                if exe.is_file():
+                    candidates.append(exe)
+    # 2. Standalone Adobe Program Files
+    adobe_root = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Adobe"
+    if adobe_root.is_dir():
+        for d in sorted(adobe_root.glob("Adobe Substance 3D Painter*"), reverse=True):
+            exe = d / "Adobe Substance 3D Painter.exe"
+            if exe.is_file():
+                candidates.append(exe)
+    return str(candidates[0]) if candidates else ""
+
+
+def _send_painter_command(payload: dict[str, Any], timeout: float = 180.0) -> dict[str, Any]:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect((PAINTER_HOST, PAINTER_PORT))
+        s.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        chunks: list[bytes] = []
+        while True:
+            data = s.recv(65536)
+            if not data:
+                break
+            chunks.append(data)
+            if b"\n" in data:
+                break
+        raw = b"".join(chunks).decode("utf-8", errors="replace").strip()
+        return json.loads(raw) if raw else {"ok": False, "error": "Empty response from Substance Painter"}
+    except Exception as exc:
+        return {"ok": False, "error": f"Substance Painter Live Link not reachable on {PAINTER_HOST}:{PAINTER_PORT}: {exc}"}
+    finally:
+        s.close()
 
 
 def _resolve_blender_exe() -> str:
@@ -737,5 +806,301 @@ def unreal_bake_and_objectify_from_blender(
     }
 
 
+@mcp.tool()
+def dcc_discover_environment() -> dict[str, Any]:
+    """Discover Blender, Steam/standalone Substance 3D Painter, Unreal Engine 5.8, and live bridge ports."""
+    painter_exe = _resolve_substance_painter_exe()
+    painter_live = _send_painter_command({"action": "ping"}, timeout=2.0) if _is_port_open(PAINTER_HOST, PAINTER_PORT) else None
+    blender_live = _is_port_open(BLENDER_HOST, BLENDER_PORT)
+    ue_nodes = discover_ue_nodes(timeout=0.8) if os.path.isfile(UE58_EDITOR_EXE) else []
+    return {
+        "blender": {
+            "exe": BLENDER52_EXE,
+            "installed": os.path.isfile(BLENDER52_EXE),
+            "bridge_port_open": blender_live,
+            "port": BLENDER_PORT,
+        },
+        "substance_painter": {
+            "exe": painter_exe,
+            "installed": bool(painter_exe and os.path.isfile(painter_exe)),
+            "is_steam": "steamapps" in painter_exe.lower() if painter_exe else False,
+            "live_link_open": bool(painter_live and painter_live.get("ok")),
+            "live_status": painter_live,
+            "port": PAINTER_PORT,
+        },
+        "unreal_engine": {
+            "exe": UE58_EDITOR_EXE,
+            "installed": os.path.isfile(UE58_EDITOR_EXE),
+            "live_editor_nodes": ue_nodes,
+        },
+    }
+
+
+@mcp.tool()
+def painter_get_status() -> dict[str, Any]:
+    """Check installed Steam/standalone Substance 3D Painter and Live Link (127.0.0.1:29876) status."""
+    exe = _resolve_substance_painter_exe()
+    live = _send_painter_command({"action": "ping"}, timeout=2.0) if _is_port_open(PAINTER_HOST, PAINTER_PORT) else None
+    return {
+        "installed": bool(exe and os.path.isfile(exe)),
+        "exe_path": exe,
+        "is_steam": "steamapps" in exe.lower() if exe else False,
+        "live_link_open": bool(live and live.get("ok")),
+        "live_status": live,
+        "port": PAINTER_PORT,
+    }
+
+
+@mcp.tool()
+def painter_launch(spp_path: str = "", wait_seconds: int = 60) -> dict[str, Any]:
+    """Launch Substance 3D Painter (Steam or standalone) and wait for Live Link (29876) readiness."""
+    if _is_port_open(PAINTER_HOST, PAINTER_PORT):
+        if spp_path:
+            return _send_painter_command({"action": "open_spp", "spp_path": spp_path}, timeout=60.0)
+        return _send_painter_command({"action": "ping"}, timeout=3.0)
+
+    exe = _resolve_substance_painter_exe()
+    if not exe or not os.path.isfile(exe):
+        return {"ok": False, "error": "Adobe Substance 3D Painter.exe not found in Steam or Program Files."}
+
+    args = [exe]
+    if spp_path:
+        p = Path(spp_path).expanduser().resolve()
+        if not p.is_file():
+            return {"ok": False, "error": f".spp file not found: {p}"}
+        args.append(str(p))
+
+    subprocess.Popen(args, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    deadline = time.monotonic() + max(10, min(int(wait_seconds), 180))
+    while time.monotonic() < deadline:
+        if _is_port_open(PAINTER_HOST, PAINTER_PORT, timeout=0.5):
+            ping = _send_painter_command({"action": "ping"}, timeout=5.0)
+            if ping.get("ok"):
+                return {"ok": True, "launched": True, "exe_path": exe, "live_status": ping}
+        time.sleep(1.0)
+    return {"ok": False, "launched": True, "exe_path": exe, "error": f"Launched Substance Painter, but Live Link port {PAINTER_PORT} did not respond within {wait_seconds}s."}
+
+
+@mcp.tool()
+def painter_export_spp_bundle(spp_path: str, export_dir: str = "") -> dict[str, Any]:
+    """Auto-launch Substance Painter if needed, open .spp, and export BaseMesh FBX + PBR textures + manifest."""
+    p = Path(spp_path).expanduser().resolve()
+    if not p.is_file():
+        return {"ok": False, "error": f".spp file not found: {p}"}
+    if not _is_port_open(PAINTER_HOST, PAINTER_PORT):
+        launch = painter_launch(spp_path=str(p), wait_seconds=90)
+        if not launch.get("ok"):
+            return launch
+    payload: dict[str, Any] = {"action": "export_spp_bundle", "spp_path": str(p), "timeout": 180.0}
+    if export_dir:
+        payload["export_dir"] = str(Path(export_dir).expanduser().resolve())
+    return _send_painter_command(payload, timeout=190.0)
+
+
+@mcp.tool()
+def unreal_setup_playable_character(
+    character_name: str,
+    skeletal_fbx_path: str,
+    motion_manifest_path: str = "",
+    ue_content_folder: str = "/Game/Atlas/Playable",
+    default_perspective: str = "third_person",
+    target_node_id: str = "",
+) -> dict[str, Any]:
+    """Import SkeletalMesh + Mixamo motion bundle and create a 1st/3rd-person playable Character + GameMode in UE 5.8."""
+    fbx = Path(skeletal_fbx_path).expanduser().resolve()
+    if not fbx.is_file():
+        return {"ok": False, "error": f"Skeletal FBX not found: {fbx}"}
+    ue_script = build_ue5_playable_character_script(
+        character_name=character_name,
+        skeletal_fbx_path=str(fbx),
+        motion_manifest_path=motion_manifest_path,
+        ue_content_folder=ue_content_folder,
+        default_perspective=default_perspective,
+    )
+    script_path = fbx.parent / f"ue5_playable_{character_name}.py"
+    script_path.write_text(ue_script, encoding="utf-8")
+    live_res = execute_ue_python(ue_script, target_node_id=target_node_id or None, expected_marker="ATLAS_PLAYABLE_CHARACTER_OK:")
+    return {
+        "ok": bool(live_res.get("ok")),
+        "ue5_playable_script": str(script_path),
+        "ue5_live_execution": live_res,
+    }
+
+
+@mcp.tool()
+def blender_launch(blend_path: str = "", wait_seconds: int = 30) -> dict[str, Any]:
+    """Launch Blender if bridge port 9876 is not open, optionally opening a .blend file."""
+    if _is_port_open(BLENDER_HOST, BLENDER_PORT) and not blend_path:
+        return {"ok": True, "already_running": True, "port": BLENDER_PORT}
+    if not os.path.isfile(BLENDER52_EXE):
+        return {"ok": False, "error": f"Blender executable not found: {BLENDER52_EXE}"}
+    args = [BLENDER52_EXE]
+    if blend_path:
+        p = Path(blend_path).expanduser().resolve()
+        if not p.is_file():
+            return {"ok": False, "error": f".blend file not found: {p}"}
+        args.append(str(p))
+    subprocess.Popen(args, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    deadline = time.monotonic() + max(5, min(int(wait_seconds), 120))
+    while time.monotonic() < deadline:
+        if _is_port_open(BLENDER_HOST, BLENDER_PORT, timeout=0.5):
+            return {"ok": True, "launched": True, "exe_path": BLENDER52_EXE, "port": BLENDER_PORT}
+        time.sleep(1.0)
+    return {"ok": False, "launched": True, "exe_path": BLENDER52_EXE, "error": f"Launched Blender, but bridge port {BLENDER_PORT} did not respond within {wait_seconds}s."}
+
+
+def _load_presentation_hub():
+    import importlib.util
+
+    hub_path = Path(__file__).resolve().parent.parent / "presentation_hub.py"
+    if not hub_path.is_file():
+        raise FileNotFoundError(f"presentation_hub.py not found at {hub_path}")
+    spec = importlib.util.spec_from_file_location("atlas_presentation_hub", str(hub_path))
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Failed to load spec for {hub_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@mcp.tool()
+def presentation_status() -> dict[str, Any]:
+    """Check 3D Presentation (PDF + editable PPTX) tool readiness, presets, and recent outputs."""
+    hub = _load_presentation_hub()
+    return hub.get_status()
+
+
+@mcp.tool()
+def presentation_build(
+    project_dir: str = "",
+    blend_path: str = "",
+    format: str = "both",
+    preset: str = "library_escape",
+    title: str = "",
+    subtitle: str = "",
+    dimensions_label: str = "",
+    prompt: str = "",
+    skip_render: bool = True,
+) -> dict[str, Any]:
+    """Build 4-page 3D Presentation PDF and/or 100% native editable PPTX via Atlas Presentation Hub."""
+    hub = _load_presentation_hub()
+    return hub.run_generate({
+        "preset": preset,
+        "format": format,
+        "project_dir": project_dir,
+        "blend_path": blend_path,
+        "title": title,
+        "subtitle": subtitle,
+        "dimensions_label": dimensions_label,
+        "prompt": prompt,
+        "skip_render": skip_render,
+    })
+
+
+@mcp.tool()
+def presentation_markdown_to_pptx(
+    markdown_path: str,
+    out_pptx: str = "",
+    layout: str = "16:9",
+) -> dict[str, Any]:
+    """Convert a Marp/Deckset-style Markdown deck (--- slide breaks) into a 100% native editable dark-grid PPTX."""
+    import importlib.util
+
+    md = Path(markdown_path).expanduser().resolve()
+    if not md.is_file():
+        return {"ok": False, "error": f"Markdown file not found: {md}"}
+    builder_path = Path.home() / "Documents" / "Unreal Projects" / "AtlasThirdPerson" / "Presentation" / "build_pptx.py"
+    if not builder_path.is_file():
+        return {"ok": False, "error": f"build_pptx.py not found at {builder_path}"}
+    spec = importlib.util.spec_from_file_location("atlas_build_pptx", str(builder_path))
+    if spec is None or spec.loader is None:
+        return {"ok": False, "error": f"Failed to load {builder_path}"}
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out_path = Path(out_pptx).expanduser().resolve() if out_pptx else md.with_suffix(".pptx")
+    chosen_layout = layout if layout in {"a4", "16:9"} else "16:9"
+    result = mod.build_pptx_from_markdown(md, out_path, layout=chosen_layout)
+    return {
+        "ok": result.is_file(),
+        "pptx_path": str(result),
+        "bytes": result.stat().st_size if result.is_file() else 0,
+        "layout": chosen_layout,
+    }
+
+
+@mcp.tool()
+def fast_render_psd(psd_path: str, out_dir: str, scale: float = 1.0) -> dict[str, Any]:
+    """Composite a PSD to PNG; unchanged files return instantly from cache."""
+    import atlas_features as af
+    if (err := af.require("fast-deliverables")):
+        return err
+    import fast_deliverables as fd
+    return fd.render_psd_cached(psd_path, out_dir, scale)
+
+
+@mcp.tool()
+def fast_contact_sheet(images: list[str], out_path: str, cols: int = 6, thumb_w: int = 320) -> dict[str, Any]:
+    """Merge many images into one thumbnail sheet: view 1 image instead of N (saves tokens)."""
+    import atlas_features as af
+    if (err := af.require("fast-deliverables")):
+        return err
+    import fast_deliverables as fd
+    return fd.contact_sheet(images, out_path, cols, thumb_w)
+
+
+@mcp.tool()
+def fast_images_to_pdf(images: list[str], pdf_path: str, resolution: float = 150.0) -> dict[str, Any]:
+    """Merge page images into one PDF."""
+    import atlas_features as af
+    if (err := af.require("fast-deliverables")):
+        return err
+    import fast_deliverables as fd
+    return fd.images_to_pdf(images, pdf_path, resolution)
+
+
+@mcp.tool()
+def fast_run_python(code: str, timeout: int = 300) -> dict[str, Any]:
+    """Run Python via temp file (no shell quoting/pipe errors); returns tail of output only."""
+    import atlas_features as af
+    if (err := af.require("fast-deliverables")):
+        return err
+    import fast_deliverables as fd
+    return fd.run_py_safe(code, timeout)
+
+
+@mcp.tool()
+def fast_export_recipe(recipe_path: str = "C:/Users/delig/Desktop/app dev/ue-asset-atlas/recipes/vanity_graduation.json", force: bool = False, pdf: bool = True) -> dict[str, Any]:
+    """One-call PSD->pages->PDF from a saved recipe (which groups/layers to show per page). Unchanged pages are cached."""
+    import atlas_features as af
+    if (err := af.require("fast-deliverables")):
+        return err
+    import fast_deliverables as fd
+    return fd.run_export_recipe(recipe_path, force, pdf)
+
+
+@mcp.tool()
+def atlas_feature_list() -> dict[str, Any]:
+    """List optional Atlas features with ON/OFF and installed state."""
+    import atlas_features as af
+    return af.list_features()
+
+
+@mcp.tool()
+def atlas_feature_set(name: str, on: bool) -> dict[str, Any]:
+    """Turn an optional feature ON (installs it first time) or OFF. OFF features auto-uninstall after the idle period."""
+    import atlas_features as af
+    return af.set_feature(name, on)
+
+
+@mcp.tool()
+def atlas_feature_idle_days(days: int) -> dict[str, Any]:
+    """Set how many days a feature may stay OFF before it is auto-uninstalled (default 14)."""
+    import atlas_features as af
+    return af.set_idle_days(days)
+
+
 if __name__ == "__main__":
+    import atlas_features as _af
+    _af.gc()
+    _af.activate_paths()
     mcp.run(transport="stdio")

@@ -35,3 +35,8 @@ work/open-painter-acceptance-*/
 work/rollback-*
 work/handoff-*
 work/substance-painter-mode-baseline.json
+
+# Atlas optional-feature runtime state
+Tools/game_engine_mcp/features/
+Tools/game_engine_mcp/features_state.json
+

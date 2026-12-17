@@ -1,0 +1,35 @@
+{
+  "_note": "Vanity graduation: which top-level PSD groups to show per page. AI memory - edit here, never re-discover. Layers in 'overall overlay' stay on unless overlay=false.",
+  "psd_dir": "C:/Users/delig/Desktop/졸업 x 3D 수업/PPT",
+  "out_dir": "C:/Users/delig/Desktop/졸업 x 3D 수업/export_pages",
+  "pdf_path": "C:/Users/delig/Desktop/졸업 x 3D 수업/Vanity_졸업작품_최종제출.pdf",
+  "pdf_dpi": 150,
+  "overlay_group": "overall overlay",
+  "psds": [
+    {"file": "중간 최종 제출_final.psd", "pages": [
+      {"id": "00_cover", "show": ["cover"], "overlay": false},
+      {"id": "01_index", "show": ["index"]},
+      {"id": "02_overview", "show": ["overview"]},
+      {"id": "03_structure", "show": ["structure"]}
+    ]},
+    {"file": "From gameplay_final.psd", "pages": [
+      {"id": "10_gameplay", "show": ["gameplay"], "overlay": false},
+      {"id": "11_story1", "show": ["story1"], "overlay": false},
+      {"id": "12_story2", "show": ["story2"], "overlay": false},
+      {"id": "13_style_guide", "show": ["style guide"], "overlay": false},
+      {"id": "30_ui_concept", "show": ["ui_01_concept"], "overlay": false},
+      {"id": "31_ui_flow_wireframe", "show": ["ui_02_flow_wireframe"], "overlay": false},
+      {"id": "32_ui_kit", "show": ["ui_03_kit"], "overlay": false},
+      {"id": "33_ui_details", "show": ["ui_04_details"], "overlay": false},
+      {"id": "34_prototype", "show": ["prototype_image"], "overlay": false}
+    ]},
+    {"file": "character_final.psd", "pages": [
+      {"id": "20_char1", "show": ["character"], "sub": {"character": "charter1 _ M"}},
+      {"id": "21_char2", "show": ["character"], "sub": {"character": "charter2-M"}},
+      {"id": "22_scene1", "show": ["scene"], "sub": {"scene": "scene1"}},
+      {"id": "23_scene2", "show": ["scene"], "sub": {"scene": "scene2"}},
+      {"id": "24_process", "show": ["environment_process"]}
+    ]}
+  ],
+  "pdf_order": ["01_index","02_overview","03_structure","10_gameplay","11_story1","12_story2","13_style_guide","20_char1","21_char2","22_scene1","23_scene2","24_process","30_ui_concept","31_ui_flow_wireframe","32_ui_kit","33_ui_details","34_prototype"]
+}

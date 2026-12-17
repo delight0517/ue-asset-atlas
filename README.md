@@ -123,3 +123,11 @@ Copy the brief in [AI team workflow](docs/AI_TEAM_WORKFLOW.md) into your agent i
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Optional features (ON/OFF, install-on-demand)
+Optional tools ship **OFF and not installed**. Use the MCP tools:
+- `atlas_feature_list` - show features and state
+- `atlas_feature_set(name, on)` - ON installs dependencies into a private folder (`Tools/game_engine_mcp/features/<name>`); OFF disables
+- `atlas_feature_idle_days(days)` - features left OFF longer than this (default 14) are **auto-uninstalled**
+
+Feature `fast-deliverables`: cached PSD to pages to PDF export from a saved recipe (`recipes/*.json`), contact sheets, safe Python runner.
