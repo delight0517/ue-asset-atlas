@@ -15,3 +15,13 @@ python Tools/pangpang_roundtrip.py apply --stage <empty-stage> --game <pangpang-
 ```
 
 계획은 파일 해시와 현재 매핑을 확인합니다. 적용하면 버전 파일을 추가하고 매핑 백업을 남깁니다. 복구는 `restore --game <directory> --backup-sha <original-manifest-hash> --expected-sha <current-manifest-hash>`로 실행합니다. 기존 GLB와 원본은 보존합니다. 게임의 모델 로딩 시점과 실제 화면 검증은 후속 단계입니다.
+
+## 2단계 절차형 장면 추출
+
+Atlas에서 다음 명령으로 게임의 대표 소품 7종을 편집 가능한 새 blend로 추출합니다. Chrome 또는 Edge의 격리된 헤드리스 프로필을 사용합니다. 출력 파일이 있으면 중단합니다.
+
+```powershell
+python Tools/pangpang_extract.py --game <pangpang-directory> --browser <chrome.exe> --blender <blender.exe> --out <new-file.blend>
+```
+
+게임의 실제 메시·변환·UV·기본 재질과 캔버스 PNG를 옮깁니다. 평면 음영, 양면 렌더링, 발광 및 깃발 애니메이션은 Blender에서 완전히 동일하게 재현되지 않습니다. 도시 구조물·탑·캐릭터는 범위 밖입니다. 추출 후 위의 export/plan/apply 절차를 사용할 수 있습니다. 현재 게임 매핑은 비어 있으며 실제 교체와 화면 확인은 3단계입니다.
