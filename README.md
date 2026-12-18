@@ -20,6 +20,10 @@ Product site: [UE Asset Atlas](https://ue-asset-atlas.rogan2534.chatgpt.site) ·
 - Apply AI-authored placement manifests in one deterministic pass to a dedicated QA level; cache each distinct mesh, ground instances and reject unintended bounds overlaps.
 - Connect an approved fixed-camera reference-shot manifest to a QA placement and preserve the locked camera/crop for later render comparison.
 
+## Atlas Painter Mode (standalone Blender add-on)
+
+Painter-style texture painting workflow for Blender 5.2+, available as its own ZIP without the rest of Atlas. Build it with `python Tools/painter_parity/build_standalone_painter.py --output dist/atlas_painter_mode.zip` and see [install notes and limits](docs/standalone-painter-release.md). The packaged add-on is GPL-3.0-or-later. Report problems with the "Atlas Painter Mode bug" issue form or in the Discord #bug-report forum ([feedback flow](docs/standalone-painter-feedback.md)).
+
 ## Install on Windows / UE 5.8
 
 1. Close the target Unreal project normally.

@@ -27,8 +27,34 @@ def unregister():
     substance_painter_mode.unregister()
 '''
 
+REQUIRED = ("substance_painter_mode.py", "atlas_face_fill.py")
+# Helper modules that only exist in some working copies. Each is packaged when
+# present; a missing one is an error only if the main module refers to it.
+OPTIONAL = ("atlas_texture_set_resolution.py",)
+PERSONAL_PATH_MARKERS = ("\\Users\\", "/Users/", "\\Desktop\\", "AppData\\Local\\Programs")
+
+
+def select_sources():
+    main = (SOURCE / REQUIRED[0]).read_text(encoding="utf-8")
+    names = list(REQUIRED)
+    for name in OPTIONAL:
+        if (SOURCE / name).is_file():
+            names.append(name)
+        elif name[:-3] in main:
+            raise FileNotFoundError(f"{name} is referenced by {REQUIRED[0]} but missing; commit it before packaging")
+    return names
+
+
+def check_public(name, source):
+    """Refuse to package lines that still carry a developer's local path."""
+    for number, line in enumerate(source.split("\n"), 1):
+        if any(marker in line for marker in PERSONAL_PATH_MARKERS):
+            raise ValueError(f"{name}:{number} still contains a local user path; remove it before packaging")
+
+
 def build(output):
-    names = ("substance_painter_mode.py", "atlas_face_fill.py", "atlas_texture_set_resolution.py")
+    names = select_sources()
+    modules = ", ".join(name[:-3] for name in names[1:])
     files = {f"{PACKAGE}/__init__.py": INIT.encode()}
     hashes = {}
     for name in names:
@@ -38,7 +64,7 @@ def build(output):
         if name == "substance_painter_mode.py":
             start = source.index("try:\n    import atlas_face_fill")
             end = source.index("_addon_keymaps = []", start)
-            source = (source[:start] + "from . import atlas_face_fill, atlas_texture_set_resolution\n\n"
+            source = (source[:start] + f"from . import {modules}\n\n"
                       + source[end:])
             # The source currently uses these Blender properties without importing them.
             original = "from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, StringProperty"
@@ -49,6 +75,7 @@ def build(output):
             source = "\n".join(line for line in source.split("\n")
                                if not (line.strip().startswith('r"') and
                                        "Desktop" in line and "ue_asset_atlas.exe" in line))
+        check_public(name, source)
         compile(source, name, "exec")
         files[f"{PACKAGE}/{name}"] = source.encode("utf-8")
     files[f"{PACKAGE}/LICENSE-GPL-3.0.txt"] = (ROOT / "docs/licenses/painter-GPL-3.0.txt").read_bytes()

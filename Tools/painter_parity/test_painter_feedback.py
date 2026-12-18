@@ -2,7 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from painter_feedback import receive, get_item, propose, decide, mark_notified, list_items
+from types import SimpleNamespace
+
+from painter_feedback import (receive, get_item, propose, decide, mark_notified, list_items,
+                              in_feedback_channel, feedback_text)
 
 
 class FeedbackTests(unittest.TestCase):
@@ -37,6 +40,15 @@ class FeedbackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             propose(self.db, 999, "diff")
         self.assertIsNone(get_item(self.db, 999))
+
+    def test_forum_posts_and_attachment_only_reports(self):
+        self.assertTrue(in_feedback_channel(SimpleNamespace(id=7), 7))
+        self.assertTrue(in_feedback_channel(SimpleNamespace(id=99, parent_id=7), 7))
+        self.assertFalse(in_feedback_channel(SimpleNamespace(id=99, parent_id=8), 7))
+        self.assertFalse(in_feedback_channel(SimpleNamespace(id=99), 7))
+        self.assertEqual(feedback_text("", ["shot.png"]), "[attachments] shot.png")
+        self.assertEqual(feedback_text(" bake fails ", []), "bake fails")
+        self.assertEqual(feedback_text("", []), "")
 
 
 if __name__ == "__main__":

@@ -1,17 +1,26 @@
 # Atlas Painter Mode 1.0.0
 
-Blender용 페인팅 작업 보조 애드온입니다. UE Asset Atlas 전체 앱 없이 설치할 수 있는 소스 포함 패키지입니다. Adobe의 공식 제품이나 Substance 3D Painter 자체를 포함하지 않습니다.
+Blender용 페인팅 작업 보조 애드온입니다. UE Asset Atlas 전체 앱 없이 설치할 수 있는 소스 포함 패키지입니다. Adobe의 공식 제품이나 Substance 3D Painter 자체를 포함하지 않으며, Adobe와 관련이 없습니다.
 
 ## 설치
 
-1. Blender 5.2 계열에서 Preferences > Add-ons > Install from Disk를 열고 ZIP을 선택합니다.
-2. Atlas Painter Mode를 활성화합니다. 3D View의 Seam & Painter 패널과 헤더에서 기능을 확인합니다.
+1. Blender 5.2 이상에서 Preferences > Add-ons > Install from Disk를 열고 ZIP을 선택합니다.
+2. Atlas Painter Mode를 활성화합니다. 3D View의 Seam & Painter 패널과 헤더에서 기능을 확인합니다. Ctrl+Alt+Shift+P로 Painter 모드를 켜고 끕니다. 끄면 Blender 기본 단축키로 돌아갑니다.
 3. Open Painter 연동 기능은 호환되는 Open Painter 확장이 필요합니다. Ucupaint 전용 기능은 해당 애드온이 필요합니다. 각 확장은 별도로 설치하고 라이선스를 확인하세요.
 4. 작업 파일을 저장한 뒤 복사본에서 먼저 시험하세요. 전체 GUI와 모든 베이크 기능은 이 패키지의 검증 범위에 포함되지 않습니다.
 
+## 알려진 제한
+
+- Smart UV Mask from Faces는 UE Asset Atlas 앱(ue_asset_atlas.exe)이 설치되어 있어야 동작합니다. 앱이 없으면 오류 메시지를 띄우고 멈춥니다.
+- Open Painter 베이크 목록의 Height, Bent Normal, Opacity 항목은 Atlas 저장소의 Open Painter 수정본(work/open-painter-fork)을 쓸 때만 나타납니다. 기본 Open Painter에서는 Atlas 패널의 베이크 버튼을 쓰세요.
+- Height, Bent Normal, Opacity는 근사 계산이며 Painter의 베이크 결과와 같다고 보장하지 않습니다.
+
 ## 피드백
 
-Blender 버전, 재현 단계, 기대 결과와 실제 결과를 적어 주세요. 비밀번호, 토큰, 개인 파일은 첨부하지 마세요. 피드백을 받아도 사용자 승인 전에 소스나 설치본을 수정하지 않습니다.
+- Discord: 서버 초대 링크(배포 시 채워 넣기)의 #bug-report 포럼에 글을 올려 주세요.
+- GitHub: https://github.com/delight0517/ue-asset-atlas/issues 에서 "Atlas Painter Mode bug" 양식을 쓰세요.
+
+Blender 버전, 재현 단계, 기대 결과와 실제 결과를 적어 주세요. 비밀번호, 토큰, 개인 파일은 첨부하지 마세요. 피드백을 받아도 제작자 승인 전에 소스나 배포본을 수정하지 않습니다.
 
 ## 소스와 라이선스
 
@@ -20,8 +29,38 @@ Blender 버전, 재현 단계, 기대 결과와 실제 결과를 적어 주세�
 - Ravage Lite, Faux Rogue, https://thefauxrogue.com/ , GPL-3.0
 - LKS_Baker, Liam Smyth, https://github.com/LiamSmyth/LKS_Baker , GPL-3.0-or-later
 
-관련 코드와 전체 GPL 전문을 함께 제공합니다. 원본 파일 해시는 source-hashes.json에 기록됩니다. Open Painter와 Ucupaint 소스 및 타사 에셋은 이 ZIP에 포함하지 않습니다.
+관련 코드와 전체 GPL 전문을 함께 제공합니다. 원본 파일 해시는 source-hashes.json에 기록됩니다. Open Painter와 Ucupaint 소스 및 타사 에셋은 이 ZIP에 포함하지 않습니다. 유료로 받은 경우에도 GPL에 따라 소스를 보고, 고치고, 다시 배포할 수 있습니다.
 
 ## 빌드
 
-저장소 루트에서 python Tools/painter_parity/build_standalone_painter.py --output <ZIP 경로> 명령으로 생성합니다. 빌더는 패키지 내부 상대 import로 변환한 소스와 라이선스를 함께 담습니다.
+저장소 루트에서 python Tools/painter_parity/build_standalone_painter.py --output <ZIP 경로> 명령으로 생성합니다. 빌더는 패키지 내부 상대 import로 변환한 소스와 라이선스를 함께 담고, 개인 PC 경로가 남은 줄이 있으면 패키징을 멈춥니다.
+
+---
+
+# Atlas Painter Mode 1.0.0 (English)
+
+A painting workflow add-on for Blender, packaged on its own so you don't need the full UE Asset Atlas app. It does not contain Adobe Substance 3D Painter or any Adobe product and is not affiliated with Adobe.
+
+## Install
+
+1. In Blender 5.2 or later, open Preferences > Add-ons > Install from Disk and pick the ZIP.
+2. Enable Atlas Painter Mode. The tools are in the 3D View header and the Seam & Painter sidebar tab. Ctrl+Alt+Shift+P turns Painter mode on and off; turning it off restores Blender's own shortcuts.
+3. Open Painter features need a compatible Open Painter extension, and Ucupaint features need Ucupaint. Install each separately and check its license.
+4. Save your work and try the add-on on a copy first. The full GUI and every bake path are not covered by this package's checks.
+
+## Known limits
+
+- Smart UV Mask from Faces needs the UE Asset Atlas app (ue_asset_atlas.exe). Without it the operator stops with an error.
+- Height, Bent Normal and Opacity appear in Open Painter's own bake list only with the patched Open Painter in this repository (work/open-painter-fork). With stock Open Painter, use the bake buttons in the Atlas panel.
+- Height, Bent Normal and Opacity are approximations, not Painter's exact bake algorithms.
+
+## Feedback
+
+- Discord: post in the #bug-report forum (invite link added at release).
+- GitHub: open an issue with the "Atlas Painter Mode bug" form at https://github.com/delight0517/ue-asset-atlas/issues
+
+Include your Blender version, steps to reproduce, and what you expected versus what happened. Never attach passwords, tokens or private files. Reports are reviewed by the maintainer before any change is made.
+
+## Source and license
+
+Released under GPL-3.0-or-later. The original Atlas MIT notice is kept in LICENSE-MIT.txt. Includes ID-map code adapted from Ravage Lite's HSV palette approach and bent-normal code adapted from LKS_Baker's UV sampling approach (both GPL-3.0). Open Painter, Ucupaint and third-party assets are not included. Whether you got it free or paid, the GPL lets you read, change and share the source.
