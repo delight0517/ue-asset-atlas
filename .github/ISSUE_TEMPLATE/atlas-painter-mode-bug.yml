@@ -1,0 +1,50 @@
+name: Atlas Painter Mode bug
+description: Report a problem with the standalone Atlas Painter Mode Blender add-on
+title: "[Painter Mode] "
+labels: ["painter-mode", "feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please don't attach passwords, tokens or private project files.
+        The maintainer reviews every report before any change is made.
+  - type: input
+    id: blender
+    attributes:
+      label: Blender version
+      placeholder: "5.2.5"
+    validations:
+      required: true
+  - type: input
+    id: addon
+    attributes:
+      label: Add-on version and where you got it
+      placeholder: "1.0.0, Gumroad / GitHub"
+    validations:
+      required: true
+  - type: dropdown
+    id: extensions
+    attributes:
+      label: Other painting add-ons installed
+      multiple: true
+      options:
+        - Open Painter
+        - Ucupaint
+        - None
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected vs actual result
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or console output (optional)
+      render: text

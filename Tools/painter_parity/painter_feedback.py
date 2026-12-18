@@ -82,6 +82,20 @@ def list_items(path, state=None):
         return [dict(r) for r in db.execute(query + " ORDER BY rowid DESC LIMIT 100", args)]
 
 
+def in_feedback_channel(channel, channel_id):
+    """True for the feedback text channel, or a post/thread inside that forum channel."""
+    return channel.id == channel_id or getattr(channel, "parent_id", None) == channel_id
+
+
+def feedback_text(content, attachment_names=()):
+    """Message text plus attachment names, so screenshot-only reports are kept."""
+    names = [str(n)[:120] for n in attachment_names][:10]
+    text = (content or "").strip()
+    if names:
+        text = (text + "\n" if text else "") + "[attachments] " + ", ".join(names)
+    return text
+
+
 def run_bot(path):
     import discord
     from discord import app_commands
@@ -109,14 +123,16 @@ def run_bot(path):
 
     @client.event
     async def on_message(message):
-        if message.author.bot or not message.guild or message.guild.id != guild_id or message.channel.id != channel_id:
+        if (message.author.bot or not message.guild or message.guild.id != guild_id
+                or not in_feedback_channel(message.channel, channel_id)):
             return
-        if not message.content.strip() or not receive(path, message.id, message.author.id, message.content):
+        body = feedback_text(message.content, [a.filename for a in message.attachments])
+        if not body or not receive(path, message.id, message.author.id, body):
             return
         try:
             owner = await client.fetch_user(owner_id)
             await owner.send("New Atlas Painter feedback " + str(message.id) + "\n" +
-                             discord.utils.escape_mentions(message.content[:300]))
+                             discord.utils.escape_mentions(body[:300]) + "\n" + message.jump_url)
             mark_notified(path, message.id)
         except discord.HTTPException:
             print("Owner notification failed for feedback", message.id, flush=True)
