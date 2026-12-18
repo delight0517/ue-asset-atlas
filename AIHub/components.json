@@ -32,6 +32,15 @@
       "requires": ["Tools/ai_pov_hud.py"],
       "runtime": "pythonw",
       "commands": { "ai-pov-cam": "Tools/ai_pov_hud.py" }
+    },
+    {
+      "id": "story-bank",
+      "name": "Story Bank",
+      "desc": "Chapter-based story store: read INDEX, then only needed chapters; user text marked apart from AI text",
+      "sourceRoot": { "relative": "." },
+      "requires": ["Tools/story_bank.py", "skills/story-bank/SKILL.md"],
+      "runtime": "python",
+      "commands": { "story-bank": "Tools/story_bank.py" }
     }
   ]
 }
