@@ -5,9 +5,20 @@ Blender용 페인팅 작업 보조 애드온입니다. UE Asset Atlas 전체 앱
 ## 설치
 
 1. Blender 5.2 이상에서 Preferences > Add-ons > Install from Disk를 열고 ZIP을 선택합니다.
-2. Atlas Painter Mode를 활성화합니다. 3D View의 Seam & Painter 패널과 헤더에서 기능을 확인합니다. Ctrl+Alt+Shift+P로 Painter 모드를 켜고 끕니다. 끄면 Blender 기본 단축키로 돌아갑니다.
+2. Atlas Painter Mode를 활성화합니다. 3D View의 Seam & Painter 패널과 헤더에서 기능을 확인합니다. Ctrl+Alt+Shift+P로 Painter 모드를 켜고 끕니다. 작업 공간 이름은 Atlas Painter입니다. 끄면 Blender 기본 단축키로 돌아갑니다.
 3. Open Painter 연동 기능은 호환되는 Open Painter 확장이 필요합니다. Ucupaint 전용 기능은 해당 애드온이 필요합니다. 각 확장은 별도로 설치하고 라이선스를 확인하세요.
 4. 작업 파일을 저장한 뒤 복사본에서 먼저 시험하세요. 전체 GUI와 모든 베이크 기능은 이 패키지의 검증 범위에 포함되지 않습니다.
+
+## Substance 3D Painter 호환
+
+Painter가 없어도 Blender 안에서 레이어·마스크 페인팅, 메시 맵 베이크, 엔진용 내보내기를 할 수 있습니다. Substance 3D Painter를 함께 쓰면 작업을 서로 주고받을 수 있습니다.
+
+- **Painter로 보내기:** 선택한 메시를 FBX로 내보내고 Painter를 열어 불러옵니다(Ctrl+Alt+Shift+E). Painter 설치 위치는 Windows의 Steam·설치 목록·Program Files에서 찾습니다.
+- **Painter에서 가져오기:** .spp 파일을 고르면 Painter가 텍스처를 내보내고, Blender가 텍스처 세트별 재질로 연결합니다(Ctrl+Alt+Shift+I는 텍스처만 다시 가져오기).
+- **Painter 내보내기 폴더 읽기:** Painter의 엔진 프리셋 결과를 이름으로 알아봅니다. Unreal Engine 패킹(OcclusionRoughnessMetallic), glTF ORM, Unity MetallicSmoothness와 HDRP MaskMap은 채널을 나눠 연결하고, Normal_DirectX는 녹색 채널을 뒤집어 씁니다.
+- **Painter 쪽 플러그인:** ZIP 안의 painter_plugin/blender_live_link.py를 문서\Adobe\Adobe Substance 3D Painter\python\plugins 에 복사하고 Painter의 Python > Plugins에서 켜세요. Painter의 File 메뉴에 Blender로 보내기가 생깁니다.
+- 연동은 이 컴퓨터 안(127.0.0.1)의 29876, 29877 포트만 씁니다.
+- UE Asset Atlas 전체 앱을 이미 설치했다면 같은 기능이 들어 있으니 이 ZIP을 함께 설치하지 마세요.
 
 ## 알려진 제한
 
@@ -47,6 +58,17 @@ A painting workflow add-on for Blender, packaged on its own so you don't need th
 2. Enable Atlas Painter Mode. The tools are in the 3D View header and the Seam & Painter sidebar tab. Ctrl+Alt+Shift+P turns Painter mode on and off; turning it off restores Blender's own shortcuts.
 3. Open Painter features need a compatible Open Painter extension, and Ucupaint features need Ucupaint. Install each separately and check its license.
 4. Save your work and try the add-on on a copy first. The full GUI and every bake path are not covered by this package's checks.
+
+## Substance 3D Painter compatibility
+
+You can paint with layers and masks, bake mesh maps and export for game engines inside Blender without Painter. If you also use Substance 3D Painter, you can pass work back and forth.
+
+- **Send to Painter:** exports the selected meshes as FBX and opens them in Painter (Ctrl+Alt+Shift+E). Painter is found through Steam, the Windows installed-apps list and Program Files.
+- **Import from Painter:** pick an .spp and Painter exports its textures, which Blender wires into one material per texture set (Ctrl+Alt+Shift+I pulls textures only).
+- **Read a Painter export folder:** recognises Painter's engine presets by name. Unreal Engine packed (OcclusionRoughnessMetallic), glTF ORM, Unity MetallicSmoothness and HDRP MaskMap are split into their channels, and Normal_DirectX maps get their green channel flipped.
+- **Painter-side plugin:** copy painter_plugin/blender_live_link.py from the ZIP to Documents\Adobe\Adobe Substance 3D Painter\python\plugins and enable it under Python > Plugins in Painter. It adds an export-to-Blender command to Painter's File menu.
+- The link only uses ports 29876 and 29877 on this computer (127.0.0.1).
+- If you already installed the full UE Asset Atlas app, it includes these tools; don't install this ZIP alongside it.
 
 ## Known limits
 

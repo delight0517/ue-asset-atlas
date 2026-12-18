@@ -41,7 +41,7 @@ BLENDER_RECEIVER_PORT = 29877
 IMAGE_EXTS = {".png", ".tga", ".exr", ".tif", ".tiff", ".jpg", ".jpeg"}
 
 CHANNEL_KEYWORDS = {
-    "base_color": ("basecolor", "base_color", "albedo", "diffuse", "color", "col"),
+    "base_color": ("basecolor", "base_color", "albedo", "diffuse", "color", "col", "basemap", "albedotransparency"),
     "metallic": ("metallic", "metalness", "metal"),
     "roughness": ("roughness", "rough"),
     "normal": ("normal_opengl", "normal_directx", "normal", "norm", "nrm"),
@@ -49,7 +49,60 @@ CHANNEL_KEYWORDS = {
     "ao": ("mixed_ao", "ambientocclusion", "ambient_occlusion", "ao"),
     "opacity": ("opacity", "alpha", "transparency"),
     "emissive": ("emissive", "emission", "emit"),
+    # Channel-packed maps written by Substance 3D Painter's engine export presets.
+    "orm": ("occlusionroughnessmetallic", "orm"),  # Unreal Engine (Packed), glTF: R=AO G=rough B=metal
+    "metallic_smoothness": ("metallicsmoothness",),  # Unity: R=metal A=smoothness
+    "mask_map": ("maskmap",),  # Unity HDRP: R=metal G=AO A=smoothness
 }
+
+# Packed map -> {channel: (Separate Color output, invert)}. Alpha is read from the image node.
+PACKED_LAYOUTS = {
+    "orm": {"ao": ("Red", False), "roughness": ("Green", False), "metallic": ("Blue", False)},
+    "metallic_smoothness": {"metallic": ("Red", False), "roughness": ("Alpha", True)},
+    "mask_map": {"metallic": ("Red", False), "ao": ("Green", False), "roughness": ("Alpha", True)},
+}
+
+
+def _packed_sockets(nodes, links, maps: dict, is_udim: bool) -> dict:
+    """Output sockets for channels that only exist inside a packed map."""
+    sockets = {}
+    y = 860
+    for key, layout in PACKED_LAYOUTS.items():
+        path = maps.get(key)
+        if not path or not os.path.isfile(path):
+            continue
+        wanted = {ch: spec for ch, spec in layout.items()
+                  if ch not in sockets and not (ch in maps and os.path.isfile(maps[ch]))}
+        if not wanted:
+            continue
+        tex = _load_image_node(nodes, path, "Non-Color", (-900, y), is_udim=is_udim)
+        sep = nodes.new("ShaderNodeSeparateColor")
+        sep.location = (-700, y)
+        links.new(tex.outputs["Color"], sep.inputs["Color"])
+        for ch, (component, invert) in wanted.items():
+            out = tex.outputs["Alpha"] if component == "Alpha" else sep.outputs[component]
+            if invert:
+                inv = nodes.new("ShaderNodeMath")
+                inv.operation = "SUBTRACT"
+                inv.inputs[0].default_value = 1.0
+                inv.location = (-560, y)
+                links.new(out, inv.inputs[1])
+                out = inv.outputs["Value"]
+            sockets[ch] = out
+        y += 260
+    return sockets
+
+
+def _normal_format_from_name(path: str, default: str = "OpenGL") -> str:
+    """Painter names the DirectX variant 'Normal_DirectX'; trust the name over the default."""
+    stem = os.path.splitext(os.path.basename(path or ""))[0].lower()
+    if stem.endswith("_togl"):  # green-flipped copy made by _opengl_normal_copy
+        return "OpenGL"
+    if "normal_directx" in stem:
+        return "DirectX"
+    if "normal_opengl" in stem:
+        return "OpenGL"
+    return default
 
 _incoming_queue: "queue.Queue[dict]" = queue.Queue()
 _receiver_server = None
@@ -802,6 +855,8 @@ def _apply_pbr_to_material(
     ``for_gltf`` builds the plain layout the glTF exporter understands: AO goes to the
     glTF occlusion input instead of being multiplied in, and there is no bump chain.
     """
+    if maps.get("normal"):
+        normal_format = _normal_format_from_name(maps["normal"], normal_format)
     mat["atlas_pbr_maps"] = json.dumps(
         {"maps": maps, "normal_format": normal_format, "udim": is_udim, "include_height": include_height}
     )
@@ -823,13 +878,17 @@ def _apply_pbr_to_material(
         tex_bc = _load_image_node(nodes, maps["base_color"], "sRGB", (-520, 360), is_udim=is_udim)
         base_socket = tex_bc.outputs["Color"]
 
+    packed = _packed_sockets(nodes, links, maps, is_udim)
+
+    ao_socket = packed.get("ao")
     if "ao" in maps and os.path.isfile(maps["ao"]):
-        tex_ao = _load_image_node(nodes, maps["ao"], "Non-Color", (-520, 620), is_udim=is_udim)
+        ao_socket = _load_image_node(nodes, maps["ao"], "Non-Color", (-520, 620), is_udim=is_udim).outputs["Color"]
+    if ao_socket is not None:
         if for_gltf:
             occlusion = nodes.new("ShaderNodeGroup")
             occlusion.node_tree = _gltf_output_group()
             occlusion.location = (180, 420)
-            links.new(tex_ao.outputs["Color"], occlusion.inputs["Occlusion"])
+            links.new(ao_socket, occlusion.inputs["Occlusion"])
             if base_socket is not None:
                 links.new(base_socket, bsdf.inputs["Base Color"])
         elif base_socket is not None:
@@ -839,20 +898,24 @@ def _apply_pbr_to_material(
             mix.location = (-160, 400)
             mix.inputs["Factor"].default_value = 1.0
             links.new(base_socket, mix.inputs["A"])
-            links.new(tex_ao.outputs["Color"], mix.inputs["B"])
+            links.new(ao_socket, mix.inputs["B"])
             links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
         else:
-            links.new(tex_ao.outputs["Color"], bsdf.inputs["Base Color"])
+            links.new(ao_socket, bsdf.inputs["Base Color"])
     elif base_socket is not None:
         links.new(base_socket, bsdf.inputs["Base Color"])
 
     if "metallic" in maps and os.path.isfile(maps["metallic"]):
         tex = _load_image_node(nodes, maps["metallic"], "Non-Color", (-520, 80), is_udim=is_udim)
         links.new(tex.outputs["Color"], bsdf.inputs["Metallic"])
+    elif "metallic" in packed:
+        links.new(packed["metallic"], bsdf.inputs["Metallic"])
 
     if "roughness" in maps and os.path.isfile(maps["roughness"]):
         tex = _load_image_node(nodes, maps["roughness"], "Non-Color", (-520, -180), is_udim=is_udim)
         links.new(tex.outputs["Color"], bsdf.inputs["Roughness"])
+    elif "roughness" in packed:
+        links.new(packed["roughness"], bsdf.inputs["Roughness"])
 
     normal_out_socket = None
     if "normal" in maps and os.path.isfile(maps["normal"]):
