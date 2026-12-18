@@ -39,6 +39,11 @@ function Install-Comp($c) {
     Write-Host "installed: $($c.id) -> $BinDir"
 }
 function Remove-Comp($c) {
+    if ($c.onRemove) {  # optional hook: component undoes its own system changes (it asks y/N itself)
+        $first = @($c.commands.PSObject.Properties)[0].Value
+        $script = Join-Path (Resolve-Root $c) $first
+        if (Test-Path $script) { & powershell -NoProfile -ExecutionPolicy Bypass -File $script $c.onRemove }
+    }
     foreach ($p in $c.commands.PSObject.Properties) { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $BinDir "$($p.Name).cmd") }
     Set-State @(Get-State | Where-Object { $_ -ne $c.id })
     Write-Host "removed: $($c.id) (source untouched)"

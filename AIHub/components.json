@@ -32,6 +32,45 @@
       "requires": ["Tools/ai_pov_hud.py"],
       "runtime": "pythonw",
       "commands": { "ai-pov-cam": "Tools/ai_pov_hud.py" }
+    },
+    {
+      "id": "claude-duet-todos",
+      "name": "Claude Duet TODO Scanner",
+      "desc": "Read-only pending TODO summary from recent local Claude Code/Duet session logs",
+      "sourceRoot": { "relative": "../devtool/ai_bridge" },
+      "requires": ["claude_todos.py"],
+      "runtime": "python",
+      "commands": { "duet-todos": "claude_todos.py" }
+    },
+    {
+      "id": "duet-live-sync",
+      "name": "Claude Duet Live Sync",
+      "desc": "Opt-in text/ARIA watch and Antigravity delivery",
+      "sourceRoot": { "relative": "." },
+      "requires": ["Tools/duet_live_sync.py", "Tools/duet_sync.py"],
+      "runtime": "python",
+      "commands": { "duet-live-sync": "Tools/duet_live_sync.py" }
+    },
+    {
+      "id": "duet-sync",
+      "name": "Claude Duet Sync Bridge",
+      "desc": "Read-only 3F Browser text/ARIA adapter (agentOwned=true) and Claude Duet <-> Antigravity handoff packet CLI",
+      "sourceRoot": { "relative": "." },
+      "requires": ["Tools/duet_sync.py"],
+      "runtime": "python",
+      "commands": { "duet-sync": "Tools/duet_sync.py" }
+    },
+    {
+      "id": "remote-connect",
+      "name": "Remote Connect",
+      "desc": "Keep claude remote-control alive from real claude.exe (BASE_URL cleared, logon task, auto-reconnect), .local/bin PATH, default model/effort",
+      "platforms": ["windows"],
+      "sourceRoot": { "relative": "." },
+      "requires": ["Tools/remote_connect.ps1"],
+      "runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File",
+      "commands": { "remote-connect": "Tools/remote_connect.ps1" },
+      "onRemove": "uninstall",
+      "docs": "docs/REMOTE_CONNECT.md"
     }
   ]
 }
