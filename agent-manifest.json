@@ -111,17 +111,28 @@
   "tripoIntegration": {
     "script": "tripo-connect.ps1",
     "antigravityPluginId": "antigravity-plugins-partners/plugin/tripo-3d",
+    "requireApiKey": false,
+    "blenderRequiredWithoutApiKey": false,
     "envVar": "TRIPO_API_KEY",
     "dpapiFile": "%LOCALAPPDATA%\\UEAssetAtlas\\secrets\\tripo-api-key.dpapi",
     "apiBase": "https://api.tripo3d.ai/v2/openapi",
+    "tripoWebUrl": "https://studio.tripo3d.ai/",
+    "inboxDir": "%LOCALAPPDATA%\\UEAssetAtlas\\Assets\\TripoInbox",
+    "fallbackBrowser": "3F.Browser",
+    "fallbackBrowserRepo": "https://github.com/delight0517/3F.Browser",
+    "modes": {
+      "api": "Direct Tripo API calls via TRIPO_API_KEY (DPAPI/env) or Antigravity Tripo 3D plugin.",
+      "browser": "No API token and no Blender bridge required. AI agent opens https://studio.tripo3d.ai/ in 3F Browser (or built-in/system browser), downloads GLB/FBX into TripoInbox, and continues into Atlas."
+    },
     "commands": {
       "status": ".\\tripo-connect.ps1 -Action status",
+      "route": ".\\tripo-connect.ps1 -Action route",
       "set": ".\\tripo-connect.ps1 -Action set",
       "setWithEnv": ".\\tripo-connect.ps1 -Action set -SaveToUserEnv",
       "test": ".\\tripo-connect.ps1 -Action test",
       "clear": ".\\tripo-connect.ps1 -Action clear"
     },
-    "securityNote": "Never ask users to paste TRIPO_API_KEY in chat. Use the Antigravity Tripo 3D plugin or tripo-connect.ps1 -Action set (hidden Read-Host -AsSecureString prompt stored via Windows DPAPI)."
+    "securityNote": "Never ask users to paste TRIPO_API_KEY in chat. If no API key is present, automatically fall back to browser mode (3F Browser / Tripo Web) without requiring Blender."
   },
   "skills": [
     "asset-archive",

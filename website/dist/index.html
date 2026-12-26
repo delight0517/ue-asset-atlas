@@ -468,7 +468,7 @@
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-core" checked disabled> UE Asset Atlas v1.0.0 + DCC Bridges (12종)</label>
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-skills" checked> AI Agent Skills 3종 (asset-archive 등)</label>
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-apps"> 필수 앱 자동 설치 — Blender·Python·Git·Node (동의 기반)</label>
-            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-tripo" checked> Tripo 3D 연동 상태 체크 (보안 API 키/플러그인)</label>
+            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-tripo" checked> Tripo 3D 자동 라우팅 (API 없으면 3F Browser/웹 사용)</label>
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-kh" checked> Key Harbor 키보드 설정 클라우드 동기화</label>
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-3f"> 3F Browser 자동 감지·설치 (선택)</label>
           </div>
@@ -491,7 +491,7 @@
           <ul style="margin:10px 0 0 18px;font-size:14px;line-height:1.6;">
             <li><b>GitHub 로그인</b> → 비공개 Gist에서 <b>Key Harbor</b> 설정(<code>CapsLock → 한/영</code>, <code>Shift+CapsLock → 토글</code>) 즉시 복원</li>
             <li><b>Google Drive 로그인</b> → 개인 에셋/기획 문서 동기화</li>
-            <li><b>Tripo 3D 연동</b> → Antigravity <code>Tripo 3D</code> 플러그인 추가 또는 <code>tripo-connect.ps1 -Action set</code> (DPAPI 암호화 저장, 채팅 노출 금지)</li>
+            <li><b>Tripo 3D 자동 라우팅</b> → API 토큰이 있으면 <code>Tripo 3D</code> 플러그인/<code>tripo-connect.ps1</code>(DPAPI) 사용, <b>없으면 Blender 연결 없이 3F Browser/웹(<code>studio.tripo3d.ai</code>)</b>으로 에이전트 플로우 진행</li>
           </ul>
         </article>
       </div>

@@ -32,21 +32,25 @@ iwr "https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/auto-setu
 - `git` — `Git.Git` (https://git-scm.com/download/win)
 - `node` — `OpenJS.NodeJS.LTS` (https://nodejs.org/en/download)
 
-## Tripo 3D Integration (Secure Setup)
+## Tripo 3D Integration (API Optional — 3F Browser Fallback)
 
-**Security rule for AI Agents:** NEVER ask the user to paste their Tripo API key into chat.
-Use either:
-1. **Antigravity Plugin (recommended):** `antigravity-plugins-partners/plugin/tripo-3d`
-2. **Local secure helper script (`tripo-connect.ps1`):** stores the key via Windows DPAPI (`%LOCALAPPDATA%\UEAssetAtlas\secrets\tripo-api-key.dpapi`) or optional `TRIPO_API_KEY` User environment variable.
+**Rule for AI Agents:** Do NOT block the workflow or require a Blender bridge when no Tripo API token exists. Always run `.\tripo-connect.ps1 -Action route` first:
+- **`mode = "api"` (token configured):** Use the Antigravity `Tripo 3D` plugin (`antigravity-plugins-partners/plugin/tripo-3d`) or `TRIPO_API_KEY` (stored via Windows DPAPI / User env var).
+- **`mode = "browser"` (no API token):** Do NOT connect/require Blender. Open `https://studio.tripo3d.ai/` via **3F Browser** (preferred if installed) or the browser agent/default browser, reuse the user's web session, save GLB/FBX outputs to `%LOCALAPPDATA%\UEAssetAtlas\Assets\TripoInbox`, and continue into Atlas.
+
+**Security rule:** NEVER ask the user to paste their Tripo API key into chat.
 
 ```powershell
-# Check if Tripo is configured (never echoes secret)
+# Decide automatically between API mode vs 3F Browser mode (never echoes secret)
+.\tripo-connect.ps1 -Action route
+
+# Check detailed credential + browser fallback status
 .\tripo-connect.ps1 -Action status
 
-# Set key securely via hidden interactive prompt (DPAPI + optional User env var)
+# Optional: set API key securely via hidden interactive prompt (DPAPI + optional User env var)
 .\tripo-connect.ps1 -Action set -SaveToUserEnv
 
-# Verify connectivity & balance without printing the key
+# Optional: verify API connectivity & balance without printing the key
 .\tripo-connect.ps1 -Action test
 ```
 

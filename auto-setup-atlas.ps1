@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 One-shot auto-setup for UE Asset Atlas, DCC bridges, Atlas Painter Mode, AI agent skills,
 consent-based required app installation (Blender, Python, Git, Node), Tripo 3D connection check,
@@ -205,17 +205,18 @@ if ($gdriveInstalled) {
     $actionsNeeded += 'Install Google Drive plugin in Antigravity (provides gdrive CLI + OAuth login)'
 }
 
-# 5. Check Tripo 3D connection status (never echoes secrets)
+# 5. Check Tripo 3D routing mode (API if configured, otherwise 3F Browser / Web — no Blender required)
 $tripoStatus = $null
 if (-not $SkipTripoCheck) {
     try {
         $tripoScript = Ensure-ScriptFile -FileName 'tripo-connect.ps1' -RemoteUrl "$RawBase/tripo-connect.ps1"
         $tripoStatus = (& $tripoScript -Action status | ConvertFrom-Json)
         if (-not $tripoStatus.configured) {
-            $actionsNeeded += 'Tripo 3D not connected yet: add the Tripo 3D plugin in Antigravity (antigravity-plugins-partners/plugin/tripo-3d) OR run .\tripo-connect.ps1 -Action set (hidden prompt)'
+            $browserLabel = if ($tripoStatus.browserFallback.threeFBrowserInstalled) { '3F Browser' } else { '3F Browser / web browser session' }
+            $actionsNeeded += "Tripo API token not set (optional): AI agents will automatically use browser mode via $browserLabel (https://studio.tripo3d.ai/, no Blender connection required). To enable API mode later, add the Tripo 3D plugin or run .\tripo-connect.ps1 -Action set."
         }
     } catch {
-        $tripoStatus = [ordered]@{ ok = $false; configured = $false; error = $_.Exception.Message }
+        $tripoStatus = [ordered]@{ ok = $false; configured = $false; recommendedMode = 'browser'; error = $_.Exception.Message }
     }
 }
 

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Secure local credential helper for connecting Tripo 3D API to UE Asset Atlas & AI agents.
 Never prints, logs, or commits the API key. Stores secrets via Windows DPAPI or optional User env var.
@@ -12,15 +12,26 @@ Never prints, logs, or commits the API key. Stores secrets via Windows DPAPI or 
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('status', 'set', 'test', 'clear')]
+    [ValidateSet('status', 'route', 'set', 'test', 'clear')]
     [string]$Action = 'status',
     [switch]$SaveToUserEnv,
     [string]$SecretsDir = (Join-Path $env:LOCALAPPDATA 'UEAssetAtlas\secrets'),
-    [string]$ApiBase = 'https://api.tripo3d.ai/v2/openapi'
+    [string]$ApiBase = 'https://api.tripo3d.ai/v2/openapi',
+    [string]$TripoWebUrl = 'https://studio.tripo3d.ai/',
+    [string]$InboxDir = (Join-Path $env:LOCALAPPDATA 'UEAssetAtlas\Assets\TripoInbox')
 )
 
 $ErrorActionPreference = 'Stop'
 $DpapiFile = Join-Path $SecretsDir 'tripo-api-key.dpapi'
+
+function Find-ThreeFBrowser {
+    $candidates = @(
+        (Join-Path $env:LOCALAPPDATA '3F.Browser\3F.Browser.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\3F.Browser\3F.Browser.exe'),
+        (Join-Path $env:ProgramFiles '3F.Browser\3F.Browser.exe')
+    )
+    return ($candidates | Where-Object { Test-Path $_ } | Select-Object -First 1)
+}
 
 function Get-TripoKeyInfo {
     $envProc = [System.Environment]::GetEnvironmentVariable('TRIPO_API_KEY', 'Process')
@@ -60,17 +71,75 @@ function Get-TripoKeyInfo {
 switch ($Action) {
     'status' {
         $info = Get-TripoKeyInfo
+        $threeFPath = Find-ThreeFBrowser
+        $recommendedMode = if ($info.configured) { 'api' } else { 'browser' }
         [ordered]@{
             ok = $true
             action = 'status'
             configured = $info.configured
+            recommendedMode = $recommendedMode
             source = $info.source
+            apiKeyRequired = $false
+            blenderRequired = $false
+            browserFallback = [ordered]@{
+                preferredBrowser = if ($threeFPath) { '3F.Browser' } else { 'agent-or-system-browser' }
+                threeFBrowserInstalled = ($null -ne $threeFPath)
+                threeFBrowserPath = $threeFPath
+                tripoWebUrl = $TripoWebUrl
+                inboxDir = $InboxDir
+            }
             dpapiFile = $DpapiFile
             envVar = 'TRIPO_API_KEY'
             apiBase = $ApiBase
             antigravityPluginId = 'antigravity-plugins-partners/plugin/tripo-3d'
-            hint = if ($info.configured) { 'Tripo API credential is ready. Never print TRIPO_API_KEY in chat or logs.' } else { 'Run .\tripo-connect.ps1 -Action set (hidden prompt) OR install the Antigravity Tripo 3D plugin.' }
-        } | ConvertTo-Json -Depth 4
+            hint = if ($info.configured) {
+                'Tripo API credential is ready (mode=api). Never print TRIPO_API_KEY in chat or logs.'
+            } else {
+                'No API token found — use mode=browser via 3F Browser / Tripo Web (no Blender connection required). Optionally add API key later via Antigravity Tripo 3D plugin or .\tripo-connect.ps1 -Action set.'
+            }
+        } | ConvertTo-Json -Depth 5
+    }
+
+    'route' {
+        $info = Get-TripoKeyInfo
+        $threeFPath = Find-ThreeFBrowser
+        New-Item -ItemType Directory -Force -Path $InboxDir | Out-Null
+        if ($info.configured) {
+            [ordered]@{
+                ok = $true
+                action = 'route'
+                mode = 'api'
+                source = $info.source
+                blenderRequired = $false
+                apiBase = $ApiBase
+                inboxDir = $InboxDir
+                steps = @(
+                    'Use TRIPO_API_KEY (or Antigravity Tripo 3D plugin) to generate/process 3D model.',
+                    "Save downloaded GLB/FBX outputs to $InboxDir.",
+                    'Register outputs in UE Asset Atlas.'
+                )
+            } | ConvertTo-Json -Depth 5
+        } else {
+            [ordered]@{
+                ok = $true
+                action = 'route'
+                mode = 'browser'
+                source = 'none'
+                apiKeyRequired = $false
+                blenderRequired = $false
+                preferredBrowser = if ($threeFPath) { '3F.Browser' } else { 'agent-or-system-browser' }
+                threeFBrowserInstalled = ($null -ne $threeFPath)
+                threeFBrowserPath = $threeFPath
+                tripoWebUrl = $TripoWebUrl
+                inboxDir = $InboxDir
+                steps = @(
+                    'Skip API key check and do NOT require Blender connection.',
+                    "Open $TripoWebUrl using $(if ($threeFPath) { '3F Browser' } else { 'the built-in browser agent / default browser' }).",
+                    'Reuse the user logged-in Tripo web session to generate and download GLB/FBX.',
+                    "Place downloaded files in $InboxDir and import/register in UE Asset Atlas."
+                )
+            } | ConvertTo-Json -Depth 5
+        }
     }
 
     'set' {
