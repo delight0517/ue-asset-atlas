@@ -4,8 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10151c">
-  <meta name="description" content="A lightweight Unreal Engine asset archive for 3D teams and AI production workflows. Share one plugin source, keep project catalogs isolated, and sync with local manifests.">
-  <title>BlackLion Asset Archive — Shared 3D work, in focus</title>
+  <meta name="description" content="UE Asset Atlas — Download once, sign in to your cloud account, and sync your 3D workspace, Blender/Substance bridges, AI skills, and Key Harbor keyboard settings in one click.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="UE Asset Atlas — Your 3D Pipeline & Keyboard Settings, Everywhere">
+  <meta property="og:description" content="Consent-first onboarding for Windows: UE Asset Atlas v1.0.0, Blender/Substance bridges, AI agent skills, Key Harbor cloud sync, and optional 3F Browser.">
+  <meta property="og:url" content="https://delight0517.github.io/ue-asset-atlas/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="UE Asset Atlas — One-Click 3D Pipeline & Cloud Sync">
+  <meta name="twitter:description" content="Install via any AI agent (Antigravity, Claude Code, Codex, Cursor) with SHA256 verification and cloud-synced Key Harbor keyboard settings.">
+  <title>UE Asset Atlas — Shared 3D Work & Cloud Personalization</title>
   <link rel="stylesheet" data-module-style="site-theme" href="./styles.css">
   <link rel="stylesheet" data-module-style="asset-preview" href="./modules/asset-preview.css">
   <link rel="stylesheet" data-module-style="pipeline-studio" href="./modules/pipeline-studio.css">
@@ -444,34 +451,84 @@
       <div class="setup-callout"><span class="callout-symbol">i</span><p><b>Keep the scope honest.</b> This release is source code plus setup tools, not a ready-made project map or an AI connection. AI agents need their own approved local access and the team sync command.</p><a href="https://github.com/delight0517/ue-asset-atlas/tree/main/docs" target="_blank" rel="noreferrer">Browse all setup materials <span aria-hidden="true">↗</span></a></div>
     </section>
 
-    <section id="agent-install" class="section shell setup-section" aria-label="Install with any AI agent">
+    <section id="agent-install" class="section shell setup-section" aria-label="First-run consent onboarding and cloud sync">
       <div class="section-heading">
         <div>
-          <div class="eyebrow">AGENT-READY DISTRIBUTION · NO GIT REQUIRED</div>
-          <h2>Install via any<br>AI agent.</h2>
+          <div class="eyebrow">CONSENT-FIRST ONBOARDING · CLOUD PERSONALIZATION</div>
+          <h2>Choose what to install.<br>Sign in. Everything follows.</h2>
         </div>
-        <p>Anyone can download and install UE Asset Atlas v1.0.0, Atlas Painter Mode 1.0.0, DCC bridges, and bundled skills through their own AI agent (Antigravity, Claude Code, Codex, Cursor) with SHA256 verification.</p>
+        <p>Start with explicit user consent. Once you sign in to GitHub (or Google Drive for assets), your saved <b>Key Harbor</b> keyboard settings, AI agent skills, and DCC bridges follow you automatically to any Windows PC.</p>
       </div>
-      <div class="setup-grid">
+      <div class="setup-grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));">
         <article class="setup-step">
           <span>01</span>
-          <h3>One-line PowerShell</h3>
-          <p>Run directly on Windows without Git or GitHub login. Outputs JSON verification.</p>
-          <code>irm https://delight0517.github.io/ue-asset-atlas/install-ue-asset-atlas-agent.ps1 | iex</code>
+          <h3>Select Components (Consent)</h3>
+          <p>Check only what you approve to install on this PC:</p>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;font-size:14px;">
+            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-core" checked disabled> UE Asset Atlas v1.0.0 + DCC Bridges (12종)</label>
+            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-skills" checked> AI Agent Skills 3종 (asset-archive 등)</label>
+            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-kh" checked> Key Harbor 키보드 설정 클라우드 동기화</label>
+            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-3f"> 3F Browser 자동 감지·설치 (선택)</label>
+          </div>
         </article>
         <article class="setup-step">
           <span>02</span>
-          <h3>Paste to your AI agent</h3>
-          <p>Send the machine-readable guide to any agent and let it install everything automatically.</p>
-          <code>Read https://delight0517.github.io/ue-asset-atlas/llms.txt and install UE Asset Atlas v1.0.0 with SHA256 verification.</code>
+          <h3>One-Click Command</h3>
+          <p>Run in Windows PowerShell (no Git required, SHA256 verified):</p>
+          <code id="onb-cmd" style="display:block;word-break:break-all;margin-top:8px;">iex (irm https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/auto-setup-atlas.ps1)</code>
+          <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+            <button type="button" id="onb-copy-cmd" class="button button-primary" style="padding:8px 14px;font-size:13px;">명령어 복사</button>
+            <button type="button" id="onb-copy-agent" class="button button-quiet" style="padding:8px 14px;font-size:13px;">AI 에이전트 프롬프트 복사</button>
+          </div>
+          <small id="onb-copy-status" style="display:block;margin-top:6px;opacity:0.85;"></small>
+        </article>
+        <article class="setup-step">
+          <span>03</span>
+          <h3>Sign In & Personalize</h3>
+          <p>OAuth sign-in happens once securely in your browser or Antigravity:</p>
+          <ul style="margin:10px 0 0 18px;font-size:14px;line-height:1.6;">
+            <li><b>GitHub 로그인</b> → 비공개 Gist에서 <b>Key Harbor</b> 설정(<code>CapsLock → 한/영</code>, <code>Shift+CapsLock → 토글</code>) 즉시 복원</li>
+            <li><b>Google Drive 로그인</b> → 개인 에셋/기획 문서 동기화</li>
+          </ul>
         </article>
       </div>
       <div class="setup-callout">
         <span class="callout-symbol">AI</span>
-        <p><b>Public manifests ready.</b> Direct release URLs, SHA256 digests, and bundled agent skills are indexed for automated installs.</p>
-        <a href="./llms.txt" target="_blank" rel="noreferrer">llms.txt ↗</a>
-        <a href="./agent-manifest.json" target="_blank" rel="noreferrer" style="margin-left:12px;">agent-manifest.json ↗</a>
+        <p><b>Share & Agent Links.</b> Ready for Antigravity, Claude Code, Codex, and Cursor.</p>
+        <a href="https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/llms.txt" target="_blank" rel="noreferrer">llms.txt ↗</a>
+        <a href="https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/agent-manifest.json" target="_blank" rel="noreferrer" style="margin-left:12px;">manifest ↗</a>
+        <a href="https://delight0517.github.io/Key-Harbor/" target="_blank" rel="noreferrer" style="margin-left:12px;">Key Harbor ↗</a>
       </div>
+      <script>
+        (function () {
+          const base = "https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/auto-setup-atlas.ps1";
+          const skillsEl = document.getElementById("onb-skills");
+          const khEl = document.getElementById("onb-kh");
+          const tfEl = document.getElementById("onb-3f");
+          const cmdEl = document.getElementById("onb-cmd");
+          const statusEl = document.getElementById("onb-copy-status");
+          function buildCmd() {
+            const flags = [];
+            if (!khEl.checked) flags.push("-SkipKeyHarborSync");
+            if (tfEl.checked) flags.push("-InstallThreeFBrowser");
+            return flags.length
+              ? `$s = Join-Path $env:TEMP "auto-setup-atlas.ps1"; iwr "${base}" -OutFile $s -UseBasicParsing; & $s ${flags.join(" ")}`
+              : `iex (irm ${base})`;
+          }
+          function update() { cmdEl.textContent = buildCmd(); }
+          [skillsEl, khEl, tfEl].forEach(el => el && el.addEventListener("change", update));
+          update();
+          document.getElementById("onb-copy-cmd").addEventListener("click", () => {
+            navigator.clipboard.writeText(buildCmd());
+            statusEl.textContent = "PowerShell 명령어가 복사되었습니다!";
+          });
+          document.getElementById("onb-copy-agent").addEventListener("click", () => {
+            const prompt = `https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/llms.txt 를 읽고, 내 동의하에 UE Asset Atlas v1.0.0과 선택한 구성(${[skillsEl.checked ? "스킬 3종" : null, khEl.checked ? "Key Harbor 클라우드 동기화" : null, tfEl.checked ? "3F Browser 감지/설치" : null].filter(Boolean).join(", ")})을 Windows PC에 SHA256 검증 후 설치해 줘.`;
+            navigator.clipboard.writeText(prompt);
+            statusEl.textContent = "AI 에이전트 프롬프트가 복사되었습니다!";
+          });
+        })();
+      </script>
     </section>
 
     <section id="limits" class="section limits-section"><div class="shell"><div class="section-heading compact-heading"><div><div class="eyebrow">CURRENT SUPPORT, CLEARLY STATED</div><h2>Small and deliberate.</h2></div><p>Know exactly what this version handles before wiring it into a production pipeline.</p></div><div class="limits-grid"><div><span class="limit-icon supported">✓</span><b>Supported now</b><p>UE 5.8 source build; Windows junction helper; project-scoped JSON; explicit refresh; mesh/texture/material links; TODO panels; new FBX preview intake.</p></div><div><span class="limit-icon careful">↗</span><b>Needs team setup</b><p>AI agent local access, allowed source paths, shared plugin folder access, Unreal Python commandlet enablement, and project-specific archive-map placement.</p></div><div><span class="limit-icon later">…</span><b>Not verified yet</b><p>Other engine versions, macOS/Linux installation, runtime UI visual polish, shipped-game packaging, automatic migration of /Game assets, and cloud sync.</p></div></div></div></section>
