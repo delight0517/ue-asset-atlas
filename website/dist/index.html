@@ -444,6 +444,36 @@
       <div class="setup-callout"><span class="callout-symbol">i</span><p><b>Keep the scope honest.</b> This release is source code plus setup tools, not a ready-made project map or an AI connection. AI agents need their own approved local access and the team sync command.</p><a href="https://github.com/delight0517/ue-asset-atlas/tree/main/docs" target="_blank" rel="noreferrer">Browse all setup materials <span aria-hidden="true">↗</span></a></div>
     </section>
 
+    <section id="agent-install" class="section shell setup-section" aria-label="Install with any AI agent">
+      <div class="section-heading">
+        <div>
+          <div class="eyebrow">AGENT-READY DISTRIBUTION · NO GIT REQUIRED</div>
+          <h2>Install via any<br>AI agent.</h2>
+        </div>
+        <p>Anyone can download and install UE Asset Atlas v1.0.0, Atlas Painter Mode 1.0.0, DCC bridges, and bundled skills through their own AI agent (Antigravity, Claude Code, Codex, Cursor) with SHA256 verification.</p>
+      </div>
+      <div class="setup-grid">
+        <article class="setup-step">
+          <span>01</span>
+          <h3>One-line PowerShell</h3>
+          <p>Run directly on Windows without Git or GitHub login. Outputs JSON verification.</p>
+          <code>irm https://delight0517.github.io/ue-asset-atlas/install-ue-asset-atlas-agent.ps1 | iex</code>
+        </article>
+        <article class="setup-step">
+          <span>02</span>
+          <h3>Paste to your AI agent</h3>
+          <p>Send the machine-readable guide to any agent and let it install everything automatically.</p>
+          <code>Read https://delight0517.github.io/ue-asset-atlas/llms.txt and install UE Asset Atlas v1.0.0 with SHA256 verification.</code>
+        </article>
+      </div>
+      <div class="setup-callout">
+        <span class="callout-symbol">AI</span>
+        <p><b>Public manifests ready.</b> Direct release URLs, SHA256 digests, and bundled agent skills are indexed for automated installs.</p>
+        <a href="./llms.txt" target="_blank" rel="noreferrer">llms.txt ↗</a>
+        <a href="./agent-manifest.json" target="_blank" rel="noreferrer" style="margin-left:12px;">agent-manifest.json ↗</a>
+      </div>
+    </section>
+
     <section id="limits" class="section limits-section"><div class="shell"><div class="section-heading compact-heading"><div><div class="eyebrow">CURRENT SUPPORT, CLEARLY STATED</div><h2>Small and deliberate.</h2></div><p>Know exactly what this version handles before wiring it into a production pipeline.</p></div><div class="limits-grid"><div><span class="limit-icon supported">✓</span><b>Supported now</b><p>UE 5.8 source build; Windows junction helper; project-scoped JSON; explicit refresh; mesh/texture/material links; TODO panels; new FBX preview intake.</p></div><div><span class="limit-icon careful">↗</span><b>Needs team setup</b><p>AI agent local access, allowed source paths, shared plugin folder access, Unreal Python commandlet enablement, and project-specific archive-map placement.</p></div><div><span class="limit-icon later">…</span><b>Not verified yet</b><p>Other engine versions, macOS/Linux installation, runtime UI visual polish, shipped-game packaging, automatic migration of /Game assets, and cloud sync.</p></div></div></div></section>
 
     <section class="final-cta shell"><div class="cta-orbit" aria-hidden="true"><span></span><i></i><b></b></div><div class="eyebrow">OPEN SOURCE · MIT</div><h2>Make the next handoff<br><span>easy to pick up.</span></h2><p>Use the sample manifest, adapt the AI team contract, and keep every asset tied to its real project and source.</p><div class="hero-actions centered"><a class="button button-primary" href="https://github.com/delight0517/ue-asset-atlas" target="_blank" rel="noreferrer">Get the source <span aria-hidden="true">↗</span></a><a class="button button-quiet" href="https://github.com/delight0517/ue-asset-atlas/blob/main/LICENSE" target="_blank" rel="noreferrer">Read the MIT license</a></div></section>

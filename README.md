@@ -20,6 +20,22 @@ Product site: [UE Asset Atlas](https://ue-asset-atlas.rogan2534.chatgpt.site) ·
 - Apply AI-authored placement manifests in one deterministic pass to a dedicated QA level; cache each distinct mesh, ground instances and reject unintended bounds overlaps.
 - Connect an approved fixed-camera reference-shot manifest to a QA placement and preserve the locked camera/crop for later render comparison.
 
+## Install with an AI Agent (No Git / No Login)
+
+Anyone can download and install UE Asset Atlas v1.0.0, Atlas Painter Mode 1.0.0, DCC bridge plugins, and bundled skills through any AI agent (Antigravity, Claude Code, Codex, Cursor) using public HTTPS links and SHA256 verification:
+
+```powershell
+irm https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/install-ue-asset-atlas-agent.ps1 | iex
+```
+
+Or paste this into your AI agent:
+
+```text
+Read https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/llms.txt and install UE Asset Atlas v1.0.0, Atlas Painter Mode 1.0.0, and the bundled skills on my Windows PC with SHA256 verification.
+```
+
+See [AGENT_INSTALL.md](AGENT_INSTALL.md), [llms.txt](llms.txt), and [agent-manifest.json](agent-manifest.json).
+
 ## Install on Windows / UE 5.8
 
 1. Close the target Unreal project normally.

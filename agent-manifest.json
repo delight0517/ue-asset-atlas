@@ -1,0 +1,77 @@
+{
+  "name": "UE Asset Atlas",
+  "id": "delight0517/ue-asset-atlas",
+  "version": "1.0.0",
+  "license": "MIT",
+  "platform": "windows-x64",
+  "repository": "https://github.com/delight0517/ue-asset-atlas",
+  "homepage": "https://delight0517.github.io/ue-asset-atlas/",
+  "installDir": "%LOCALAPPDATA%\\UEAssetAtlas\\App",
+  "assetsDir": "%LOCALAPPDATA%\\UEAssetAtlas\\Assets",
+  "oneLineInstallPowerShell": "irm https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/install-ue-asset-atlas-agent.ps1 | iex",
+  "artifacts": [
+    {
+      "id": "ue-asset-atlas-windows-zip",
+      "release": "v1.0.0",
+      "fileName": "UE-Asset-Atlas-v1.0.0-Windows.zip",
+      "url": "https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-v1.0.0-Windows.zip",
+      "sizeBytes": 854429,
+      "sha256": "8bedf1fd744939315967d9aa4684eaf496c17a58ae33e84675f533c5bc913fa6",
+      "required": true
+    },
+    {
+      "id": "ue-asset-atlas-setup-exe",
+      "release": "v1.0.0",
+      "fileName": "UE-Asset-Atlas-Setup-v1.0.0.exe",
+      "url": "https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-Setup-v1.0.0.exe",
+      "sizeBytes": 1116672,
+      "sha256": "f92add91f047e7e7057b7bb5c6331be27d9beef205ee6cfecbbb9181f9ca6621",
+      "required": false
+    },
+    {
+      "id": "atlas-painter-mode-blender-addon",
+      "release": "atlas-painter-mode-v1.0.0",
+      "fileName": "atlas-painter-mode-1.0.0.zip",
+      "url": "https://github.com/delight0517/ue-asset-atlas/releases/download/atlas-painter-mode-v1.0.0/atlas-painter-mode-1.0.0.zip",
+      "sizeBytes": 114646,
+      "sha256": "024f20441c268a28cc4de1696b97fb369d0faedacd222330afd84a8866c1aea2",
+      "license": "GPL-3.0-or-later",
+      "required": false
+    },
+    {
+      "id": "source-main-zip",
+      "release": "main",
+      "fileName": "ue-asset-atlas-main.zip",
+      "url": "https://github.com/delight0517/ue-asset-atlas/archive/refs/heads/main.zip",
+      "required": false
+    }
+  ],
+  "skills": [
+    "asset-archive",
+    "fast-deliverables",
+    "presentation-builder"
+  ],
+  "keyHarborSync": {
+    "repository": "https://github.com/delight0517/Key-Harbor",
+    "localSettingsDir": "%LOCALAPPDATA%\\KeyHarbor",
+    "script": "key-harbor-sync.ps1",
+    "backend": "github-private-gist",
+    "profileFileName": "atlas-keyharbor-profile.json",
+    "commands": {
+      "status": ".\\key-harbor-sync.ps1 -Action status",
+      "push": ".\\key-harbor-sync.ps1 -Action push",
+      "pull": ".\\key-harbor-sync.ps1 -Action pull"
+    }
+  },
+  "threeFBrowser": {
+    "windowsSourceRepo": "https://github.com/delight0517/3F.Browser",
+    "macOSReleaseRepo": "https://github.com/delight0517-art/3f-browser",
+    "macOSLatestTag": "v0.1.0-b60",
+    "autoSetupFlag": "-InstallThreeFBrowser"
+  },
+  "verification": {
+    "executablePath": "%LOCALAPPDATA%\\UEAssetAtlas\\App\\ue_asset_atlas.exe",
+    "uninstallRegistryKey": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\UEAssetAtlas",
+    "desktopShortcut": "UE Asset Atlas.lnk"
+  }
+}

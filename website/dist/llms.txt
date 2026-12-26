@@ -1,0 +1,50 @@
+# UE Asset Atlas
+
+> Unified Rust + Unreal Engine 5.8 Asset Catalog + Blender & Substance 3D Painter Two-Way Bridge (MIT).
+
+## Quick Install for AI Agents (Windows PowerShell)
+
+No Git or GitHub login required. All release binaries are public HTTPS downloads.
+
+```powershell
+# Download & install UE Asset Atlas v1.0.0 + Atlas Painter Mode 1.0.0 + DCC bridges + Agent skills
+irm https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/install-ue-asset-atlas-agent.ps1 | iex
+```
+
+## Direct Download URLs
+
+- Windows App ZIP (v1.0.0): https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-v1.0.0-Windows.zip
+  - SHA256: `8bedf1fd744939315967d9aa4684eaf496c17a58ae33e84675f533c5bc913fa6`
+- Windows Setup EXE (v1.0.0): https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-Setup-v1.0.0.exe
+  - SHA256: `f92add91f047e7e7057b7bb5c6331be27d9beef205ee6cfecbbb9181f9ca6621`
+- Atlas Painter Mode Blender Add-on (v1.0.0): https://github.com/delight0517/ue-asset-atlas/releases/download/atlas-painter-mode-v1.0.0/atlas-painter-mode-1.0.0.zip
+  - SHA256: `024f20441c268a28cc4de1696b97fb369d0faedacd222330afd84a8866c1aea2`
+- Source Archive (main): https://github.com/delight0517/ue-asset-atlas/archive/refs/heads/main.zip
+- Machine-readable Manifest: https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/agent-manifest.json
+
+## Bundled Agent Skills
+
+- `skills/asset-archive/SKILL.md`
+- `skills/fast-deliverables/SKILL.md`
+- `skills/presentation-builder/SKILL.md`
+
+## Key Harbor Keyboard Settings Sync (Follow-Me on Login)
+
+After signing in to GitHub (`gh`), users can keep their `%LOCALAPPDATA%\KeyHarbor` keyboard and mouse settings synced via a private GitHub Gist (`atlas-keyharbor-profile.json`):
+
+```powershell
+# Save current PC keyboard settings to your signed-in GitHub account
+.\key-harbor-sync.ps1 -Action push
+
+# Restore immediately on any new PC after logging in
+.\key-harbor-sync.ps1 -Action pull
+
+# Check local + cloud sync status
+.\key-harbor-sync.ps1 -Action status
+```
+
+## Post-Install Verification
+
+- App binary: `%LOCALAPPDATA%\UEAssetAtlas\App\ue_asset_atlas.exe`
+- Uninstall key: `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\UEAssetAtlas`
+- Standalone Blender ZIP: `%LOCALAPPDATA%\UEAssetAtlas\Assets\atlas-painter-mode-1.0.0.zip`
