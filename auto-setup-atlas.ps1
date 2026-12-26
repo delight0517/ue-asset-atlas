@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
 One-shot auto-setup for UE Asset Atlas, DCC bridges, Atlas Painter Mode, AI agent skills,
+consent-based required app installation (Blender, Python, Git, Node), Tripo 3D connection check,
 and connected-account sync (Key Harbor keyboard profile + plugin/login checklist).
 
-NOTE: OAuth login for Google / GitHub cannot be bypassed for security reasons.
-This script automates everything else and tells you in one place if any single sign-in is still needed.
+NOTE: OAuth login for Google / GitHub and API keys for Tripo cannot be bypassed for security reasons.
+This script automates everything else and never installs extra apps without explicit user consent.
 #>
 [CmdletBinding()]
 param(
@@ -13,12 +14,17 @@ param(
     [string]$SkillsDir = (Join-Path $env:USERPROFILE '.gemini\config\skills'),
     [switch]$SkipAppInstall,
     [switch]$SkipKeyHarborSync,
+    [switch]$SkipTripoCheck,
+    [switch]$InstallMissingApps,
+    [string[]]$Apps = @('blender', 'python', 'git', 'node'),
+    [switch]$Interactive,
     [switch]$InstallThreeFBrowser
 )
 
 $ErrorActionPreference = 'Stop'
 $ScriptDir = $PSScriptRoot
 $StatusFile = Join-Path (Split-Path -Parent $InstallDir) 'setup-status.json'
+$RawBase = 'https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main'
 
 function Ensure-ScriptFile {
     param([string]$FileName, [string]$RemoteUrl)
@@ -30,18 +36,138 @@ function Ensure-ScriptFile {
     return $cachePath
 }
 
+function Find-AppBinary {
+    param([hashtable]$Spec)
+    foreach ($cmd in $Spec.Commands) {
+        $found = Get-Command $cmd -ErrorAction SilentlyContinue
+        if ($found) {
+            if ($cmd -eq 'python' -and $found.Source -match 'WindowsApps\\python\.exe$') {
+                continue
+            }
+            return $found.Source
+        }
+    }
+    foreach ($glob in $Spec.PathGlobs) {
+        $expanded = [Environment]::ExpandEnvironmentVariables($glob)
+        $hit = Get-Item -Path $expanded -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+        if ($hit) { return $hit.FullName }
+    }
+    return $null
+}
+
 $actionsNeeded = @()
 
 # 1. Install UE Asset Atlas + DCC bridges + Atlas Painter Mode + Skills
 $appResult = $null
 $exePath = Join-Path $InstallDir 'ue_asset_atlas.exe'
 if (-not $SkipAppInstall -and -not (Test-Path $exePath)) {
-    $installer = Ensure-ScriptFile -FileName 'install-ue-asset-atlas-agent.ps1' -RemoteUrl 'https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/install-ue-asset-atlas-agent.ps1'
+    $installer = Ensure-ScriptFile -FileName 'install-ue-asset-atlas-agent.ps1' -RemoteUrl "$RawBase/install-ue-asset-atlas-agent.ps1"
     $rawApp = & $installer -InstallDir $InstallDir -AssetsDir $AssetsDir -SkillsDir $SkillsDir
     try { $appResult = ($rawApp | Out-String | ConvertFrom-Json) } catch { $appResult = @{ raw = ($rawApp | Out-String) } }
 }
 
-# 2. Check GitHub CLI login & sync Key Harbor keyboard profile
+# 2. Detect (and with explicit consent, install) required external apps
+$appCatalog = [ordered]@{
+    blender = @{
+        Name = 'Blender'
+        WingetId = 'BlenderFoundation.Blender'
+        DownloadUrl = 'https://www.blender.org/download/'
+        Commands = @('blender')
+        PathGlobs = @(
+            '%ProgramFiles%\Blender Foundation\Blender*\blender.exe',
+            '%LOCALAPPDATA%\Programs\Blender Foundation\Blender*\blender.exe'
+        )
+        RequiredFor = '3D modeling, FBX/GLB prep, Atlas Painter Mode add-on'
+    }
+    python = @{
+        Name = 'Python 3.12'
+        WingetId = 'Python.Python.3.12'
+        DownloadUrl = 'https://www.python.org/downloads/windows/'
+        Commands = @('python', 'py')
+        PathGlobs = @(
+            '%LOCALAPPDATA%\Programs\Python\Python3*\python.exe',
+            '%ProgramFiles%\Python3*\python.exe'
+        )
+        RequiredFor = 'Automation tools, AI POV HUD, Unreal/Blender helper scripts'
+    }
+    git = @{
+        Name = 'Git for Windows'
+        WingetId = 'Git.Git'
+        DownloadUrl = 'https://git-scm.com/download/win'
+        Commands = @('git')
+        PathGlobs = @(
+            '%ProgramFiles%\Git\cmd\git.exe',
+            '%LOCALAPPDATA%\Programs\Git\cmd\git.exe'
+        )
+        RequiredFor = 'Repository clone, source sync, version control'
+    }
+    node = @{
+        Name = 'Node.js LTS'
+        WingetId = 'OpenJS.NodeJS.LTS'
+        DownloadUrl = 'https://nodejs.org/en/download'
+        Commands = @('node')
+        PathGlobs = @(
+            '%ProgramFiles%\nodejs\node.exe'
+        )
+        RequiredFor = 'Optional web tools & MCP servers'
+    }
+}
+
+$wingetAvailable = $null -ne (Get-Command 'winget' -ErrorAction SilentlyContinue)
+$requiredAppsStatus = [ordered]@{}
+$selectedApps = @($Apps | ForEach-Object { $_.ToLowerInvariant().Trim() } | Where-Object { $appCatalog.Contains($_) })
+
+foreach ($appId in $selectedApps) {
+    $spec = $appCatalog[$appId]
+    $foundPath = Find-AppBinary -Spec $spec
+    $installStatus = if ($foundPath) { 'already_installed' } else { 'missing' }
+
+    if (-not $foundPath) {
+        $doInstall = $false
+        if ($InstallMissingApps) {
+            $doInstall = $true
+        } elseif ($Interactive) {
+            $ans = Read-Host -Prompt "$($spec.Name) is missing ($($spec.RequiredFor)). Download and install via winget? [y/N]"
+            if ($ans -match '^(y|yes)$') { $doInstall = $true }
+        }
+
+        if ($doInstall) {
+            if ($wingetAvailable) {
+                try {
+                    & winget install --id $spec.WingetId --exact --source winget --accept-source-agreements --accept-package-agreements
+                    if ($LASTEXITCODE -eq 0) {
+                        $foundPath = Find-AppBinary -Spec $spec
+                        $installStatus = 'installed_via_winget'
+                    } else {
+                        $installStatus = "winget_failed_exit_$LASTEXITCODE"
+                        $actionsNeeded += "$($spec.Name) auto-install failed via winget (exit $LASTEXITCODE). Download manually: $($spec.DownloadUrl)"
+                    }
+                } catch {
+                    $installStatus = 'winget_error'
+                    $actionsNeeded += "$($spec.Name) auto-install error: $($_.Exception.Message). Download manually: $($spec.DownloadUrl)"
+                }
+            } else {
+                $installStatus = 'winget_unavailable'
+                $actionsNeeded += "winget not available to install $($spec.Name). Download manually: $($spec.DownloadUrl)"
+            }
+        } else {
+            $installStatus = 'missing_awaiting_consent'
+            $actionsNeeded += "$($spec.Name) is not installed ($($spec.RequiredFor)). Re-run with -InstallMissingApps (with user consent) or download: $($spec.DownloadUrl)"
+        }
+    }
+
+    $requiredAppsStatus[$appId] = [ordered]@{
+        name = $spec.Name
+        installed = ($null -ne $foundPath)
+        path = $foundPath
+        wingetId = $spec.WingetId
+        status = $installStatus
+        downloadUrl = $spec.DownloadUrl
+        requiredFor = $spec.RequiredFor
+    }
+}
+
+# 3. Check GitHub CLI login & sync Key Harbor keyboard profile
 $ghInstalled = $null -ne (Get-Command 'gh' -ErrorAction SilentlyContinue)
 $ghLoggedIn = $false
 $keyHarborResult = $null
@@ -51,7 +177,7 @@ if ($ghInstalled) {
         $ghLoggedIn = $true
         if (-not $SkipKeyHarborSync) {
             try {
-                $khScript = Ensure-ScriptFile -FileName 'key-harbor-sync.ps1' -RemoteUrl 'https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/key-harbor-sync.ps1'
+                $khScript = Ensure-ScriptFile -FileName 'key-harbor-sync.ps1' -RemoteUrl "$RawBase/key-harbor-sync.ps1"
                 $keyHarborResult = (& $khScript -Action pull | ConvertFrom-Json)
             } catch {
                 $keyHarborResult = [ordered]@{ ok = $false; error = $_.Exception.Message }
@@ -64,7 +190,7 @@ if ($ghInstalled) {
     $actionsNeeded += 'Install GitHub plugin in Antigravity (provides gh CLI + OAuth login)'
 }
 
-# 3. Check Google Drive CLI login
+# 4. Check Google Drive CLI login
 $gdriveInstalled = $null -ne (Get-Command 'gdrive' -ErrorAction SilentlyContinue)
 $gdriveLoggedIn = $false
 if ($gdriveInstalled) {
@@ -79,7 +205,21 @@ if ($gdriveInstalled) {
     $actionsNeeded += 'Install Google Drive plugin in Antigravity (provides gdrive CLI + OAuth login)'
 }
 
-# 4. Detect (and optionally install) 3F Browser
+# 5. Check Tripo 3D connection status (never echoes secrets)
+$tripoStatus = $null
+if (-not $SkipTripoCheck) {
+    try {
+        $tripoScript = Ensure-ScriptFile -FileName 'tripo-connect.ps1' -RemoteUrl "$RawBase/tripo-connect.ps1"
+        $tripoStatus = (& $tripoScript -Action status | ConvertFrom-Json)
+        if (-not $tripoStatus.configured) {
+            $actionsNeeded += 'Tripo 3D not connected yet: add the Tripo 3D plugin in Antigravity (antigravity-plugins-partners/plugin/tripo-3d) OR run .\tripo-connect.ps1 -Action set (hidden prompt)'
+        }
+    } catch {
+        $tripoStatus = [ordered]@{ ok = $false; configured = $false; error = $_.Exception.Message }
+    }
+}
+
+# 6. Detect (and optionally install) 3F Browser
 $threeFCandidates = @(
     (Join-Path $env:LOCALAPPDATA '3F.Browser\3F.Browser.exe'),
     (Join-Path $env:LOCALAPPDATA 'Programs\3F.Browser\3F.Browser.exe'),
@@ -115,7 +255,7 @@ if (-not $threeFPath -and $InstallThreeFBrowser) {
     }
 }
 
-# 5. Detect installed Antigravity skills
+# 7. Detect installed Antigravity skills
 $installedSkills = @()
 if (Test-Path $SkillsDir) {
     $installedSkills = @(Get-ChildItem -Path $SkillsDir -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
@@ -129,6 +269,7 @@ $summary = [ordered]@{
         exePath = $exePath
         installResult = $appResult
     }
+    requiredApps = $requiredAppsStatus
     skills = [ordered]@{
         dir = $SkillsDir
         installed = $installedSkills
@@ -139,6 +280,7 @@ $summary = [ordered]@{
         gdriveCliInstalled = $gdriveInstalled
         gdriveLoggedIn = $gdriveLoggedIn
     }
+    tripo = $tripoStatus
     threeFBrowser = [ordered]@{
         installed = ($null -ne $threeFPath)
         exePath = $threeFPath

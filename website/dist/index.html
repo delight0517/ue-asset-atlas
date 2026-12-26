@@ -467,6 +467,8 @@
           <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;font-size:14px;">
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-core" checked disabled> UE Asset Atlas v1.0.0 + DCC Bridges (12종)</label>
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-skills" checked> AI Agent Skills 3종 (asset-archive 등)</label>
+            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-apps"> 필수 앱 자동 설치 — Blender·Python·Git·Node (동의 기반)</label>
+            <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-tripo" checked> Tripo 3D 연동 상태 체크 (보안 API 키/플러그인)</label>
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-kh" checked> Key Harbor 키보드 설정 클라우드 동기화</label>
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="onb-3f"> 3F Browser 자동 감지·설치 (선택)</label>
           </div>
@@ -485,10 +487,11 @@
         <article class="setup-step">
           <span>03</span>
           <h3>Sign In & Personalize</h3>
-          <p>OAuth sign-in happens once securely in your browser or Antigravity:</p>
+          <p>OAuth sign-in & API keys happen securely outside chat:</p>
           <ul style="margin:10px 0 0 18px;font-size:14px;line-height:1.6;">
             <li><b>GitHub 로그인</b> → 비공개 Gist에서 <b>Key Harbor</b> 설정(<code>CapsLock → 한/영</code>, <code>Shift+CapsLock → 토글</code>) 즉시 복원</li>
             <li><b>Google Drive 로그인</b> → 개인 에셋/기획 문서 동기화</li>
+            <li><b>Tripo 3D 연동</b> → Antigravity <code>Tripo 3D</code> 플러그인 추가 또는 <code>tripo-connect.ps1 -Action set</code> (DPAPI 암호화 저장, 채팅 노출 금지)</li>
           </ul>
         </article>
       </div>
@@ -503,12 +506,16 @@
         (function () {
           const base = "https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/auto-setup-atlas.ps1";
           const skillsEl = document.getElementById("onb-skills");
+          const appsEl = document.getElementById("onb-apps");
+          const tripoEl = document.getElementById("onb-tripo");
           const khEl = document.getElementById("onb-kh");
           const tfEl = document.getElementById("onb-3f");
           const cmdEl = document.getElementById("onb-cmd");
           const statusEl = document.getElementById("onb-copy-status");
           function buildCmd() {
             const flags = [];
+            if (appsEl.checked) flags.push("-InstallMissingApps");
+            if (!tripoEl.checked) flags.push("-SkipTripoCheck");
             if (!khEl.checked) flags.push("-SkipKeyHarborSync");
             if (tfEl.checked) flags.push("-InstallThreeFBrowser");
             return flags.length
@@ -516,14 +523,21 @@
               : `iex (irm ${base})`;
           }
           function update() { cmdEl.textContent = buildCmd(); }
-          [skillsEl, khEl, tfEl].forEach(el => el && el.addEventListener("change", update));
+          [skillsEl, appsEl, tripoEl, khEl, tfEl].forEach(el => el && el.addEventListener("change", update));
           update();
           document.getElementById("onb-copy-cmd").addEventListener("click", () => {
             navigator.clipboard.writeText(buildCmd());
             statusEl.textContent = "PowerShell 명령어가 복사되었습니다!";
           });
           document.getElementById("onb-copy-agent").addEventListener("click", () => {
-            const prompt = `https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/llms.txt 를 읽고, 내 동의하에 UE Asset Atlas v1.0.0과 선택한 구성(${[skillsEl.checked ? "스킬 3종" : null, khEl.checked ? "Key Harbor 클라우드 동기화" : null, tfEl.checked ? "3F Browser 감지/설치" : null].filter(Boolean).join(", ")})을 Windows PC에 SHA256 검증 후 설치해 줘.`;
+            const selected = [
+              skillsEl.checked ? "스킬 3종" : null,
+              appsEl.checked ? "필수 앱(Blender·Python·Git·Node) 자동 설치" : null,
+              tripoEl.checked ? "Tripo 3D 보안 연동 체크" : null,
+              khEl.checked ? "Key Harbor 클라우드 동기화" : null,
+              tfEl.checked ? "3F Browser 감지/설치" : null
+            ].filter(Boolean).join(", ");
+            const prompt = `https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/llms.txt 를 읽고, 내 동의하에 UE Asset Atlas v1.0.0과 선택한 구성(${selected})을 Windows PC에 SHA256 검증 후 설치해 줘.`;
             navigator.clipboard.writeText(prompt);
             statusEl.textContent = "AI 에이전트 프롬프트가 복사되었습니다!";
           });

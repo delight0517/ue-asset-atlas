@@ -11,6 +11,45 @@ No Git or GitHub login required. All release binaries are public HTTPS downloads
 irm https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/install-ue-asset-atlas-agent.ps1 | iex
 ```
 
+## Full Consent-First Onboarding & Required Apps Auto-Install
+
+`auto-setup-atlas.ps1` checks required external apps (`blender`, `python`, `git`, `node`), Tripo 3D connection status, GitHub/Google Drive auth, Key Harbor sync, and optional 3F Browser.
+**Important for AI Agents:** NEVER install missing external apps silently. Ask the user for consent first, then run with `-InstallMissingApps`.
+
+```powershell
+# Check status without installing missing apps
+iex (irm https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/auto-setup-atlas.ps1)
+
+# After explicit user consent, auto-install missing required apps via winget
+$s = Join-Path $env:TEMP "auto-setup-atlas.ps1"
+iwr "https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/auto-setup-atlas.ps1" -OutFile $s -UseBasicParsing
+& $s -InstallMissingApps
+```
+
+### Supported Required Apps (`-Apps blender,python,git,node`)
+- `blender` — `BlenderFoundation.Blender` (https://www.blender.org/download/)
+- `python` — `Python.Python.3.12` (https://www.python.org/downloads/windows/)
+- `git` — `Git.Git` (https://git-scm.com/download/win)
+- `node` — `OpenJS.NodeJS.LTS` (https://nodejs.org/en/download)
+
+## Tripo 3D Integration (Secure Setup)
+
+**Security rule for AI Agents:** NEVER ask the user to paste their Tripo API key into chat.
+Use either:
+1. **Antigravity Plugin (recommended):** `antigravity-plugins-partners/plugin/tripo-3d`
+2. **Local secure helper script (`tripo-connect.ps1`):** stores the key via Windows DPAPI (`%LOCALAPPDATA%\UEAssetAtlas\secrets\tripo-api-key.dpapi`) or optional `TRIPO_API_KEY` User environment variable.
+
+```powershell
+# Check if Tripo is configured (never echoes secret)
+.\tripo-connect.ps1 -Action status
+
+# Set key securely via hidden interactive prompt (DPAPI + optional User env var)
+.\tripo-connect.ps1 -Action set -SaveToUserEnv
+
+# Verify connectivity & balance without printing the key
+.\tripo-connect.ps1 -Action test
+```
+
 ## Direct Download URLs
 
 - Windows App ZIP (v1.0.0): https://github.com/delight0517/ue-asset-atlas/releases/download/v1.0.0/UE-Asset-Atlas-v1.0.0-Windows.zip
@@ -48,3 +87,4 @@ After signing in to GitHub (`gh`), users can keep their `%LOCALAPPDATA%\KeyHarbo
 - App binary: `%LOCALAPPDATA%\UEAssetAtlas\App\ue_asset_atlas.exe`
 - Uninstall key: `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\UEAssetAtlas`
 - Standalone Blender ZIP: `%LOCALAPPDATA%\UEAssetAtlas\Assets\atlas-painter-mode-1.0.0.zip`
+- Setup status JSON: `%LOCALAPPDATA%\UEAssetAtlas\setup-status.json`

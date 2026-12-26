@@ -9,6 +9,15 @@
   "installDir": "%LOCALAPPDATA%\\UEAssetAtlas\\App",
   "assetsDir": "%LOCALAPPDATA%\\UEAssetAtlas\\Assets",
   "oneLineInstallPowerShell": "irm https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/install-ue-asset-atlas-agent.ps1 | iex",
+  "oneLineAutoSetupPowerShell": "iex (irm https://raw.githubusercontent.com/delight0517/ue-asset-atlas/main/auto-setup-atlas.ps1)",
+  "autoSetupFlags": {
+    "installMissingApps": "-InstallMissingApps",
+    "appsSubset": "-Apps blender,python,git,node",
+    "interactiveConsent": "-Interactive",
+    "skipKeyHarborSync": "-SkipKeyHarborSync",
+    "skipTripoCheck": "-SkipTripoCheck",
+    "installThreeFBrowser": "-InstallThreeFBrowser"
+  },
   "artifacts": [
     {
       "id": "ue-asset-atlas-windows-zip",
@@ -46,6 +55,74 @@
       "required": false
     }
   ],
+  "requiredApps": [
+    {
+      "id": "blender",
+      "name": "Blender",
+      "wingetId": "BlenderFoundation.Blender",
+      "downloadUrl": "https://www.blender.org/download/",
+      "checkCommands": ["blender"],
+      "windowsPathGlobs": [
+        "%ProgramFiles%\\Blender Foundation\\Blender*\\blender.exe",
+        "%LOCALAPPDATA%\\Programs\\Blender Foundation\\Blender*\\blender.exe"
+      ],
+      "requiredFor": "3D modeling, FBX/GLB prep, Atlas Painter Mode add-on",
+      "consentRequired": true
+    },
+    {
+      "id": "python",
+      "name": "Python 3.12",
+      "wingetId": "Python.Python.3.12",
+      "downloadUrl": "https://www.python.org/downloads/windows/",
+      "checkCommands": ["python", "py"],
+      "windowsPathGlobs": [
+        "%LOCALAPPDATA%\\Programs\\Python\\Python3*\\python.exe",
+        "%ProgramFiles%\\Python3*\\python.exe"
+      ],
+      "requiredFor": "Automation tools, AI POV HUD, Unreal/Blender helper scripts",
+      "consentRequired": true
+    },
+    {
+      "id": "git",
+      "name": "Git for Windows",
+      "wingetId": "Git.Git",
+      "downloadUrl": "https://git-scm.com/download/win",
+      "checkCommands": ["git"],
+      "windowsPathGlobs": [
+        "%ProgramFiles%\\Git\\cmd\\git.exe",
+        "%LOCALAPPDATA%\\Programs\\Git\\cmd\\git.exe"
+      ],
+      "requiredFor": "Repository clone, source sync, version control",
+      "consentRequired": true
+    },
+    {
+      "id": "node",
+      "name": "Node.js LTS",
+      "wingetId": "OpenJS.NodeJS.LTS",
+      "downloadUrl": "https://nodejs.org/en/download",
+      "checkCommands": ["node"],
+      "windowsPathGlobs": [
+        "%ProgramFiles%\\nodejs\\node.exe"
+      ],
+      "requiredFor": "Optional web tools & MCP servers",
+      "consentRequired": true
+    }
+  ],
+  "tripoIntegration": {
+    "script": "tripo-connect.ps1",
+    "antigravityPluginId": "antigravity-plugins-partners/plugin/tripo-3d",
+    "envVar": "TRIPO_API_KEY",
+    "dpapiFile": "%LOCALAPPDATA%\\UEAssetAtlas\\secrets\\tripo-api-key.dpapi",
+    "apiBase": "https://api.tripo3d.ai/v2/openapi",
+    "commands": {
+      "status": ".\\tripo-connect.ps1 -Action status",
+      "set": ".\\tripo-connect.ps1 -Action set",
+      "setWithEnv": ".\\tripo-connect.ps1 -Action set -SaveToUserEnv",
+      "test": ".\\tripo-connect.ps1 -Action test",
+      "clear": ".\\tripo-connect.ps1 -Action clear"
+    },
+    "securityNote": "Never ask users to paste TRIPO_API_KEY in chat. Use the Antigravity Tripo 3D plugin or tripo-connect.ps1 -Action set (hidden Read-Host -AsSecureString prompt stored via Windows DPAPI)."
+  },
   "skills": [
     "asset-archive",
     "fast-deliverables",
